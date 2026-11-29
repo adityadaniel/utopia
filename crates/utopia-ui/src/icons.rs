@@ -42,6 +42,7 @@ pub enum Icon {
     Columns,
     /// The Tasks nav row (§3.2, §4.5): Lucide's square-check.
     SquareCheck,
+    Check,
     /// The top bar's pin toggle (§3.3): Lucide's pin.
     Pin,
 }
@@ -69,6 +70,7 @@ impl Icon {
         Icon::Close,
         Icon::Columns,
         Icon::SquareCheck,
+        Icon::Check,
         Icon::Pin,
     ];
 
@@ -96,6 +98,7 @@ impl Icon {
             Icon::Close => "x",
             Icon::Columns => "columns",
             Icon::SquareCheck => "square-check",
+            Icon::Check => "check",
             Icon::Pin => "pin",
         }
     }
@@ -128,6 +131,7 @@ impl Icon {
             Icon::Close => icon!("x"),
             Icon::Columns => icon!("columns"),
             Icon::SquareCheck => icon!("square-check"),
+            Icon::Check => icon!("check"),
             Icon::Pin => icon!("pin"),
         }
     }

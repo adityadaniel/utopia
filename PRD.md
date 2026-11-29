@@ -268,6 +268,7 @@ A **block** is `{ id, page_id, parent_id, position, depth, text, type, checked, 
 | FR-2.17 | Link creation must not break flow: `[[`, `#`, and `((` all open an inline autocomplete positioned at the caret; `Cmd+Enter` on a novel title creates the page and inserts the link; `Esc` dismisses and leaves the typed text intact. |
 | FR-2.18 | (P1) **Extract block to page**: converts a block (with its subtree) into a new page whose first block is a reference back, replacing the original block with a `[[Title]]` link. One undo step. |
 | FR-2.19 | (P1) **Global quick capture**: a system-wide hotkey opens a floating single-block capture window that appends to today's daily note and closes on `Esc`. |
+| FR-2.20 | Right-clicking a block's bullet (the drag handle, DESIGN.md §3.1) opens a **block menu** with Copy block reference (`((uid))`), Copy block ID (the bare ULID), and Text / Heading 1 / Heading 2 / Heading 3 with the current kind checked. A kind change is one `Command` through the store and one undo step. An item click, a click outside, Escape, or a second right-click dismisses the menu. Only one block menu is open per workspace, and its state stays local. |
 
 ### 6.4 Acceptance criteria
 

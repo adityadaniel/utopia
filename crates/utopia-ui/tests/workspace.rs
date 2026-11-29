@@ -3076,6 +3076,302 @@ fn slash_menu_sets_block_types(cx: &mut TestAppContext) {
     assert_eq!(kind_of(&app, &page, 0, cx), (BlockKind::Todo, true));
 }
 
+fn bullet_center(
+    block: &utopia_core::BlockId,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    let selector = Box::leak(format!("bullet-{block}").into_boxed_str());
+    cx.debug_bounds(selector)
+        .expect("the block's bullet")
+        .center()
+}
+
+fn right_click(at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn click_menu_item(selector: &'static str, cx: &mut VisualTestContext) {
+    let item = cx.debug_bounds(selector).expect("menu item is visible");
+    cx.simulate_click(item.center(), Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn open_project_block_menu(
+    app: &Entity<AppState>,
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (PageId, utopia_core::BlockId) {
+    let (page, block) = app.update(cx, |app, _| {
+        let page = app.store.create_page("Project").unwrap();
+        let block = app
+            .store
+            .append_outline(&page, None, &[(0, "Plan".into())])
+            .unwrap()
+            .remove(0);
+        (page, block)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.open(page.clone(), None, None, false, window, cx)
+    });
+    cx.run_until_parked();
+    right_click(bullet_center(&block, cx), cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    (page, block)
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_closes_with_its_pane(cx: &mut TestAppContext) {
+    let (app, ws, cx) = setup(cx);
+    let (page, _) = open_project_block_menu(&app, &ws, cx);
+    assert_eq!(ws.read_with(cx, |w, cx| w.main_page(cx)), Some(page));
+
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, cx| w.stack_entries(cx).len()), 1);
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_closes_when_undo_changes_its_block(cx: &mut TestAppContext) {
+    use utopia_core::BlockKind;
+
+    let (app, ws, cx) = setup(cx);
+    let (page, block) = open_project_block_menu(&app, &ws, cx);
+    click_menu_item("block-menu-heading-1", cx);
+    assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Heading(1));
+    right_click(bullet_center(&block, cx), cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Bullet);
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_never_writes_to_a_trashed_page(cx: &mut TestAppContext) {
+    use utopia_core::BlockKind;
+
+    let (app, ws, cx) = setup(cx);
+    let (page, block) = open_project_block_menu(&app, &ws, cx);
+    app.update(cx, |app, _| app.store.delete_page(&page).unwrap());
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+
+    click_menu_item("block-menu-heading-2", cx);
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+    app.update(cx, |app, _| {
+        let state = app.store.page_state(&page).unwrap();
+        assert!(state.meta.deleted_at.is_some());
+        let row = state.block(&block).unwrap();
+        assert!(row.deleted_at.is_none());
+        assert_eq!(row.kind, BlockKind::Bullet);
+
+        app.store.undo().unwrap();
+        assert!(app
+            .store
+            .page_state(&page)
+            .unwrap()
+            .meta
+            .deleted_at
+            .is_none());
+    });
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_does_not_copy_a_deleted_block(cx: &mut TestAppContext) {
+    let (app, ws, cx) = setup(cx);
+    let (page, block) = open_project_block_menu(&app, &ws, cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".into()));
+    app.update(cx, |app, _| app.store.delete_block(&page, &block).unwrap());
+
+    click_menu_item("block-menu-copy-ref", cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+        Some("sentinel")
+    );
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_on_the_bullet(cx: &mut TestAppContext) {
+    use utopia_core::BlockKind;
+    let (app, ws, cx) = setup(cx);
+    let page = today_page(&app, cx);
+    cx.simulate_input("Plan");
+    cx.run_until_parked();
+    let block_id = app.update(cx, |app, _| {
+        app.store.page_state(&page).unwrap().live_roots()[0].clone()
+    });
+    let at = bullet_center(&block_id, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("grip-1").is_some());
+
+    right_click(at, cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    assert!(cx.debug_bounds("block-menu-text-check").is_some());
+    click_menu_item("block-menu-heading-1", cx);
+    assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Heading(1));
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+
+    right_click(at, cx);
+    assert!(cx.debug_bounds("block-menu-heading-1-check").is_some());
+    click_menu_item("block-menu-heading-1", cx);
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Bullet);
+    assert_eq!(rows(&app, &page, cx), vec![("Plan".into(), 0)]);
+
+    for (selector, expected) in [
+        ("block-menu-copy-id", block_id.to_string()),
+        ("block-menu-copy-ref", format!("(({block_id}))")),
+    ] {
+        right_click(at, cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".into()));
+        click_menu_item(selector, cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|i| i.text()),
+            Some(expected)
+        );
+        assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+    }
+
+    right_click(at, cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+
+    right_click(at, cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    right_click(at, cx);
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+
+    let outside = point(px(700.), px(300.));
+    right_click(at, cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    cx.simulate_click(outside, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+
+    right_click(at, cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    right_click(outside, cx);
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_cancels_an_active_drag(cx: &mut TestAppContext) {
+    let (app, ws, cx) = setup(cx);
+    let page = today_page(&app, cx);
+    cx.simulate_input("First");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("Second");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let blocks = app.update(cx, |app, _| {
+        app.store.page_state(&page).unwrap().live_roots()
+    });
+    let first = bullet_center(&blocks[0], cx);
+    let second = bullet_center(&blocks[1], cx);
+
+    cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(second, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| cx.has_active_drag()));
+    cx.simulate_mouse_down(second, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    assert!(!cx.update(|_, cx| cx.has_active_drag()));
+    cx.simulate_mouse_up(second, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(second, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        rows(&app, &page, cx),
+        vec![("First".into(), 0), ("Second".into(), 0)]
+    );
+
+    cx.simulate_keystrokes("escape");
+    let entries = ws.read_with(cx, |w, cx| w.stack_entries(cx));
+    cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+    right_click(first, cx);
+    cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    assert_eq!(ws.read_with(cx, |w, cx| w.stack_entries(cx)), entries);
+
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(second, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(second, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        rows(&app, &page, cx),
+        vec![("Second".into(), 0), ("First".into(), 0)]
+    );
+    cx.simulate_click(first, Modifiers::default());
+    cx.run_until_parked();
+    assert_ne!(ws.read_with(cx, |w, cx| w.stack_entries(cx)), entries);
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_retargets_across_stacked_panes(cx: &mut TestAppContext) {
+    use utopia_core::BlockKind;
+    let (app, ws, cx) = setup(cx);
+    cx.simulate_resize(size(px(1550.), px(820.)));
+    let today = today_page(&app, cx);
+    cx.simulate_input("Journal block");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let journal_block = app.update(cx, |app, _| {
+        app.store.page_state(&today).unwrap().live_roots()[0].clone()
+    });
+    let (page, project_block) = app.update(cx, |app, _| {
+        let page = app.store.create_page("Project").unwrap();
+        let blocks = app
+            .store
+            .append_outline(&page, None, &[(0, "First".into()), (0, "Second".into())])
+            .unwrap();
+        (page, blocks[1].clone())
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.set_scroll_animation(false);
+        w.open_from(
+            Origin::Pane(0),
+            Click::Secondary,
+            page.clone(),
+            None,
+            None,
+            window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let journal = bullet_center(&journal_block, cx);
+    let project = bullet_center(&project_block, cx);
+    assert!(cx.debug_bounds("stack-pane-1").unwrap().contains(&project));
+    assert!(cx.debug_bounds("stack-pane-0").unwrap().contains(&journal));
+
+    right_click(journal, cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    right_click(project, cx);
+    assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
+    click_menu_item("block-menu-heading-3", cx);
+    assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
+    assert_eq!(kind_of(&app, &today, 0, cx).0, BlockKind::Bullet);
+    assert_eq!(kind_of(&app, &page, 1, cx).0, BlockKind::Heading(3));
+
+    right_click(project, cx);
+    click_menu_item("block-menu-heading-2", cx);
+    assert_eq!(kind_of(&app, &page, 1, cx).0, BlockKind::Heading(2));
+    right_click(project, cx);
+    click_menu_item("block-menu-text", cx);
+    assert_eq!(kind_of(&app, &page, 1, cx).0, BlockKind::Bullet);
+}
+
 #[gpui::test]
 fn slash_template_and_today(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);

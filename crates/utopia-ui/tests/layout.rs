@@ -2,7 +2,10 @@
 //! painted headlessly and element bounds are read back by `debug_selector`.
 
 use chrono::NaiveDate;
-use gpui::{px, size, AppContext as _, Bounds, Entity, Pixels, TestAppContext, VisualTestContext};
+use gpui::{
+    px, size, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext,
+    VisualTestContext,
+};
 use utopia_api::{Access, Level};
 use utopia_core::outline;
 use utopia_core::{BlockId, BlockKind, Command, PageId};
@@ -233,6 +236,36 @@ fn editor_and_autocomplete_placement(cx: &mut TestAppContext) {
         popup.origin.x + popup.size.width <= px(W) + px(0.5),
         "popup stays inside the window"
     );
+}
+
+#[gpui::test]
+fn fr_2_20_block_menu_sits_by_the_bullet_inside_the_window(cx: &mut TestAppContext) {
+    use utopia_ui::theme::{MENU_OFFSET, PAGE_MENU_WIDTH};
+    let cx = setup(cx);
+    cx.simulate_input("Plan");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let at = bounds(cx, "dot-1").center();
+    let open_menu = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        bounds(cx, "block-menu-popup")
+    };
+    let popup = open_menu(cx);
+    assert!(approx(popup.left() - at.x, MENU_OFFSET), "{popup:?}");
+    assert!(approx(popup.top() - at.y, MENU_OFFSET), "{popup:?}");
+    assert!(approx(popup.size.width, PAGE_MENU_WIDTH), "{popup:?}");
+    assert!(popup.right() <= px(W) + px(0.5), "{popup:?}");
+    assert!(popup.bottom() <= px(H) + px(0.5), "{popup:?}");
+
+    cx.simulate_keystrokes("escape");
+    let short_window = at.y + px(60.);
+    cx.simulate_resize(size(px(W), short_window));
+    cx.run_until_parked();
+    let popup = open_menu(cx);
+    assert!(approx(popup.left() - at.x, MENU_OFFSET), "{popup:?}");
+    assert!(popup.top() >= px(0.) && popup.top() < at.y, "{popup:?}");
+    assert!(popup.bottom() <= short_window + px(0.5), "{popup:?}");
 }
 
 #[gpui::test]
