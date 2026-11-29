@@ -603,6 +603,26 @@ pub fn quiet_control(
         .child(label.into())
 }
 
+pub(crate) fn page_menu_surface(id: &'static str, th: &Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .occlude()
+        .w(px(PAGE_MENU_WIDTH))
+        .p_1()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .bg(th.well)
+        .border_1()
+        .border_color(th.line)
+        .rounded(px(RADIUS_CONTROL))
+}
+
+pub(crate) fn menu_divider(th: &Theme) -> Div {
+    div().h(px(1.)).my_1().bg(th.line)
+}
+
 /// A [`quiet_control`] inside a row that has its own `hover` fill (an empty day row,
 /// DESIGN.md §3.4/§3.6): on the row's fill a `hover` hover would vanish, so it uses
 /// `selected`, and the button still reads as its own target.

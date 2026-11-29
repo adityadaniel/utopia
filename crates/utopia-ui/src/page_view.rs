@@ -24,16 +24,16 @@ use crate::line_input::{LineInput, LineInputEvent};
 use crate::pane_stack::Click;
 use crate::rich::{self, LinkTarget};
 use crate::theme::{
-    label_mono, outline_button, quiet_control, quiet_danger, quiet_menu, ref_type_label, theme,
-    today_pill, AVATAR_SIZE, AVATAR_TEXT, BLOCK_TEXT_LEFT, BULLET_SIZE, BULLET_SLOT, CARET_SIZE,
-    CARET_SLOT, COLLAPSED_RING, COMPACT_INDENT, CONTENT_MAX_WIDTH, CONTENT_PADDING_BOTTOM,
-    CONTENT_PADDING_TOP, CONTENT_PADDING_TOP_PAGE, CONTENT_PADDING_X, DAY_CAPTION_LINE,
-    DAY_DIVIDER_BELOW, DAY_GAP, DAY_HEADER_GAP, DAY_TITLE, EMPTY_DAY_GAP, EMPTY_DAY_HEIGHT,
-    EMPTY_DAY_WEEKDAY_WIDTH, LABEL, MAX_VISUAL_DEPTH, MENU_OFFSET, PAGE_MENU_WIDTH, PAGE_REFS_GAP,
-    PROPERTY_GAP_BELOW_TITLE, PROPERTY_HOVER_BLEED, PROPERTY_ICON, PROPERTY_KEY_WIDTH,
-    PROPERTY_KEY_WIDTH_COMPACT, PROPERTY_PADDING_Y, PROPERTY_ROW_MIN_HEIGHT, ROW_GUTTER,
-    ROW_HOVER_BLEED, STATUS_DOT, STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X, THREAD_OFFSET,
-    TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE, UNLINKED_ROW_HEIGHT,
+    label_mono, menu_divider, outline_button, page_menu_surface, quiet_control, quiet_danger,
+    quiet_menu, ref_type_label, theme, today_pill, AVATAR_SIZE, AVATAR_TEXT, BLOCK_TEXT_LEFT,
+    BULLET_SIZE, BULLET_SLOT, CARET_SIZE, CARET_SLOT, COLLAPSED_RING, COMPACT_INDENT,
+    CONTENT_MAX_WIDTH, CONTENT_PADDING_BOTTOM, CONTENT_PADDING_TOP, CONTENT_PADDING_TOP_PAGE,
+    CONTENT_PADDING_X, DAY_CAPTION_LINE, DAY_DIVIDER_BELOW, DAY_GAP, DAY_HEADER_GAP, DAY_TITLE,
+    EMPTY_DAY_GAP, EMPTY_DAY_HEIGHT, EMPTY_DAY_WEEKDAY_WIDTH, LABEL, MAX_VISUAL_DEPTH, MENU_OFFSET,
+    PAGE_REFS_GAP, PROPERTY_GAP_BELOW_TITLE, PROPERTY_HOVER_BLEED, PROPERTY_ICON,
+    PROPERTY_KEY_WIDTH, PROPERTY_KEY_WIDTH_COMPACT, PROPERTY_PADDING_Y, PROPERTY_ROW_MIN_HEIGHT,
+    ROW_GUTTER, ROW_HOVER_BLEED, STATUS_DOT, STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X,
+    THREAD_OFFSET, TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE, UNLINKED_ROW_HEIGHT,
 };
 
 /// Transclusions stop expanding at this depth (FR-4.5).
@@ -71,6 +71,12 @@ pub enum PageViewEvent {
         replace: bool,
     },
     Close,
+    Navigated,
+    BlockMenu {
+        page: PageId,
+        block: BlockId,
+        position: gpui::Point<gpui::Pixels>,
+    },
     /// Slash "Extract block to page": the workspace asks for a title (FR-2.18).
     RequestExtract {
         page: PageId,
@@ -899,6 +905,7 @@ impl PageView {
             cx.subscribe(&app, |this, _, e: &PageReplaced, cx| {
                 if this.page().as_ref() == Some(&e.from) {
                     this.mode.retarget(&e.from, &e.to);
+                    cx.emit(PageViewEvent::Navigated);
                     this.refs_key = None;
                     // Transclusions belong to the page that was replaced.
                     this.open_embeds.clear();
@@ -1419,6 +1426,7 @@ impl PageView {
             .invalidate(Invalidation::rows() | Invalidation::refs() | Invalidation::unlinked());
         self.rebuild(cx);
         self.list.reset(self.items.len());
+        cx.emit(PageViewEvent::Navigated);
         cx.notify();
     }
 
@@ -3753,8 +3761,11 @@ impl PageView {
                 .take(60)
                 .collect::<String>()
                 .into();
+            let menu_page = page.clone();
+            let menu_block = block.clone();
             div()
                 .id(("bullet", ix))
+                .debug_selector(|| format!("bullet-{}", r.block))
                 .w(px(BULLET_SLOT))
                 .h(px(lh))
                 .flex_none()
@@ -3782,6 +3793,9 @@ impl PageView {
                     |d, _, _, cx| cx.new(|_| DragPreview(d.label.clone())),
                 )
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                    if matches!(e, gpui::ClickEvent::Mouse(click) if click.up.button != MouseButton::Left) {
+                        return;
+                    }
                     this.editor.update(cx, |ed, cx| ed.end(cx));
                     if e.modifiers().shift
                         || e.modifiers().secondary()
@@ -3799,6 +3813,18 @@ impl PageView {
                         this.focus_first(window, cx);
                     }
                 }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_, e: &MouseDownEvent, window, cx| {
+                        cx.stop_active_drag(window);
+                        cx.emit(PageViewEvent::BlockMenu {
+                            page: menu_page.clone(),
+                            block: menu_block.clone(),
+                            position: e.position,
+                        });
+                        cx.stop_propagation();
+                    }),
+                )
         };
         let target = r.clone();
         // DESIGN.md §2.3/§3.1: in the main pane the caret slot hangs in the column's 40 px
@@ -4035,28 +4061,13 @@ impl PageView {
                 this.page_menu = false;
                 this.page_action("delete", cx);
             }));
-        div()
-            .id("page-menu-popup")
-            .debug_selector(|| "page-menu-popup".into())
-            // Without `occlude` the menu is drawn over the page but clicks pass through it
-            // to whatever is underneath, so its items never fire (found by test).
-            .occlude()
-            .w(px(PAGE_MENU_WIDTH))
-            .p_1()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .bg(th.well)
-            .border_1()
-            .border_color(th.line)
-            .rounded(px(crate::theme::RADIUS_CONTROL))
+        page_menu_surface("page-menu-popup", &th)
             .child(graph.w_full().justify_start())
             .child(export.w_full().justify_start())
             .children(rename.map(|r| r.w_full().justify_start()))
             .children(rewrite.map(|r| r.w_full().justify_start()))
             .children(pin.map(|p| p.w_full().justify_start()))
-            // A hairline sets the destructive item apart, always last.
-            .child(div().h(px(1.)).my_1().bg(th.line))
+            .child(menu_divider(&th))
             .child(delete.w_full().justify_start())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.page_menu = false;

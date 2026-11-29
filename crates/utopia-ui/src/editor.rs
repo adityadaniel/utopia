@@ -1456,9 +1456,7 @@ impl BlockEditor {
 
     fn set_kind(&mut self, t: &EditTarget, kind: BlockKind, checked: bool, cx: &mut Context<Self>) {
         self.app.update(cx, |app, cx| {
-            let r = app.store.set_block_kind(&t.page, &t.block, kind, checked);
-            app.report(r);
-            app.changed(vec![t.page.clone()], true, cx);
+            app.set_block_kind(&t.page, &t.block, kind, checked, cx)
         });
     }
 
@@ -2201,7 +2199,7 @@ impl BlockEditor {
 
     fn copy_block_ref(&mut self, _: &CopyBlockRef, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = self.target() {
-            cx.write_to_clipboard(ClipboardItem::new_string(format!("(({}))", t.block)));
+            write_block_reference(&t.block, cx);
         }
     }
 
@@ -2566,6 +2564,10 @@ impl Render for BlockEditor {
             .child(FieldElement::new(cx.entity(), styled, shown))
             .children(self.render_autocomplete(cx))
     }
+}
+
+pub(crate) fn write_block_reference(block: &BlockId, cx: &mut gpui::App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(format!("(({block}))")));
 }
 
 #[cfg(test)]

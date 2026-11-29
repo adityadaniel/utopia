@@ -451,6 +451,7 @@ Everything that floats above the page has one look, so it reads as one layer.
 The menus:
 
 - **Page menu** (⋯ in the top bar, §3.3; "···" in a compact pane): 190 wide (`PAGE_MENU_WIDTH`), under the trigger's right edge.
+- **Block menu** (right-click on a block's bullet, §3.1): 190 wide (`PAGE_MENU_WIDTH`), 6px from the pointer and kept inside the window. Copy block reference, Copy block ID, a divider, then Text / Heading 1 / Heading 2 / Heading 3 with the current kind checked.
 - **Reference date and sort menus** (§3.7) and the **search age menu** (§3.15): 160 wide (`REFS_MENU_WIDTH`).
 - **Autocomplete** (`[[`, `((`, `#`) **and the slash menu** (`/`): one menu, 340 wide, 4px under the line the caret is on.
   - Row: padding 4 8, radius 4. The label is Block text `--ink`; a second line in Caption `--muted` gives "alias: Trellis" for a page found by its alias, or the page title for a block.

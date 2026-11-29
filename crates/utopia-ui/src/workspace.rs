@@ -17,7 +17,7 @@ use utopia_core::{BlockId, PageId};
 use utopia_store::{OutgoingRef, PageRow, RefTarget};
 
 use crate::actions::*;
-use crate::app_state::{AppState, Changed, IndexUpdated};
+use crate::app_state::{AppState, Changed, IndexUpdated, PageReplaced};
 use crate::appearance::UiFontExt;
 use crate::editor::{BlockEditor, EditorEvent};
 use crate::graph_view::{GraphEvent, GraphView};
@@ -32,16 +32,21 @@ use crate::sync_runner::{
 };
 use crate::tasks_view::{TaskFilter, TasksEvent, TasksView};
 use crate::theme::{
-    ghost_icon, ghost_text, kbd, label_mono, nav_row, quiet_control, quiet_danger, theme,
-    BUTTON_HEIGHT, COUNT, FOOTER_DOT, LABEL, MENU_OFFSET, PAGE_MENU_WIDTH, PAGE_ROW_HEIGHT,
-    RADIUS_CHIP, RADIUS_CONTROL, RADIUS_INPUT, RADIUS_TAG, SEARCH_HEIGHT, SIDEBAR_LABEL, SMALL,
-    TAG, TAG_HEIGHT, TAG_PADDING_X, TOOLTIP_MAX_WIDTH, TOP_BAR_MIN_HEIGHT, TOP_BAR_PADDING_X,
-    TOP_BAR_PADDING_Y, UI, VAULT_NAME_MAX_WIDTH, WORKSPACE_NAME, WORKSPACE_SQUARE,
+    ghost_icon, ghost_text, kbd, label_mono, menu_divider, nav_row, page_menu_surface,
+    quiet_control, quiet_danger, theme, BUTTON_HEIGHT, COUNT, FOOTER_DOT, LABEL, MENU_OFFSET,
+    PAGE_ROW_HEIGHT, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_INPUT, RADIUS_TAG, SEARCH_HEIGHT,
+    SIDEBAR_LABEL, SMALL, TAG, TAG_HEIGHT, TAG_PADDING_X, TOOLTIP_MAX_WIDTH, TOP_BAR_MIN_HEIGHT,
+    TOP_BAR_PADDING_X, TOP_BAR_PADDING_Y, UI, VAULT_NAME_MAX_WIDTH, WORKSPACE_NAME,
+    WORKSPACE_SQUARE,
 };
 use crate::theme::{
     outline_button, PANE_HEADER_HEIGHT, PANE_SPINE, PANE_SPINE_THRESHOLD, PANE_WIDTH, SPINE_TITLE,
     SPINE_TITLE_TOP,
 };
+
+mod block_menu;
+
+use block_menu::BlockMenu;
 
 /// The reference panel's sub-tabs: which way the edges are looked at (FR-4.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,6 +311,7 @@ pub struct Workspace {
     sidebar_seen: Option<u64>,
     /// The top bar's page menu is open (DESIGN.md §3.3). Local view state.
     page_menu: bool,
+    block_menu: Option<BlockMenu>,
     inspector: InspectorData,
     inspector_seen: Option<(PageId, u64)>,
     /// Pages opened last, newest first, for the Quick jump empty state (QJ-1). Read from
@@ -436,9 +442,13 @@ impl Workspace {
             // a sync import is not (`Changed::local`), or a busy peer would keep the socket
             // open for an idle user forever.
             cx.subscribe(&app, |this, _, e: &Changed, cx| {
+                this.close_block_menu_on_change(e, cx);
                 if e.local {
                     this.live_activity(cx);
                 }
+            }),
+            cx.subscribe(&app, |this, _, e: &PageReplaced, cx| {
+                this.close_block_menu_for_replacement(&e.from, cx);
             }),
             // A change to the policy applies at once, without a restart.
             cx.observe_global::<crate::appearance::Appearance>(|this, cx| {
@@ -496,7 +506,7 @@ impl Workspace {
                 if ev.keystroke.key == "escape" {
                     let closed = me
                         .update(cx, |this, cx| {
-                            if this.page_menu {
+                            if this.block_menu.take().is_some() || this.page_menu {
                                 this.page_menu = false;
                                 cx.notify();
                                 true
@@ -518,7 +528,7 @@ impl Workspace {
                 };
                 let claimed = me
                     .update(cx, |this, cx| {
-                        if this.page_menu {
+                        if this.block_menu.is_some() || this.page_menu {
                             return false;
                         }
                         let editor = this.editor.clone();
@@ -619,6 +629,7 @@ impl Workspace {
             sidebar: SidebarData::default(),
             sidebar_seen: None,
             page_menu: false,
+            block_menu: None,
             inspector: InspectorData::default(),
             inspector_seen: None,
             recent,
@@ -1354,6 +1365,7 @@ impl Workspace {
         let f = self.focused;
         self.reveal(f, window, cx);
         self.follow_focus(window, cx);
+        self.close_hidden_block_menu(window, cx);
         cx.notify();
     }
 
@@ -1919,7 +1931,14 @@ impl Workspace {
                     );
                 }
             }
+            PageViewEvent::BlockMenu {
+                page,
+                block,
+                position,
+            } => self.toggle_block_menu(view.entity_id(), page, block, *position, window, cx),
+            PageViewEvent::Navigated => self.close_block_menu_for_view(view.entity_id(), cx),
             PageViewEvent::Close => {
+                self.close_block_menu_for_view(view.entity_id(), cx);
                 self.panes.retain(|p| &p.view != view);
                 cx.notify();
             }
@@ -4798,26 +4817,12 @@ impl Workspace {
                     .update(cx, |m, cx| m.page_action("delete", cx));
                 cx.notify();
             }));
-        div()
-            .id("page-menu-popup")
-            .debug_selector(|| "page-menu-popup".into())
-            // Without `occlude` the menu is drawn over the page but clicks pass through it,
-            // so its items never fire (found by test).
-            .occlude()
-            .w(px(PAGE_MENU_WIDTH))
-            .p_1()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .bg(th.well)
-            .border_1()
-            .border_color(th.line)
-            .rounded(px(RADIUS_CONTROL))
+        page_menu_surface("page-menu-popup", &th)
             .child(graph.w_full().justify_start())
             .child(export.w_full().justify_start())
             .children(rename.map(|r| r.w_full().justify_start()))
             .children(rewrite.map(|r| r.w_full().justify_start()))
-            .child(div().h(px(1.)).my_1().bg(th.line))
+            .child(menu_divider(&th))
             .child(delete.w_full().justify_start())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.page_menu = false;
@@ -4944,6 +4949,7 @@ impl Render for Workspace {
                 .child(self.stack[self.stack.len() - 1].clone())
                 .into_any_element(),
         };
+        self.close_hidden_block_menu(window, cx);
         let panes_row = div()
             .debug_selector(move || format!("ui-density-{}", density.key()))
             .flex_1()
@@ -5215,6 +5221,11 @@ impl Render for Workspace {
             .child(main_col)
             .children(right)
             .children(overlay)
+            .children(
+                self.block_menu
+                    .as_ref()
+                    .map(|menu| self.block_menu_overlay(menu, &th, cx)),
+            )
     }
 }
 

@@ -35,6 +35,7 @@ pub enum Step {
     Wait(u64),
     Scroll(f32),
     Click(f32, f32),
+    RightClick(f32, f32),
     Move(f32, f32),
     Hover(f32, f32),
     Shot(String),
@@ -72,12 +73,13 @@ pub fn parse(script: &str) -> Result<Vec<Step>, String> {
                     .parse()
                     .map(Step::Scroll)
                     .map_err(|_| format!("bad scroll: {line}")),
-                "click" | "hover" => match rest
+                "click" | "rclick" | "hover" => match rest
                     .split_whitespace()
                     .map(str::parse::<f32>)
                     .collect::<Vec<_>>()[..]
                 {
                     [Ok(x), Ok(y)] if verb == "click" => Ok(Step::Click(x, y)),
+                    [Ok(x), Ok(y)] if verb == "rclick" => Ok(Step::RightClick(x, y)),
                     [Ok(x), Ok(y)] => Ok(Step::Hover(x, y)),
                     _ => Err(format!("bad {verb}: {line}")),
                 },
@@ -162,12 +164,16 @@ pub async fn run(
                 }
                 Ok(())
             }
-            Step::Click(x, y) => {
+            Step::Click(x, y) | Step::RightClick(x, y) => {
                 // Real AppKit mouse events, sent outside any window update (as for scroll).
                 let target = handle.update(cx, |_, window, _| click_target(window));
                 if let Ok(Some((w, height))) = target {
                     // AppKit window coordinates have their origin at the bottom left.
-                    click(w, (f64::from(x), height - f64::from(y)));
+                    click(
+                        w,
+                        (f64::from(x), height - f64::from(y)),
+                        matches!(step, Step::RightClick(..)),
+                    );
                 }
                 Ok(())
             }
@@ -385,30 +391,49 @@ fn hover(window: usize, at: (f64, f64)) {
 #[cfg(not(target_os = "macos"))]
 fn hover(_: usize, _: (f64, f64)) {}
 
-/// Move to, press and release the left button at `at`, in the window's own coordinates.
 #[cfg(target_os = "macos")]
-fn click(window: usize, at: (f64, f64)) {
-    // NSEventType: MouseMoved = 5, LeftMouseDown = 1, LeftMouseUp = 2. The move first, so
-    // a hover state fires before the press, as it would for a person.
-    for kind in [5u64, 1, 2] {
+fn click(window: usize, at: (f64, f64), right: bool) {
+    let [down, up] = if right { [3, 4] } else { [1, 2] };
+    for kind in [5u64, down, up] {
         mouse(window, kind, at);
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn click(_: usize, _: (f64, f64)) {}
+fn click(_: usize, _: (f64, f64), _: bool) {}
 
 /// Send one mouse event of `kind` at `at`, in the window's own coordinates.
 #[cfg(target_os = "macos")]
 #[allow(unexpected_cfgs)]
 fn mouse(window: usize, kind: u64, at: (f64, f64)) {
-    use core_graphics::geometry::CGPoint;
-    use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+    use objc::{msg_send, runtime::Object, sel, sel_impl};
     // SAFETY: `window` is this app's live NSWindow; the event is autoreleased by AppKit
     // and no GPUI window is borrowed while it is handled.
     unsafe {
         let number: isize = msg_send![window as *mut Object, windowNumber];
-        let ns: *mut Object = msg_send![class!(NSEvent),
+        let event = appkit_mouse_event(number, kind, at);
+        if !event.is_null() {
+            let _: () = msg_send![window as *mut Object, sendEvent: event];
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unexpected_cfgs)]
+fn appkit_mouse_event(number: isize, kind: u64, at: (f64, f64)) -> *mut objc::runtime::Object {
+    use core_graphics::event::{CGEventField, CGMouseButton, EventField};
+    use core_graphics::geometry::CGPoint;
+    use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+    use std::ffi::c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSetIntegerValueField(event: *mut c_void, field: CGEventField, value: i64);
+    }
+
+    // SAFETY: AppKit owns the autoreleased events; the CGEvent is checked before use.
+    unsafe {
+        let event: *mut Object = msg_send![class!(NSEvent),
             mouseEventWithType: kind
             location: CGPoint::new(at.0, at.1)
             modifierFlags: 0u64
@@ -417,10 +442,20 @@ fn mouse(window: usize, kind: u64, at: (f64, f64)) {
             context: std::ptr::null::<Object>()
             eventNumber: 0isize
             clickCount: if kind == 5 { 0isize } else { 1isize }
-            pressure: if kind == 1 { 1f32 } else { 0f32 }];
-        if !ns.is_null() {
-            let _: () = msg_send![window as *mut Object, sendEvent: ns];
+            pressure: if matches!(kind, 1 | 3) { 1f32 } else { 0f32 }];
+        if event.is_null() || !matches!(kind, 3 | 4) {
+            return event;
         }
+        let cg: *mut c_void = msg_send![event, CGEvent];
+        if cg.is_null() {
+            return std::ptr::null_mut();
+        }
+        CGEventSetIntegerValueField(
+            cg,
+            EventField::MOUSE_EVENT_BUTTON_NUMBER,
+            CGMouseButton::Right as i64,
+        );
+        msg_send![class!(NSEvent), eventWithCGEvent: cg]
     }
 }
 
@@ -483,6 +518,34 @@ fn capture(_: &Window, _: &str) -> Result<(usize, usize), String> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[allow(unexpected_cfgs)]
+    #[test]
+    fn fr_2_20_appkit_click_events_keep_the_button_and_window_coordinates() {
+        use core_graphics::geometry::CGPoint;
+        use objc::{msg_send, rc::autoreleasepool, sel, sel_impl};
+
+        autoreleasepool(|| {
+            let number = 123;
+            let at = (133.25, 248.75);
+            for (kind, expected_button) in [(1, 0), (2, 0), (3, 1), (4, 1)] {
+                let event = appkit_mouse_event(number, kind, at);
+                assert!(!event.is_null(), "event type {kind}");
+                // SAFETY: the event is non-null and still in its autorelease pool.
+                unsafe {
+                    let button: isize = msg_send![event, buttonNumber];
+                    let event_type: u64 = msg_send![event, type];
+                    let window_number: isize = msg_send![event, windowNumber];
+                    let position: CGPoint = msg_send![event, locationInWindow];
+                    assert_eq!(button, expected_button, "event type {kind}");
+                    assert_eq!(event_type, kind);
+                    assert_eq!(window_number, number);
+                    assert_eq!((position.x, position.y), at);
+                }
+            }
+        });
+    }
+
     #[test]
     fn parses_steps() {
         let s = parse("keys escape cmd-k; type hello world\nwait 200;shot /tmp/a.png;drop /x.png")
@@ -504,6 +567,11 @@ mod tests {
             parse("click 12 40.5").unwrap(),
             vec![Step::Click(12., 40.5)]
         );
+        assert_eq!(
+            parse("rclick 12 40.5").unwrap(),
+            vec![Step::RightClick(12., 40.5)]
+        );
+        assert!(parse("rclick 12").is_err());
         assert!(parse("click 12").is_err());
         assert!(parse("click a b").is_err());
         assert_eq!(parse("move 12 40.5").unwrap(), vec![Step::Move(12., 40.5)]);

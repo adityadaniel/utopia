@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, EventEmitter, Task};
-use utopia_core::PageId;
+use utopia_core::{BlockId, BlockKind, PageId};
 use utopia_store::Store;
 
 const IDLE_FLUSH: Duration = Duration::from_millis(250);
@@ -121,6 +121,19 @@ impl AppState {
         self.report(r);
         let r = self.store.compact();
         self.report(r);
+    }
+
+    pub(crate) fn set_block_kind(
+        &mut self,
+        page: &PageId,
+        block: &BlockId,
+        kind: BlockKind,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.store.set_block_kind(page, block, kind, checked);
+        self.report(result);
+        self.changed(vec![page.clone()], true, cx);
     }
 
     pub fn changed(&mut self, pages: Vec<PageId>, structural: bool, cx: &mut Context<Self>) {
