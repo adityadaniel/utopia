@@ -1,0 +1,9 @@
+feed.png         SAME
+graph.png        SAME
+jump.png         SAME
+page-refs.png    SAME
+page.png         SAME
+refs.png         SAME
+search.png       SAME
+set-keys.png     SAME
+tasks.png        SAME
