@@ -2202,6 +2202,17 @@ mod tests {
         g
     }
 
+    fn date_link(found: DateMatch) -> AcceptedLink {
+        AcceptedLink {
+            title: found.title,
+            start: found.start,
+            end: found.end,
+            day: Some(found.day),
+            words: Some(found.words),
+            typed: false,
+        }
+    }
+
     fn line(text: &str, depth: u32, todo: bool) -> OutlineLine {
         OutlineLine {
             text: text.into(),
@@ -2997,14 +3008,7 @@ mod tests {
         assert_eq!(found[0].words, "tomorrow");
         let range = utf16_range(&text, found[0].start, found[0].end).unwrap();
         assert_eq!(&text[range], "tomorrow");
-        let link = AcceptedLink {
-            title: found[0].title.clone(),
-            start: found[0].start,
-            end: found[0].end,
-            day: Some(found[0].day.clone()),
-            words: Some(found[0].words.clone()),
-            typed: false,
-        };
+        let link = date_link(found[0].clone());
         let stored = g.text_with_links(text.clone(), vec![link.clone()]).unwrap();
         assert_eq!(stored, "call Ana [[November 22nd, 2026]]");
         let day = g.append_outline(vec![line(&stored, 0, false)]).unwrap();
@@ -3033,14 +3037,7 @@ mod tests {
         assert_eq!((found[0].start, found[0].end), (3, 11));
         let range = utf16_range(&text, found[0].start, found[0].end).unwrap();
         assert_eq!(&text[range], "tomorrow");
-        let link = AcceptedLink {
-            title: found[0].title.clone(),
-            start: found[0].start,
-            end: found[0].end,
-            day: Some(found[0].day.clone()),
-            words: Some(found[0].words.clone()),
-            typed: false,
-        };
+        let link = date_link(found[0].clone());
         assert_eq!(
             g.text_with_links(text, vec![link]).unwrap(),
             "🙂 [[November 22nd, 2026]]"
@@ -3142,14 +3139,7 @@ mod tests {
                 .any(|t| t.title == "Friday"),
             "the page title is still offered"
         );
-        let accepted = vec![AcceptedLink {
-            title: dates[0].title.clone(),
-            start: dates[0].start,
-            end: dates[0].end,
-            day: Some(dates[0].day.clone()),
-            words: Some(dates[0].words.clone()),
-            typed: false,
-        }];
+        let accepted = vec![date_link(dates[0].clone())];
         let after = g.date_suggestions(text, accepted, 5).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].words, "next friday");
@@ -3160,14 +3150,7 @@ mod tests {
         let g = phone();
         let text = "call Ana tomorrow".to_string();
         let found = g.date_suggestions(text, vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let changed = "call Ana next fri".to_string();
         assert_eq!(
             g.text_with_links(changed.clone(), vec![link.clone()])
@@ -3185,14 +3168,7 @@ mod tests {
             .date_suggestions("call Ana tomorrow".into(), vec![], 5)
             .unwrap()[0]
             .clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let grown = "call Ana tomorrows".to_string();
         assert_eq!(
             g.text_with_links(grown.clone(), vec![link.clone()])
@@ -3211,14 +3187,7 @@ mod tests {
         let g = phone();
         let text = "call Ana today".to_string();
         let found = g.date_suggestions(text.clone(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         g.set_today(Some("2026-11-28".into())).unwrap();
         assert_eq!(
             g.text_with_links(text.clone(), vec![link.clone()]).unwrap(),
@@ -3261,14 +3230,7 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].title, "12/04/2026");
         assert_eq!(found[0].day, "2026-12-04");
-        let link = AcceptedLink {
-            title: found[0].title.clone(),
-            start: found[0].start,
-            end: found[0].end,
-            day: Some(found[0].day.clone()),
-            words: Some(found[0].words.clone()),
-            typed: false,
-        };
+        let link = date_link(found[0].clone());
         let stored = g.text_with_links(text, vec![link.clone()]).unwrap();
         assert_eq!(stored, "call Ana [[2026-12-04]]");
         g.append_outline(vec![line(&stored, 0, false)]).unwrap();
@@ -3293,14 +3255,7 @@ mod tests {
         let g = phone();
         let text = "next week".to_string();
         let found = g.date_suggestions(text.clone(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let edited = "Call Ana next week".to_string();
         let rebased = rebase_links(text, 0, 0, "Call Ana ".into(), vec![link]);
         assert_eq!(rebased.len(), 1);
@@ -3322,14 +3277,7 @@ mod tests {
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
         assert_eq!((found.start, found.end), (0, 9));
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links("next week".into(), 0, 0, "note: ".into(), vec![link]);
         assert_eq!(rebased.len(), 1);
         assert_eq!((rebased[0].start, rebased[0].end), (6, 15));
@@ -3369,14 +3317,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let date = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let date = date_link(found);
         let mut rebased = rebase_links("next week".into(), 0, 0, "Dana ".into(), vec![date]);
         rebased.push(AcceptedLink {
             title: "Dana".into(),
@@ -3400,14 +3341,7 @@ mod tests {
         let before = "caf\u{e9} next week";
         let found = g.date_suggestions(before.into(), vec![], 5).unwrap()[0].clone();
         assert_eq!((found.start, found.end), (5, 14));
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links(before.into(), 3, 1, "e\u{301}".into(), vec![link]);
         assert_eq!(rebased.len(), 1, "{rebased:?}");
         assert_eq!((rebased[0].start, rebased[0].end), (6, 15));
@@ -3443,14 +3377,7 @@ mod tests {
             "note: next week"
         );
         let found = g.date_suggestions(before.into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         assert_eq!((link.start, link.end), (3, 12));
         let rebased = rebase_links(before.into(), 0, 2, "\u{1f601}".into(), vec![link]);
         assert_eq!(rebased.len(), 1, "{rebased:?}");
@@ -3466,14 +3393,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let edit = edit_between(
             "next week".into(),
             "note: next week".into(),
@@ -3508,14 +3428,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let edit = edit_between(
             "next week".into(),
             "next week week".into(),
@@ -3549,14 +3462,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links("next week".into(), 0, 9, "Next week".into(), vec![link]);
         assert_eq!(rebased.len(), 1, "{rebased:?}");
         assert_eq!(rebased[0].day.as_deref(), Some("2026-12-04"));
@@ -3572,14 +3478,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links("next week".into(), 0, 9, "last week".into(), vec![link]);
         assert!(rebased.is_empty(), "{rebased:?}");
         assert_eq!(

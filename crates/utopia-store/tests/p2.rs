@@ -1,33 +1,12 @@
 //! P2 (v1.2+) acceptance scripts: query blocks and queryable attributes.
 
-use chrono::NaiveDate;
-use utopia_core::outline;
+mod support;
+
 use utopia_core::query::parse;
-use utopia_core::{BlockId, BlockKind, PageId};
+use utopia_core::BlockKind;
 use utopia_store::Store;
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
-}
-
-fn store() -> (Store, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut s = Store::open(dir.path().join("g.utopia")).unwrap();
-    s.set_today(Some(today()));
-    (s, dir)
-}
-
-fn write_under(s: &mut Store, page: &PageId, parent: Option<&BlockId>, text: &str) -> BlockId {
-    let plan = outline::append_block(s.page_state(page).unwrap(), parent);
-    let id = s.execute_plan(page, plan, None).unwrap().unwrap().block;
-    s.set_block_text(page, &id, text, None, None).unwrap();
-    s.commit_block(page, &id).unwrap();
-    id
-}
-
-fn write(s: &mut Store, page: &PageId, text: &str) -> BlockId {
-    write_under(s, page, None, text)
-}
+use support::{store_in_dir as store, today, write, write_under};
 
 /// When the row was last confirmed missing; the lost-row reconciliation rotates on it.
 fn lost_at(s: &Store, hash: &str) -> i64 {

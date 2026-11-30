@@ -1,36 +1,13 @@
 //! v1.1 (P1) acceptance scripts: §4.2 P1 list, FR-2.18/2.19, FR-3.9/3.11, AC-3.7, W2, W7.
 
+mod support;
+
 use chrono::NaiveDate;
 use utopia_core::outline;
 use utopia_core::{BlockId, BlockKind, PageId};
 use utopia_store::Store;
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
-}
-
-fn store() -> (Store, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut s = Store::open(dir.path().join("g.utopia")).unwrap();
-    s.set_today(Some(today()));
-    (s, dir)
-}
-
-fn write(s: &mut Store, page: &PageId, text: &str) -> BlockId {
-    let plan = outline::append_block(s.page_state(page).unwrap(), None);
-    let id = s.execute_plan(page, plan, None).unwrap().unwrap().block;
-    s.set_block_text(page, &id, text, None, None).unwrap();
-    s.commit_block(page, &id).unwrap();
-    id
-}
-
-fn texts(s: &mut Store, page: &PageId) -> Vec<(String, usize)> {
-    let st = s.page_state(page).unwrap().clone();
-    st.live_preorder()
-        .into_iter()
-        .map(|(id, d)| (st.block(&id).unwrap().text.clone(), d))
-        .collect()
-}
+use support::{rows as texts, store_in_dir as store, today, write};
 
 fn doctor_ok(s: &mut Store) {
     let r = s.doctor().unwrap();

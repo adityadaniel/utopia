@@ -5,14 +5,13 @@
 //! pending, the store reported a clean import, and the changes were gone. A store must keep
 //! them durable until the missing changes arrive, and say that it holds them.
 
-use chrono::NaiveDate;
+mod support;
+
 use utopia_core::{BlockId, BlockKind, Command, PageId};
 use utopia_doc::Frontier;
 use utopia_store::{EditOpts, Store};
 
-fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, d).unwrap()
-}
+use support::date;
 
 fn open(path: &std::path::Path) -> Store {
     let mut s = Store::open(path).unwrap();

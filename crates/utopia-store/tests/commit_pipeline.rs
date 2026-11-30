@@ -4,13 +4,12 @@
 //! Failures are injected through SQLite itself (an `outbox` trigger that aborts the
 //! commit) rather than a test-only hook, so the writer path runs unchanged.
 
-use chrono::NaiveDate;
+mod support;
+
 use utopia_core::{BlockId, PageId};
 use utopia_store::Store;
 
-fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, d).unwrap()
-}
+use support::{date, text};
 
 fn fail_commits(store: &Store) {
     store
@@ -39,16 +38,6 @@ fn allow_commits(store: &Store) {
         .conn()
         .execute_batch("DROP TRIGGER fail_commit")
         .unwrap();
-}
-
-fn text(store: &mut Store, page: &PageId, block: &BlockId) -> String {
-    store
-        .page_state(page)
-        .unwrap()
-        .block(block)
-        .unwrap()
-        .text
-        .clone()
 }
 
 fn count(store: &Store, sql: &str, page: &PageId) -> i64 {
