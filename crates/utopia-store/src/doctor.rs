@@ -24,11 +24,7 @@ impl DoctorReport {
 }
 
 fn strings(conn: &Connection, sql: &str) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+    crate::collect_rows(&mut conn.prepare(sql)?, [], |r| r.get(0))
 }
 
 /// Every projection row as text, excluding fields that legitimately differ between an
@@ -59,7 +55,7 @@ impl Store {
         let projector = Projector {
             conn,
             fmt: &self.date_format,
-            now: self.clock.unwrap_or_else(utopia_core::now_ms),
+            now: self.now(),
         };
         let mut work = ResolutionWork::default();
         // Tombstoned pages first, as in a normal commit.
@@ -75,16 +71,7 @@ impl Store {
             projector.project(st, None, &mut work)?;
         }
         // Everything may resolve differently once all pages exist again.
-        let keys = {
-            let mut stmt =
-                conn.prepare("SELECT DISTINCT dst_title_key FROM ref WHERE dst_kind='page'")?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        work.keys.extend(keys);
-        projector.reresolve(&mut work)?;
+        projector.reresolve_all(&mut work)?;
         Ok(())
     }
 
@@ -197,13 +184,11 @@ impl Store {
             ));
         }
         // 3: no cycles in parent_id.
-        let parents: HashMap<String, Option<String>> = {
-            let mut stmt = c.prepare("SELECT id, parent_id FROM block")?;
-            let rows = stmt
-                .query_map([], |x| Ok((x.get(0)?, x.get(1)?)))?
-                .collect::<rusqlite::Result<HashMap<_, _>>>()?;
-            rows
-        };
+        let parents: HashMap<String, Option<String>> = crate::collect_rows(
+            &mut c.prepare("SELECT id, parent_id FROM block")?,
+            [],
+            |x| Ok((x.get(0)?, x.get(1)?)),
+        )?;
         for start in parents.keys() {
             let mut cur = parents.get(start).cloned().flatten();
             let mut steps = 0;

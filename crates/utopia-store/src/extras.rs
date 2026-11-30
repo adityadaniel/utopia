@@ -76,19 +76,15 @@ impl Store {
         let mut seen: HashSet<(BlockId, usize)> = HashSet::new();
         for name in names {
             let Some(q) = fts_phrase(&name) else { continue };
-            let rows: Vec<(String, String, String, String)> = {
-                let mut stmt = self.conn.prepare_cached(
+            let rows: Vec<(String, String, String, String)> = crate::collect_rows(
+                &mut *self.conn.prepare_cached(
                     "SELECT f.block_id, b.page_id, p.title, b.text FROM block_fts f
                      JOIN block b ON b.rowid=f.rowid JOIN page p ON p.id=b.page_id
                      WHERE block_fts MATCH ?1 AND b.page_id<>?2 ORDER BY f.rowid DESC LIMIT 2000",
-                )?;
-                let rows = stmt
-                    .query_map(rusqlite::params![q, page.as_str()], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
-            };
+                )?,
+                rusqlite::params![q, page.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
             for (block, src_page, title, text) in rows {
                 for range in find_mentions(&text, &name) {
                     if seen.insert((BlockId(block.clone()), range.start)) {
@@ -141,7 +137,6 @@ impl Store {
             }],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(())
     }
 
@@ -252,7 +247,6 @@ impl Store {
             })],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(())
     }
 
@@ -276,7 +270,6 @@ impl Store {
             }],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(())
     }
 
@@ -357,7 +350,6 @@ impl Store {
         }
         self.seal_undo();
         self.execute(page, cmds, EditOpts::default())?;
-        self.seal_undo();
         Ok(first)
     }
 
@@ -482,7 +474,6 @@ impl Store {
             vec![(dst.clone(), dst_cmds), (src.clone(), src_cmds)],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(())
     }
 
@@ -609,7 +600,6 @@ impl Store {
             vec![(dst.clone(), dst_cmds), (src.clone(), src_cmds)],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(())
     }
 
@@ -632,9 +622,7 @@ impl Store {
             let moved = st.subtree(block, true).len();
             (plan, moved)
         };
-        self.seal_undo();
         self.execute_plan(page, plan, None)?;
-        self.seal_undo();
         Ok(moved)
     }
 
@@ -650,9 +638,7 @@ impl Store {
             let deleted = st.subtree(block, true).len();
             (plan, deleted)
         };
-        self.seal_undo();
         self.execute_plan(page, plan, None)?;
-        self.seal_undo();
         Ok(deleted)
     }
 
@@ -691,7 +677,6 @@ impl Store {
             vec![(dst.clone(), dst_cmds), (src.clone(), src_cmds)],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(dst)
     }
 
@@ -757,16 +742,14 @@ impl Store {
         }
         // Pages referenced but not exported (Roam omits some) are created like on commit.
         self.sync_index()?;
-        let unresolved: Vec<String> = {
-            let mut stmt = self.conn.prepare(
+        let unresolved: Vec<String> = crate::collect_rows(
+            &mut self.conn.prepare(
                 "SELECT DISTINCT b.text FROM ref r JOIN block b ON b.id=r.src_block_id
                  WHERE r.dst_kind='page' AND r.dst_page_id IS NULL",
-            )?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
+            )?,
+            [],
+            |r| r.get(0),
+        )?;
         for text in unresolved {
             for r in extract_refs(&text).into_iter().filter(|r| r.is_page_like()) {
                 if self.find_page(&r.target)?.is_none() {

@@ -246,15 +246,10 @@ impl BlockEditor {
     pub fn vim_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<BlockEditor>) {
         let step = self.vim_mut().parser.feed(key);
         match step {
-            Step::Pending(_) => {
+            Step::Pending(_) | Step::Cancel => {
                 cx.emit(EditorEvent::VimChanged);
                 cx.notify();
             }
-            Step::Cancel => {
-                cx.emit(EditorEvent::VimChanged);
-                cx.notify();
-            }
-            Step::Pass => {}
             Step::Run(command) => {
                 self.vim_run(command, window, cx);
                 self.vim_mut().parser.reset();

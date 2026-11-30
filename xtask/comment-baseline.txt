@@ -1,6 +1,6 @@
 # Comment ratchet: comment lines each file may still hold (docs/adr/0001-no-code-comments.md).
 # A count may only go down. Regenerate with `cargo run -p xtask -- comments --update`.
-# total 10655
+# total 10647
 34 crates/utopia-api/src/access.rs
 25 crates/utopia-api/src/client.rs
 301 crates/utopia-api/src/lib.rs
@@ -34,7 +34,6 @@
 29 crates/utopia-mcp/tests/protocol.rs
 38 crates/utopia-mcp/tests/support/mod.rs
 118 crates/utopia-mcp/tests/tools.rs
-6 crates/utopia-store/examples/seed_sidebar.rs
 73 crates/utopia-store/src/attach.rs
 15 crates/utopia-store/src/blockquery.rs
 46 crates/utopia-store/src/crypt.rs
@@ -44,7 +43,7 @@
 260 crates/utopia-store/src/lib.rs
 41 crates/utopia-store/src/owner.rs
 12 crates/utopia-store/src/pagegraph.rs
-241 crates/utopia-store/src/pages.rs
+239 crates/utopia-store/src/pages.rs
 50 crates/utopia-store/src/project.rs
 136 crates/utopia-store/src/query.rs
 62 crates/utopia-store/src/schema.rs

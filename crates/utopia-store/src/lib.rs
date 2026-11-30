@@ -112,6 +112,16 @@ pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 /// A pending outbox row: `(seq, page, client_seq, payload)`.
 pub type OutboxRow = (i64, PageId, i64, Vec<u8>);
 
+pub(crate) fn collect_rows<T, C: FromIterator<T>>(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+    map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<C> {
+    Ok(stmt
+        .query_map(params, map)?
+        .collect::<rusqlite::Result<C>>()?)
+}
+
 struct DocEntry {
     doc: LoroPageDoc,
     /// Version confirmed durable in `page_doc` + `page_update`. Only a committed job may
@@ -285,21 +295,15 @@ impl Store {
         let date_format = meta("date_format")?
             .map(|p| DateFormat::with_previous(p, previous))
             .unwrap_or_default();
-        let collapsed = {
-            let mut stmt = conn
-                .prepare("SELECT substr(key, 11) FROM local_state WHERE key LIKE 'collapsed:%'")?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter().map(BlockId).collect()
-        };
-        let own_trash = {
-            let mut stmt = conn.prepare("SELECT id FROM trash")?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter().map(PageId).collect()
-        };
+        let collapsed = collect_rows(
+            &mut conn
+                .prepare("SELECT substr(key, 11) FROM local_state WHERE key LIKE 'collapsed:%'")?,
+            [],
+            |r| Ok(BlockId(r.get(0)?)),
+        )?;
+        let own_trash = collect_rows(&mut conn.prepare("SELECT id FROM trash")?, [], |r| {
+            Ok(PageId(r.get(0)?))
+        })?;
         // A fresh CRDT peer per session: copies of the file on two machines can never
         // reuse a peer id (Loro requires unique peers per writer).
         let peer = (ulid::Ulid::new().0 as u64) & ((1 << 53) - 1);
@@ -837,13 +841,11 @@ impl Store {
                 params![key, value],
             )?;
         }
-        let dailies: Vec<(String, String)> = {
-            let mut stmt = tx.prepare("SELECT id, daily_date FROM page WHERE kind='daily'")?;
-            let rows = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
+        let dailies: Vec<(String, String)> = collect_rows(
+            &mut tx.prepare("SELECT id, daily_date FROM page WHERE kind='daily'")?,
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         for (id, date) in dailies {
             if let Some(d) = utopia_core::date::parse_iso(&date) {
                 let title = fmt.format(d);
@@ -854,24 +856,12 @@ impl Store {
             }
         }
         // Re-resolve every reference: forms that parse as dates may have changed.
-        let keys: HashSet<String> = {
-            let mut stmt =
-                tx.prepare("SELECT DISTINCT dst_title_key FROM ref WHERE dst_kind='page'")?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<HashSet<_>>>()?;
-            rows
-        };
-        let projector = project::Projector {
+        project::Projector {
             conn: &tx,
             fmt: &fmt,
             now: self.clock.unwrap_or_else(utopia_core::now_ms),
-        };
-        projector.reresolve(&mut project::ResolutionWork {
-            keys,
-            pages: HashSet::new(),
-            changed: HashSet::new(),
-        })?;
+        }
+        .reresolve_all(&mut project::ResolutionWork::default())?;
         tx.commit()?;
         self.date_format = fmt;
         // Re-resolving moved reference edges on this connection without a commit, so the
@@ -893,7 +883,7 @@ impl Store {
             "SELECT EXISTS(SELECT 1 FROM page_doc WHERE page_id=?1)",
             [page.as_str()],
             |r| r.get(0),
-        )? || self.docs.contains_key(page))
+        )?)
     }
 
     fn load_doc(&mut self, page: &PageId) -> Result<&mut DocEntry> {
@@ -918,15 +908,13 @@ impl Store {
             let Some(snap) = snap else {
                 return Err(StoreError::NotFound(format!("page {page}")));
             };
-            let updates: Vec<Vec<u8>> = {
-                let mut stmt = self.conn.prepare_cached(
+            let updates: Vec<Vec<u8>> = collect_rows(
+                &mut *self.conn.prepare_cached(
                     "SELECT payload FROM page_update WHERE page_id=?1 ORDER BY seq",
-                )?;
-                let rows = stmt
-                    .query_map([page.as_str()], |r| r.get(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
-            };
+                )?,
+                [page.as_str()],
+                |r| r.get(0),
+            )?;
             let mut doc = LoroPageDoc::load(page.clone(), &snap, &updates, self.peer)?;
             // The changes that wait for another device's earlier ones are not in any
             // snapshot; without this they would be gone after a restart (§2.3.7).
@@ -1405,16 +1393,14 @@ impl Store {
     /// Pending outbox rows: `(seq, page, client_seq, payload)`.
     pub fn outbox_pending(&self, limit: usize) -> Result<Vec<OutboxRow>> {
         self.read_barrier()?;
-        let mut stmt = self.conn.prepare(
-            "SELECT seq, page_id, client_seq, payload FROM outbox WHERE sent_at IS NULL
-             ORDER BY seq LIMIT ?1",
-        )?;
-        let rows = stmt
-            .query_map([limit as i64], |r| {
-                Ok((r.get(0)?, PageId(r.get(1)?), r.get(2)?, r.get(3)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        collect_rows(
+            &mut self.conn.prepare(
+                "SELECT seq, page_id, client_seq, payload FROM outbox WHERE sent_at IS NULL
+                 ORDER BY seq LIMIT ?1",
+            )?,
+            [limit as i64],
+            |r| Ok((r.get(0)?, PageId(r.get(1)?), r.get(2)?, r.get(3)?)),
+        )
     }
 
     /// How many changes are waiting for the relay, without loading their payloads (the
@@ -1433,16 +1419,14 @@ impl Store {
     /// only: the payloads are not read.
     pub fn outbox_pending_by_page(&self) -> Result<Vec<(PageId, usize)>> {
         self.read_barrier()?;
-        let mut stmt = self.conn.prepare(
-            "SELECT page_id, count(*) FROM outbox WHERE sent_at IS NULL
-             GROUP BY page_id ORDER BY page_id",
-        )?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((PageId(r.get::<_, String>(0)?), r.get::<_, i64>(1)? as usize))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        collect_rows(
+            &mut self.conn.prepare(
+                "SELECT page_id, count(*) FROM outbox WHERE sent_at IS NULL
+                 GROUP BY page_id ORDER BY page_id",
+            )?,
+            [],
+            |r| Ok((PageId(r.get::<_, String>(0)?), r.get::<_, i64>(1)? as usize)),
+        )
     }
 
     pub fn outbox_mark_sent(&self, seqs: &[i64]) -> Result<()> {
@@ -1508,13 +1492,13 @@ impl Store {
     /// Every page with a shard (live or tombstoned).
     pub fn all_page_ids(&self) -> Result<Vec<PageId>> {
         self.read_barrier()?;
-        let mut stmt = self
-            .conn
-            .prepare("SELECT page_id FROM page_doc ORDER BY page_id")?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows.into_iter().map(PageId).collect())
+        collect_rows(
+            &mut self
+                .conn
+                .prepare("SELECT page_id FROM page_doc ORDER BY page_id")?,
+            [],
+            |r| Ok(PageId(r.get(0)?)),
+        )
     }
 }
 

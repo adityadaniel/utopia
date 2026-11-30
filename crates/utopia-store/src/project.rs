@@ -83,11 +83,12 @@ pub fn page_keys(conn: &Connection, page: &PageId) -> Result<PageKeys> {
     let Some((live, title_key, daily_date)) = row else {
         return Ok(PageKeys::default());
     };
-    let mut stmt =
-        conn.prepare_cached("SELECT alias_key FROM alias WHERE page_id=?1 ORDER BY alias_key")?;
-    let alias_keys = stmt
-        .query_map([page.as_str()], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<String>>>()?;
+    let alias_keys = crate::collect_rows(
+        &mut *conn
+            .prepare_cached("SELECT alias_key FROM alias WHERE page_id=?1 ORDER BY alias_key")?,
+        [page.as_str()],
+        |r| r.get(0),
+    )?;
     Ok(PageKeys {
         live,
         title_key,
@@ -111,58 +112,47 @@ struct Row {
     deleted_at: Option<i64>,
 }
 
+fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Row)> {
+    Ok((
+        r.get(0)?,
+        Row {
+            page_id: r.get(1)?,
+            parent_id: r.get(2)?,
+            position: r.get(3)?,
+            depth: r.get(4)?,
+            text: r.get(5)?,
+            block_type: r.get(6)?,
+            heading_level: r.get(7)?,
+            checked: r.get(8)?,
+            created_at: r.get(9)?,
+            updated_at: r.get(10)?,
+            deleted_at: r.get(11)?,
+        },
+    ))
+}
+
 fn load_rows(conn: &Connection, page: &PageId) -> Result<HashMap<String, Row>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, page_id, parent_id, position, depth, text, block_type, heading_level,
-                checked, created_at, updated_at, deleted_at
-         FROM block WHERE page_id=?1",
-    )?;
-    let rows = stmt
-        .query_map([page.as_str()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                Row {
-                    page_id: r.get(1)?,
-                    parent_id: r.get(2)?,
-                    position: r.get(3)?,
-                    depth: r.get(4)?,
-                    text: r.get(5)?,
-                    block_type: r.get(6)?,
-                    heading_level: r.get(7)?,
-                    checked: r.get(8)?,
-                    created_at: r.get(9)?,
-                    updated_at: r.get(10)?,
-                    deleted_at: r.get(11)?,
-                },
-            ))
-        })?
-        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
-    Ok(rows)
+    crate::collect_rows(
+        &mut *conn.prepare_cached(
+            "SELECT id, page_id, parent_id, position, depth, text, block_type, heading_level,
+                    checked, created_at, updated_at, deleted_at
+             FROM block WHERE page_id=?1",
+        )?,
+        [page.as_str()],
+        read_row,
+    )
 }
 
 fn load_row(conn: &Connection, id: &BlockId) -> Result<Option<Row>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT page_id, parent_id, position, depth, text, block_type, heading_level,
+        "SELECT id, page_id, parent_id, position, depth, text, block_type, heading_level,
                 checked, created_at, updated_at, deleted_at
          FROM block WHERE id=?1",
     )?;
     Ok(stmt
-        .query_row([id.as_str()], |r| {
-            Ok(Row {
-                page_id: r.get(0)?,
-                parent_id: r.get(1)?,
-                position: r.get(2)?,
-                depth: r.get(3)?,
-                text: r.get(4)?,
-                block_type: r.get(5)?,
-                heading_level: r.get(6)?,
-                checked: r.get(7)?,
-                created_at: r.get(8)?,
-                updated_at: r.get(9)?,
-                deleted_at: r.get(10)?,
-            })
-        })
-        .optional()?)
+        .query_row([id.as_str()], read_row)
+        .optional()?
+        .map(|(_, row)| row))
 }
 
 /// The projected row for a block, or `None` if the block does not belong to this page's
@@ -191,6 +181,10 @@ fn row_for(st: &PageState, id: &BlockId) -> Option<Row> {
         updated_at: b.updated_at,
         deleted_at,
     })
+}
+
+fn ref_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, String, Option<String>)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
 }
 
 pub struct Projector<'a> {
@@ -516,14 +510,14 @@ impl Projector<'_> {
 
     /// The page destinations this block currently references, if any.
     fn dst_pages_of_block(&self, id: &BlockId) -> Result<HashSet<PageId>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT DISTINCT dst_page_id FROM ref
-             WHERE src_block_id=?1 AND dst_kind='page' AND dst_page_id IS NOT NULL",
-        )?;
-        let rows = stmt.query_map([id.as_str()], |r| r.get::<_, String>(0))?;
-        Ok(rows
-            .map(|r| r.map(PageId))
-            .collect::<rusqlite::Result<HashSet<_>>>()?)
+        crate::collect_rows(
+            &mut *self.conn.prepare_cached(
+                "SELECT DISTINCT dst_page_id FROM ref
+                 WHERE src_block_id=?1 AND dst_kind='page' AND dst_page_id IS NOT NULL",
+            )?,
+            [id.as_str()],
+            |r| Ok(PageId(r.get(0)?)),
+        )
     }
 
     /// Rewrite the ref edges and FTS row of one block (FR-3.8: only touched rows).
@@ -590,6 +584,18 @@ impl Projector<'_> {
         Ok(())
     }
 
+    pub fn reresolve_all(&self, work: &mut ResolutionWork) -> Result<usize> {
+        let keys: Vec<String> = crate::collect_rows(
+            &mut self
+                .conn
+                .prepare("SELECT DISTINCT dst_title_key FROM ref WHERE dst_kind='page'")?,
+            [],
+            |r| r.get(0),
+        )?;
+        work.keys.extend(keys);
+        self.reresolve(work)
+    }
+
     /// Re-resolve page refs affected by identity changes (FR-3.6, FR-3.12, AC-2.10).
     /// Bounded by the `dst_title_key` and `dst_page_id` indexes: no other rows are read.
     pub fn reresolve(&self, work: &mut ResolutionWork) -> Result<usize> {
@@ -600,22 +606,18 @@ impl Projector<'_> {
                  WHERE dst_kind='page' AND dst_title_key=?1",
             )?;
             for k in &work.keys {
-                candidates.extend(
-                    by_key
-                        .query_map([k], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?,
-                );
+                candidates.extend(crate::collect_rows::<_, Vec<_>>(&mut by_key, [k], ref_row)?);
             }
             let mut by_page = self.conn.prepare_cached(
                 "SELECT id, dst_title_key, dst_page_id FROM ref
                  WHERE dst_kind='page' AND dst_page_id=?1",
             )?;
             for p in &work.pages {
-                candidates.extend(
-                    by_page
-                        .query_map([p.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?,
-                );
+                candidates.extend(crate::collect_rows::<_, Vec<_>>(
+                    &mut by_page,
+                    [p.as_str()],
+                    ref_row,
+                )?);
             }
         }
         candidates.sort();
@@ -629,12 +631,13 @@ impl Projector<'_> {
             .filter(|k| utopia_core::date::parse_iso(k).is_some())
             .collect();
         if !dates.is_empty() {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT DISTINCT dst_title_key FROM ref WHERE dst_kind='page' AND dst_page_id IS NULL",
+            let keys: Vec<String> = crate::collect_rows(
+                &mut *self.conn.prepare_cached(
+                    "SELECT DISTINCT dst_title_key FROM ref WHERE dst_kind='page' AND dst_page_id IS NULL",
+                )?,
+                [],
+                |r| r.get(0),
             )?;
-            let keys = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut by_key = self.conn.prepare_cached(
                 "SELECT id, dst_title_key, dst_page_id FROM ref
                  WHERE dst_kind='page' AND dst_title_key=?1 AND dst_page_id IS NULL",
@@ -642,11 +645,11 @@ impl Projector<'_> {
             for k in keys {
                 if let Some(d) = parse_unambiguous_date(&k, self.fmt) {
                     if dates.contains(&iso(d)) {
-                        candidates.extend(
-                            by_key
-                                .query_map([&k], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                                .collect::<rusqlite::Result<Vec<_>>>()?,
-                        );
+                        candidates.extend(crate::collect_rows::<_, Vec<_>>(
+                            &mut by_key,
+                            [&k],
+                            ref_row,
+                        )?);
                     }
                 }
             }
