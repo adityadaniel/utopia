@@ -2828,3 +2828,78 @@ fn vm_10_p_after_an_undone_cut_copies(cx: &mut TestAppContext) {
     assert!(before.iter().all(|id| after.contains(id)));
     let _ = ws;
 }
+
+fn cursor_opacity(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<f32> {
+    ws.update(cx, |w, cx| w.editor().read(cx).block_cursor_opacity())
+}
+
+fn after(d: std::time::Duration, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(d);
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn vm_block_cursor_holds_solid_after_a_key_then_fades_and_rests_when_inactive(
+    cx: &mut TestAppContext,
+) {
+    use std::time::Duration;
+    use utopia_ui::field::BLINK_INTERVAL;
+    use utopia_ui::theme::{VIM_CURSOR_FADE, VIM_CURSOR_HIDDEN};
+    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+        seed_roots(s, &["alpha beta"]);
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| window.is_window_active()));
+    assert_eq!(mode(&ws, cx), Mode::Normal);
+
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_opacity(&ws, cx),
+        Some(1.),
+        "solid at once after a key"
+    );
+    after(BLINK_INTERVAL - Duration::from_millis(10), cx);
+    assert_eq!(cursor_opacity(&ws, cx), Some(1.), "solid through the hold");
+    after(Duration::from_millis(10) + VIM_CURSOR_FADE / 2, cx);
+    let mid = cursor_opacity(&ws, cx).unwrap();
+    assert!(mid > 0. && mid < 1., "half way down the fade: {mid}");
+    after(VIM_CURSOR_FADE / 2 + VIM_CURSOR_HIDDEN / 2, cx);
+    assert_eq!(cursor_opacity(&ws, cx), Some(0.), "briefly gone");
+
+    cx.simulate_keystrokes("0");
+    cx.run_until_parked();
+    assert_eq!(cursor(&ws, cx), 0);
+    assert_eq!(cursor_opacity(&ws, cx), Some(1.), "a move shows it at once");
+    after(BLINK_INTERVAL + VIM_CURSOR_FADE / 2, cx);
+    assert!(cursor_opacity(&ws, cx).unwrap() < 1.);
+    cx.simulate_keystrokes("2");
+    cx.run_until_parked();
+    assert_eq!(pending(&ws, cx), "2");
+    assert_eq!(
+        cursor_opacity(&ws, cx),
+        Some(1.),
+        "a key that moves nothing (a count) holds it solid too"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    cx.deactivate_window();
+    after(BLINK_INTERVAL + VIM_CURSOR_FADE / 2, cx);
+    assert!(!cx.update(|window, _| window.is_window_active()));
+    assert_eq!(
+        cursor_opacity(&ws, cx),
+        Some(1.),
+        "an inactive window shows a steady cursor"
+    );
+
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("i");
+    cx.run_until_parked();
+    assert_eq!(mode(&ws, cx), Mode::Insert);
+    assert_eq!(cursor_opacity(&ws, cx), None, "Insert draws the bar caret");
+}

@@ -162,11 +162,16 @@ An icon-only button has a tooltip with its name (GPUI has no accessible label, �
 | `SCROLL_ANIM` | 200 ms, ease-out | Smooth scroll of the pane row (§4.3) |
 | `BLINK_INTERVAL` | 500 ms | Caret blink, after 500 ms steady from the last keystroke |
 | `CARET_GLIDE` | 80 ms, ease-out cubic | Optional movement of the painted caret while editing a block |
+| `VIM_CURSOR_FADE` | 250 ms, ease-in-out sine | Each opacity ramp of the Vim block cursor's blink, out and back in |
+| `VIM_CURSOR_HIDDEN` | 100 ms | The block cursor fully gone, between the ramps |
+| `VIM_CURSOR_SOLID` | 400 ms | The block cursor fully solid, between blinks. Two ramps, the gap and this make one 1 s cycle, the bar caret's |
+| `VIM_CURSOR_BLINKS` | 15 | Blinks after the last keystroke or move; then the block cursor stays solid until the next one |
 
 Rules:
 - Nothing else animates. Collapse, expand, menus, the palette and the pinned day header appear and go at once.
+- The Vim block cursor (§3.1) blinks by fading: solid for `BLINK_INTERVAL` after every keystroke (a count or an operator too) or move, then each cycle ramps out over `VIM_CURSOR_FADE`, stays gone for `VIM_CURSOR_HIDDEN`, ramps back in and holds solid for `VIM_CURSOR_SOLID`. Every ramp ends at exactly 0 or 1. After `VIM_CURSOR_BLINKS` cycles it rests solid, as a terminal stops blinking after a while: a ramp redraws the window on every display frame, so an idle cursor must not cost that forever. In an inactive window or an unfocused editor it is solid and steady. Frames are requested only on a ramp; a solid or gone stretch wakes once, by timer, at its end.
 - Smooth caret movement is off by default. When enabled, nearby moves within a block glide from the current painted position. Clicks, selection, IME composition, reflow, and long or cross-block moves place the caret immediately.
-- The system setting Reduce Motion makes smooth scrolls and caret movement immediate.
+- The system setting Reduce Motion makes smooth scrolls and caret movement immediate. The Vim block cursor then blinks without fading: it switches off and on at the midpoints of its ramps, on the same cycle, and requests no animation frames.
 - A new animation adds a token here. Opening is slower than closing (close in about two thirds of the time).
 
 ## 3. Components
@@ -195,7 +200,7 @@ Each component lists its states. A state that is not listed does not change the 
 |---|---|
 | Hover | The caret shows in the gutter; the bullet becomes a grip (2 × 3 dots, 2px each, `--bullet`) |
 | Editing | Raw markup, text caret; the gutter caret and the grip show. In the raw text a reference is `--link`, a tag is `--tag-ink`, and a Markdown link's `[text]` is `--link` with its `(url)` in `--muted` |
-| Editing, Vim Normal | A block cursor, not a bar: the cell from the cursor's grapheme to the next one on the same line, `--selection` fill with a 1px `--link` outline, painted under the text. Steady, never blinking (§2.6). An empty block, a line break and a wrap use a minimum width. The rest as Editing |
+| Editing, Vim Normal | A block cursor, not a bar: the cell from the cursor's grapheme to the next one on the same line, a solid `--link` fill with no border, painted over the text. The grapheme under it is redrawn in `--paper`, as a terminal draws it in the background colour: 5.9:1 light, 6.9:1 dark, where `--ink` on `--link` would be 2.9:1 and 2.0:1. While it fades (§2.6) fill and glyph fade together, so at opacity 0 the text shows exactly as it is. An emoji keeps its own colours and the fill sits behind it; so do a ligature, a cell the caret is still gliding to, and the placeholder of an empty block. A grapheme that starts a wrapped line takes the cell at the start of that line. An empty block, a line break and a wrap use a minimum width. The rest as Editing |
 | Selected (block selection) | `--selection` fill behind the row |
 
 | State (checkbox) | Look |

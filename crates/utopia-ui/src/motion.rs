@@ -29,3 +29,7 @@ pub(crate) fn reduce_motion() -> bool {
 pub(crate) fn reduce_motion() -> bool {
     false
 }
+
+pub(crate) fn ease_in_out_sine(t: f32) -> f32 {
+    0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0., 1.)).cos()
+}
