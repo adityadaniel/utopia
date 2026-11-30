@@ -11,7 +11,10 @@ Captured with `UTOPIA_SHOT_SCRIPT` and `UTOPIA_APPEARANCE=light|dark` against a 
 | `light-wrap-next.png`, `dark-wrap-next.png` | Cursor on `p`, the first grapheme of the second visual row: the cell sits on `p` at full width. Before the fix, gpui placed it at the end of the row above, where the overlay drew a white `p` that is not there. |
 | `light-emoji.png`, `dark-emoji.png` | Emoji: the cell sits behind it and the emoji keeps its colours. |
 | `light-cjk.png` | A wide CJK grapheme (`日`, a font-fallback run): full-width cell, glyph in `--paper`. |
-| `light-empty.png`, `dark-empty.png` | Empty block: min-width cell at the start, with the placeholder's first letter showing through in `--muted` (the quad is under the text). |
+| `light-empty.png` | Empty block (after review M1): the cell sits on the placeholder's first letter, redrawn in `--paper`. |
+| `dark-empty.png` | Empty block before review M1: a min-width cell under the placeholder (superseded by `light-empty.png`). |
+| `light-link-text.png` | Review M1: the cursor on `--link` text inside `[[Linked page]]`; the letter is redrawn in `--paper`, readable on the solid cell. |
+| `light-overhang-clipped.png` | Review L2: the cursor on the first `f` of "office". The redrawn glyph is clipped to the cell, so the part of the `f` hook outside the cell keeps its ink colour and no paper-on-paper sliver appears. The system font formed no `ffi` ligature here: each `f` is its own glyph. |
 | `light-linebreak.png` | The empty middle line of a block with two soft line breaks: min-width cell. |
 | `light-smooth-caret-letter.png` | With `"smooth_caret": true`, the cell settles and the glyph overlay draws (white `h`). |
 | `light-fade-*.png`, `dark-fade-*.png` | One keystroke, then a burst of shots across the blink cycles. Each frame was sampled at a pixel of the cell (RGB), against solid and paper. Light: solid (45,84,199); `high` (91,122,212) ≈ 0.78; `mid` (153,173,229) ≈ 0.49; `low` (234,238,250) ≈ 0.10. Dark: solid (121,154,233); `high` (103,130,192) ≈ 0.81; `mid` (64,77,106) ≈ 0.40. Fill and letter fade together, and the letter stays registered on the line's glyph. |

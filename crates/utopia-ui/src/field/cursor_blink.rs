@@ -83,7 +83,7 @@ pub fn fade_at(since_move: Duration, reduce_motion: bool) -> Fade {
 pub struct CursorBlink {
     since: Option<Instant>,
     alarm: Option<Instant>,
-    painted: Option<f32>,
+    painted: Option<Fade>,
 }
 
 impl CursorBlink {
@@ -96,7 +96,7 @@ impl CursorBlink {
         *self = Self::default();
     }
 
-    pub fn painted(&self) -> Option<f32> {
+    pub fn painted(&self) -> Option<Fade> {
         self.painted
     }
 
@@ -114,7 +114,7 @@ impl CursorBlink {
             self.restart();
             Fade::SOLID
         };
-        self.painted = Some(fade.opacity);
+        self.painted = Some(fade);
         fade
     }
 
@@ -291,7 +291,7 @@ mod tests {
         let later = mid + BLINK_INTERVAL + VIM_CURSOR_FADE / 2;
         assert!(b.sample(later, true, || false).opacity < 1.);
         assert_eq!(b.sample(later, false, || false), Fade::SOLID);
-        assert_eq!(b.painted(), Some(1.));
+        assert_eq!(b.painted(), Some(Fade::SOLID));
         let f = b.sample(later, true, || false);
         assert_eq!(f.opacity, 1., "back from an inactive window starts a hold");
         b.clear();

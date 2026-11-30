@@ -17,7 +17,7 @@ use utopia_ui::pane_stack::{Click, Origin};
 use utopia_ui::settings::{SettingsView, Tab};
 use utopia_ui::theme::{
     Theme, BLOCK_TEXT_LEFT, CHILD_INDENT, CONTENT_PADDING_X, DAY_DIVIDER_BELOW, DAY_GAP,
-    NARROW_INDENT, REFERENCE, SIDEBAR_WIDTH,
+    NARROW_INDENT, REFERENCE, SIDEBAR_WIDTH, VIM_CURSOR_MIN_WIDTH,
 };
 use utopia_ui::workspace::Workspace;
 
@@ -4819,4 +4819,87 @@ fn live_updates_text_keeps_its_padding(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+fn vim_block_setup<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.set_global(Theme::light());
+        install_keymap(cx, None);
+        utopia_ui::appearance::set_vim(cx, true, std::path::Path::new("")).unwrap();
+    });
+    let mut store = Store::open_in_memory().unwrap();
+    store.set_today(Some(today()));
+    let (p, b) = store.open_daily(today()).unwrap();
+    store.set_block_text(&p, &b, text, None, None).unwrap();
+    store.commit_block(&p, &b).unwrap();
+    store.sync_index().unwrap();
+    let app = cx.new(|_| AppState::new(store));
+    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
+    cx.simulate_resize(size(px(W), px(H)));
+    ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
+    cx.run_until_parked();
+    (ws, cx)
+}
+
+fn cursor_cell(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> utopia_ui::field::CursorCell {
+    ws.update(cx, |w, cx| w.editor().read(cx).block_cursor_cell())
+        .expect("the block cursor is drawn in Vim Normal")
+}
+
+#[gpui::test]
+fn vim_block_cursor_on_the_first_grapheme_of_a_wrapped_row_sits_on_that_row(
+    cx: &mut TestAppContext,
+) {
+    use utopia_ui::field::CellInk;
+    let long = "wrapping words ".repeat(40);
+    let (ws, cx) = vim_block_setup(cx, long.trim_end());
+    let first = cursor_cell(&ws, cx);
+    assert_eq!(first.ink, CellInk::Redrawn);
+    cx.simulate_keystrokes("j");
+    cx.run_until_parked();
+    let row2 = cursor_cell(&ws, cx);
+    assert!(
+        (row2.bounds.origin.x - first.bounds.origin.x).abs() < px(0.5),
+        "the cell starts its row, not the end of the row above: {row2:?} {first:?}"
+    );
+    assert!(
+        (row2.bounds.origin.y - (first.bounds.origin.y + first.bounds.size.height)).abs() < px(0.5),
+        "one line down: {row2:?} {first:?}"
+    );
+    assert!(
+        row2.bounds.size.width > px(VIM_CURSOR_MIN_WIDTH),
+        "a whole letter wide, not the minimum: {row2:?}"
+    );
+    assert_eq!(
+        row2.ink,
+        CellInk::Redrawn,
+        "the letter is redrawn in the cell"
+    );
+}
+
+#[gpui::test]
+fn vim_block_cursor_redraws_its_letter_with_smooth_caret_on(cx: &mut TestAppContext) {
+    use utopia_ui::field::CellInk;
+    let (ws, cx) = vim_block_setup(cx, "alpha beta");
+    cx.update(|_, cx| {
+        utopia_ui::appearance::set_smooth_caret(cx, true, std::path::Path::new("")).unwrap();
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let before = cursor_cell(&ws, cx);
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    let after = cursor_cell(&ws, cx);
+    assert!(
+        after.bounds.origin.x > before.bounds.origin.x,
+        "{after:?} {before:?}"
+    );
+    assert_eq!(
+        after.ink,
+        CellInk::Redrawn,
+        "a Vim motion lands at once, so the cell is settled on its letter"
+    );
 }

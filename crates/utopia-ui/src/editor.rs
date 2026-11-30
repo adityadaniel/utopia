@@ -497,8 +497,13 @@ impl BlockEditor {
             cx.notify();
         });
         let me = cx.entity().downgrade();
-        let keys = cx.intercept_keystrokes(move |_, _, cx| {
-            me.update(cx, |this, cx| this.hold_block_cursor(cx)).ok();
+        let keys = cx.intercept_keystrokes(move |_, window, cx| {
+            me.update(cx, |this, cx| {
+                if this.focus.is_focused(window) {
+                    this.hold_block_cursor(cx);
+                }
+            })
+            .ok();
         });
         Self {
             app,
@@ -523,8 +528,12 @@ impl BlockEditor {
         }
     }
 
-    pub fn block_cursor_opacity(&self) -> Option<f32> {
-        self.field.block_cursor_opacity()
+    pub fn block_cursor_fade(&self) -> Option<crate::field::Fade> {
+        self.field.block_cursor_fade()
+    }
+
+    pub fn block_cursor_cell(&self) -> Option<crate::field::CursorCell> {
+        self.field.block_cursor_cell()
     }
 
     fn sync_block_blink(&mut self, block: bool) {

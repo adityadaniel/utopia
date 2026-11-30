@@ -11,6 +11,7 @@ use utopia_store::Store;
 use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::editor::BlockEditor;
+use utopia_ui::field::{Fade, Wake};
 use utopia_ui::theme::Theme;
 use utopia_ui::vim::{Mode, Register, Resume};
 use utopia_ui::workspace::Workspace;
@@ -2829,8 +2830,12 @@ fn vm_10_p_after_an_undone_cut_copies(cx: &mut TestAppContext) {
     let _ = ws;
 }
 
+fn cursor_fade(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Fade> {
+    ws.update(cx, |w, cx| w.editor().read(cx).block_cursor_fade())
+}
+
 fn cursor_opacity(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<f32> {
-    ws.update(cx, |w, cx| w.editor().read(cx).block_cursor_opacity())
+    cursor_fade(ws, cx).map(|f| f.opacity)
 }
 
 fn after(d: std::time::Duration, cx: &mut VisualTestContext) {
@@ -2902,4 +2907,40 @@ fn vm_block_cursor_holds_solid_after_a_key_then_fades_and_rests_when_inactive(
     cx.run_until_parked();
     assert_eq!(mode(&ws, cx), Mode::Insert);
     assert_eq!(cursor_opacity(&ws, cx), None, "Insert draws the bar caret");
+}
+
+#[gpui::test]
+fn vm_block_cursor_hold_ends_by_its_own_timer_without_a_forced_repaint(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    use utopia_ui::field::BLINK_INTERVAL;
+    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+        seed_roots(s, &["alpha beta"]);
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx).map(|f| f.wake),
+        Some(Wake::After(BLINK_INTERVAL)),
+        "solid, with one timer armed for the end of the hold"
+    );
+    cx.executor()
+        .advance_clock(BLINK_INTERVAL - Duration::from_millis(1));
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx).map(|f| f.wake),
+        Some(Wake::After(BLINK_INTERVAL)),
+        "nothing draws during the hold"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        Some(Fade {
+            opacity: 1.,
+            wake: Wake::NextFrame
+        }),
+        "the timer drew a frame at the end of the hold, which starts the ramp"
+    );
 }

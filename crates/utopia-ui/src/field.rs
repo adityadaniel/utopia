@@ -6,9 +6,10 @@
 use std::ops::Range;
 
 use gpui::{
-    fill, point, px, size, App, Bounds, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, FontId, GlobalElementId, GlyphId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, PaintQuad, Pixels, Point, StyledText, TextLayout, Window,
+    fill, point, px, size, App, Bounds, ContentMask, Element, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, FocusHandle, FontId, GlobalElementId, GlyphId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, Point, StyledText, TextLayout,
+    Window,
 };
 use utopia_core::text as t;
 
@@ -17,7 +18,8 @@ use crate::theme::{theme, Theme, VIM_CURSOR_MIN_WIDTH};
 mod caret_motion;
 use caret_motion::{CaretMotion, Target as CaretTarget};
 mod cursor_blink;
-use cursor_blink::{CursorBlink, Wake};
+use cursor_blink::CursorBlink;
+pub use cursor_blink::{Fade, Wake};
 
 /// Where to put the caret once the next layout is known (Up/Down between blocks keeps
 /// the horizontal position, §13.5). The x is in window coordinates, so a block at another
@@ -76,6 +78,7 @@ pub struct TextField {
     bounds: Option<Bounds<Pixels>>,
     caret_motion: Option<CaretMotion>,
     cursor_blink: CursorBlink,
+    cursor_cell: Option<CursorCell>,
 }
 
 impl TextField {
@@ -92,10 +95,15 @@ impl TextField {
 
     pub fn clear_cursor_blink(&mut self) {
         self.cursor_blink.clear();
+        self.cursor_cell = None;
     }
 
-    pub fn block_cursor_opacity(&self) -> Option<f32> {
+    pub fn block_cursor_fade(&self) -> Option<Fade> {
         self.cursor_blink.painted()
+    }
+
+    pub fn block_cursor_cell(&self) -> Option<CursorCell> {
+        self.cursor_cell
     }
 
     /// The marked range, as the platform input method last reported it.
@@ -725,9 +733,22 @@ pub struct Paint {
 
 struct BlockCell {
     quad: PaintQuad,
-    over_text: bool,
     glyphs: Vec<CellGlyph>,
-    ink: Hsla,
+    glyph_color: Hsla,
+    cell: CursorCell,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellInk {
+    Redrawn,
+    Emoji,
+    Fallback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CursorCell {
+    pub bounds: Bounds<Pixels>,
+    pub ink: CellInk,
 }
 
 struct CellGlyph {
@@ -737,37 +758,40 @@ struct CellGlyph {
     size: Pixels,
 }
 
+enum CellGlyphs {
+    Redraw(Vec<CellGlyph>),
+    Emoji,
+    Unshaped,
+}
+
 fn cell_glyphs(
     layout: &TextLayout,
     text: &str,
     cell: Range<usize>,
     at: Point<Pixels>,
     line_height: Pixels,
-) -> Option<Vec<CellGlyph>> {
+) -> CellGlyphs {
     let line_start = text[..cell.start].rfind('\n').map_or(0, |i| i + 1);
-    let wrapped = layout.line_layout_for_index(cell.start)?;
+    let Some(wrapped) = layout.line_layout_for_index(cell.start) else {
+        return CellGlyphs::Unshaped;
+    };
     let line = &wrapped.unwrapped_layout;
     let (start, end) = (cell.start - line_start, cell.end - line_start);
-    let all = || {
-        line.runs
-            .iter()
-            .flat_map(|r| r.glyphs.iter().map(|g| (r.font_id, g)))
-    };
-    let mine: Vec<_> = all()
+    let mine: Vec<_> = line
+        .runs
+        .iter()
+        .flat_map(|r| r.glyphs.iter().map(|g| (r.font_id, g)))
         .filter(|(_, g)| g.index >= start && g.index < end)
         .collect();
-    let first = mine.first()?;
-    let following = all().map(|(_, g)| g.index).filter(|&ix| ix >= end).min();
-    let ligature = match following {
-        Some(ix) => ix > end,
-        None => end < line.len,
+    let Some(first) = mine.first().filter(|(_, g)| g.index == start) else {
+        return CellGlyphs::Unshaped;
     };
-    if ligature || mine.iter().any(|(_, g)| g.is_emoji) || first.1.index != start {
-        return None;
+    if mine.iter().any(|(_, g)| g.is_emoji) {
+        return CellGlyphs::Emoji;
     }
     let baseline = at.y + (line_height - line.ascent - line.descent) / 2. + line.ascent;
     let x0 = first.1.position.x;
-    Some(
+    CellGlyphs::Redraw(
         mine.iter()
             .map(|(font, g)| CellGlyph {
                 origin: point(at.x + g.position.x - x0, baseline),
@@ -794,28 +818,25 @@ fn starts_wrapped_row(layout: &TextLayout, text: &str, ix: usize) -> bool {
 
 struct CellSpec<'a> {
     at: Point<Pixels>,
+    ix: usize,
     opacity: f32,
-    real: bool,
+    shown: &'a str,
     layout: &'a TextLayout,
 }
 
-fn block_cursor(
-    spec: CellSpec,
-    f: &TextField,
-    pos: impl Fn(usize) -> Option<Point<Pixels>>,
-    line_height: Pixels,
-    th: &Theme,
-) -> BlockCell {
+fn block_cursor(spec: CellSpec, line_height: Pixels, th: &Theme) -> BlockCell {
     let CellSpec {
         at,
+        ix,
         opacity,
-        real,
+        shown,
         layout,
     } = spec;
-    let ix = f.cursor().min(f.text.len());
-    let next = t::next_grapheme(&f.text, ix);
-    let settled = real && pos(ix) == Some(at);
-    let at = if settled && starts_wrapped_row(layout, &f.text, ix) {
+    let pos = |i: usize| layout.position_for_index(i.min(shown.len()));
+    let ix = ix.min(shown.len());
+    let next = t::next_grapheme(shown, ix);
+    let settled = pos(ix) == Some(at);
+    let at = if settled && starts_wrapped_row(layout, shown, ix) {
         point(layout.bounds().left(), at.y + line_height)
     } else {
         at
@@ -826,23 +847,25 @@ fn block_cursor(
         _ => px(0.),
     }
     .max(px(VIM_CURSOR_MIN_WIDTH));
-    let quad = fill(
-        Bounds::new(at, size(width, line_height)),
-        th.link.opacity(opacity),
-    );
-    let blank = f.text[ix..next].chars().all(char::is_whitespace);
+    let bounds = Bounds::new(at, size(width, line_height));
+    let blank = shown[ix..next].chars().all(char::is_whitespace);
     let glyphs = if !settled {
-        None
+        CellGlyphs::Unshaped
     } else if blank {
-        Some(Vec::new())
+        CellGlyphs::Redraw(Vec::new())
     } else {
-        cell_glyphs(layout, &f.text, ix..next, at, line_height)
+        cell_glyphs(layout, shown, ix..next, at, line_height)
+    };
+    let (ink, fill_color, glyphs) = match glyphs {
+        CellGlyphs::Redraw(glyphs) => (CellInk::Redrawn, th.link, glyphs),
+        CellGlyphs::Emoji => (CellInk::Emoji, th.link, Vec::new()),
+        CellGlyphs::Unshaped => (CellInk::Fallback, th.selection, Vec::new()),
     };
     BlockCell {
-        quad,
-        over_text: glyphs.is_some(),
-        glyphs: glyphs.unwrap_or_default(),
-        ink: th.paper.opacity(opacity),
+        quad: fill(bounds, fill_color.opacity(opacity)),
+        glyphs,
+        glyph_color: th.paper.opacity(opacity),
+        cell: CursorCell { bounds, ink },
     }
 }
 
@@ -987,7 +1010,8 @@ impl<V: FieldHost> Element for FieldElement<V> {
             let host = self.view.read(cx);
             let focused = host.focus_handle_ref().is_focused(window);
             let block = caret.is_some() && host.caret_shape(cx) == CaretShape::Block;
-            (block, focused && window.is_window_active())
+            let visible = window.content_mask().bounds.intersects(&bounds);
+            (block, focused && visible && window.is_window_active())
         };
         let blink = if blinks {
             blink_block_cursor(&self.view, live, window, cx)
@@ -1038,11 +1062,12 @@ impl<V: FieldHost> Element for FieldElement<V> {
             (CaretShape::Block, Some(at)) => {
                 let spec = CellSpec {
                     at,
+                    ix: if real { f.cursor() } else { 0 },
                     opacity: blink,
-                    real,
+                    shown: &self.shown,
                     layout: &layout,
                 };
-                Some(block_cursor(spec, f, pos, lh, &th))
+                Some(block_cursor(spec, lh, &th))
             }
             _ => None,
         };
@@ -1050,6 +1075,9 @@ impl<V: FieldHost> Element for FieldElement<V> {
             CaretShape::Bar => caret.map(|p| fill(Bounds::new(p, size(px(2.), lh)), th.link)),
             CaretShape::Block => None,
         };
+        let cell = block.as_ref().map(|b| b.cell);
+        self.view
+            .update(cx, |v, _| v.field_mut().cursor_cell = cell);
         Paint {
             selection,
             block,
@@ -1079,8 +1107,8 @@ impl<V: FieldHost> Element for FieldElement<V> {
         }
         let block = prepaint.block.take().filter(|_| focused);
         let (under, over) = match block {
-            Some(cell) if cell.over_text => (None, Some(cell)),
-            cell => (cell, None),
+            Some(b) if b.cell.ink == CellInk::Redrawn => (None, Some(b)),
+            b => (b, None),
         };
         if let Some(cell) = under {
             window.paint_quad(cell.quad);
@@ -1095,13 +1123,18 @@ impl<V: FieldHost> Element for FieldElement<V> {
             window,
             cx,
         );
-        if let Some(cell) = over {
-            window.paint_quad(cell.quad);
-            for g in cell.glyphs {
-                window
-                    .paint_glyph(g.origin, g.font, g.id, g.size, cell.ink)
-                    .ok();
-            }
+        if let Some(b) = over {
+            window.paint_quad(b.quad);
+            let mask = ContentMask {
+                bounds: b.cell.bounds,
+            };
+            window.with_content_mask(Some(mask), |window| {
+                for g in b.glyphs {
+                    window
+                        .paint_glyph(g.origin, g.font, g.id, g.size, b.glyph_color)
+                        .ok();
+                }
+            });
         }
         if focused && self.view.read(cx).caret_visible() {
             if let Some(c) = prepaint.cursor.take() {

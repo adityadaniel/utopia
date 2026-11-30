@@ -105,8 +105,9 @@ that the code does not show and that are easy to undo by mistake.
   (amended after the owner asked for a solid, smoothly blinking cursor; it was a steady
   `--selection` cell with a 1 px `--link` outline). The quad is painted after the text and the
   cell's own shaped glyphs are painted again on top (`field::cell_glyphs`), so no text run has
-  to be split at the cursor; an emoji, a ligature or a cell still gliding keeps the quad under
-  the text instead. It blinks by fading (DESIGN.md §2.6, `field::cursor_blink`), separate from
+  to be split at the cursor. The redrawn glyph is clipped to the cell. An emoji keeps a solid
+  cell under it; where no glyph starts at the cursor, or the cell is still gliding, the cell
+  falls back to a `--selection` fill under the text, so `--link` text stays readable on it. It blinks by fading (DESIGN.md §2.6, `field::cursor_blink`), separate from
   the bar caret's `Blink`, which still does not run in Normal or Visual: the hold restarts
   from a keystroke interceptor, so a count or an operator that moves nothing holds it too, and
   it rests solid after `VIM_CURSOR_BLINKS` cycles because each ramp frame redraws the window.
