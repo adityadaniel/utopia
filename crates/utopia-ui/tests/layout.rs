@@ -1,6 +1,8 @@
 //! Layout geometry (§9.2) checked on GPUI's test platform: the window is laid out and
 //! painted headlessly and element bounds are read back by `debug_selector`.
 
+mod support;
+
 use chrono::NaiveDate;
 use gpui::{
     px, size, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext,
@@ -21,34 +23,22 @@ use utopia_ui::theme::{
 };
 use utopia_ui::workspace::Workspace;
 
+use support::{input, keys, launch, new_store, open, open_date, show, today, Seed};
+
 const W: f32 = 1280.;
 const H: f32 = 820.;
-
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
-}
 
 fn setup(cx: &mut TestAppContext) -> &mut VisualTestContext {
     setup_seeded(cx, |_| {})
 }
 
-/// The workspace over a store seeded directly (never through keystrokes): deterministic
-/// content for the sidebar, and no race with the UI's debounce.
 fn setup_seeded(cx: &mut TestAppContext, seed: impl FnOnce(&mut Store)) -> &mut VisualTestContext {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(today()));
-    seed(&mut store);
-    store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
-    cx.run_until_parked();
-    cx
+    let window = Some(size(px(W), px(H)));
+    launch(cx, false, window, |store| {
+        seed(store);
+        store.sync_index().unwrap();
+    })
+    .2
 }
 
 /// Like [`setup`], but the graph already holds `titles` (Quick jump result rows).
@@ -87,16 +77,13 @@ fn setup_page(cx: &mut TestAppContext) -> &mut VisualTestContext {
         .update(|window, _| window.root::<Workspace>())
         .flatten()
         .expect("workspace root");
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(
-            NaiveDate::from_ymd_opt(2026, 11, 2).unwrap(),
-            false,
-            true,
-            window,
-            cx,
-        )
-    });
-    cx.run_until_parked();
+    open_date(
+        &ws,
+        NaiveDate::from_ymd_opt(2026, 11, 2).unwrap(),
+        false,
+        true,
+        cx,
+    );
     cx
 }
 
@@ -111,6 +98,21 @@ fn bounds_of(cx: &mut VisualTestContext, sel: String) -> Bounds<Pixels> {
     cx.run_until_parked();
     cx.debug_bounds(sel)
         .unwrap_or_else(|| panic!("{sel} was not rendered"))
+}
+
+fn show_page<'a>(
+    cx: &'a mut TestAppContext,
+    store: Store,
+    appearance: Option<&std::path::Path>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (_, ws, cx) = show(cx, store, appearance, Some(size(px(W), px(H))));
+    (ws, cx)
+}
+
+fn click_drawn(cx: &mut VisualTestContext, sel: &'static str) {
+    let at = bounds(cx, sel);
+    cx.simulate_click(at.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
 }
 
 fn approx(a: Pixels, b: f32) -> bool {
@@ -243,8 +245,7 @@ fn fr_2_20_block_menu_sits_by_the_bullet_inside_the_window(cx: &mut TestAppConte
     use utopia_ui::theme::{MENU_OFFSET, PAGE_MENU_WIDTH};
     let cx = setup(cx);
     cx.simulate_input("Plan");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let at = bounds(cx, "dot-1").center();
     let open_menu = |cx: &mut VisualTestContext| {
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
@@ -327,8 +328,7 @@ fn search_palette_fits_the_minimum_window(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(720.), px(480.)));
     cx.run_until_parked();
     cx.simulate_keystrokes("cmd-shift-f");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
+    input(cx, "zebra");
     let palette = bounds(cx, "jump-palette");
     assert!(
         palette.origin.x >= px(0.) && palette.right() <= px(720.) + px(0.5),
@@ -543,12 +543,7 @@ fn quick_jump_rows_line_up(cx: &mut TestAppContext) {
 /// its height cap, so the footer stays visible while the list scrolls.
 #[gpui::test]
 fn quick_jump_caps_its_height(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let mut ids = Vec::new();
     for t in [
         "Atlas Launch",
@@ -572,9 +567,7 @@ fn quick_jump_caps_its_height(cx: &mut TestAppContext) {
         .collect::<Vec<_>>()
         .join("\n");
     store.local_set("recent_pages", &keyed).unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
+    let (ws, cx) = show_page(cx, store, None);
     ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("escape cmd-k");
@@ -624,8 +617,7 @@ fn quick_jump_works_at_tight_density(cx: &mut TestAppContext) {
 fn quick_jump_scrolls_the_selection_into_view(cx: &mut TestAppContext) {
     let cx = setup(cx);
     cx.simulate_keystrokes("escape cmd-k");
-    cx.simulate_input(">");
-    cx.run_until_parked();
+    input(cx, ">");
     let last = utopia_ui::actions::CATALOG.len() - 1;
     let visible = |cx: &mut VisualTestContext, i: usize| {
         let row = bounds_of(cx, format!("qj-row-{i}"));
@@ -634,16 +626,16 @@ fn quick_jump_scrolls_the_selection_into_view(cx: &mut TestAppContext) {
             && row.origin.y + row.size.height <= results.origin.y + results.size.height + px(1.)
     };
     // Up from the first row wraps to the last: the list scrolls down to show it.
-    cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    keys(cx, "up");
     assert!(visible(cx, last), "the selected last command is in view");
     // Down from there wraps back to the top, which scrolls the list up again.
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    keys(cx, "down");
     assert!(visible(cx, 0), "the first command is in view again");
     // And walking down past the viewport keeps the selection in view.
-    cx.simulate_keystrokes("down down down down down down down down down down down down");
-    cx.run_until_parked();
+    keys(
+        cx,
+        "down down down down down down down down down down down down",
+    );
     assert!(visible(cx, 12), "the selection follows the list");
 }
 
@@ -765,8 +757,7 @@ fn empty_day_rows_stack_and_write_expands_one(cx: &mut TestAppContext) {
         "a click starts a draft, not a write"
     );
     cx.simulate_input("picked up later");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let texts: Vec<String> = app.update(cx, |app, _| {
         let st = app.store.page_state(&PageId::for_date(day)).unwrap();
         st.live_roots()
@@ -793,8 +784,7 @@ fn empty_day_rows_stack_and_write_expands_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn empty_days_are_individual_list_items(cx: &mut TestAppContext) {
     let cx = setup(cx);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let ws = cx
         .update(|window, _| window.root::<Workspace>())
         .flatten()
@@ -828,8 +818,7 @@ fn block_rows_follow_the_line_grid_and_the_thread(cx: &mut TestAppContext) {
     cx.simulate_input("child");
     cx.simulate_keystrokes("tab enter");
     cx.simulate_input("grandchild");
-    cx.simulate_keystrokes("tab escape");
-    cx.run_until_parked();
+    keys(cx, "tab escape");
 
     let row1 = bounds(cx, "row-1");
     let content1 = bounds(cx, "content-1");
@@ -974,9 +963,7 @@ fn today_resets_the_feed_scroll(cx: &mut TestAppContext) {
         Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()),
         "scrolled deep into today, today is the pinned day"
     );
-    let pill = bounds(cx, "sticky-today-pill");
-    cx.simulate_click(pill.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "sticky-today-pill");
     assert_eq!(
         ws.update(cx, |w, cx| w.main_sticky_day(cx)),
         None,
@@ -1035,8 +1022,7 @@ fn setup_feed<'a>(
     let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
     cx.simulate_resize(size(px(W), px(h)));
     ws.update_in(cx, |w, window, cx| w.open_journal(window, cx));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     (ws, cx)
 }
 
@@ -1124,8 +1110,7 @@ fn revealing_a_row_keeps_the_caret_below_the_pinned_date(cx: &mut TestAppContext
     for _ in 0..10 {
         scroll_main(cx, -600.);
     }
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    keys(cx, "down");
     // The 31st block (item 32, after the day's heading) is the one now being edited.
     assert_eq!(
         ws.update(cx, |w, cx| w.editor().read(cx).field_text().to_string()),
@@ -1189,8 +1174,7 @@ fn a_row_under_the_pinned_date_is_moved_below_it(cx: &mut TestAppContext) {
     );
 
     // Up from note 22 lands on note 21, which the list thinks is visible.
-    cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    keys(cx, "up");
     assert_eq!(
         ws.update(cx, |w, cx| w.editor().read(cx).field_text().to_string()),
         "note 21"
@@ -1239,12 +1223,7 @@ fn setup_refs(
     cx: &mut TestAppContext,
     daily: bool,
 ) -> (&mut VisualTestContext, Entity<Workspace>, PageId) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let target = store.create_page("Target").unwrap();
     let src = store.create_page("Source").unwrap();
     let b = store.ensure_first_block(&src).unwrap();
@@ -1258,9 +1237,7 @@ fn setup_refs(
         .unwrap();
     store.commit_block(&src, &b).unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
+    let (ws, cx) = show_page(cx, store, None);
     ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("escape");
@@ -1333,10 +1310,7 @@ fn linked_reference_wraps_at_readable_width(cx: &mut TestAppContext) {
 #[gpui::test]
 fn references_panel_is_a_bordered_well(cx: &mut TestAppContext) {
     let (cx, ws, target) = setup_refs(cx, false);
-    ws.update_in(cx, |w, window, cx| {
-        w.open(target, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &target, cx);
     let header = bounds(cx, "refs-header");
     let end = bounds(cx, "refs-end");
     let (left, right) = column(cx);
@@ -1416,9 +1390,7 @@ fn a_feed_day_collapses_its_references(cx: &mut TestAppContext) {
         "a full hit target: {header:?}"
     );
 
-    let toggle = bounds(cx, "refs-state-2026-11-02-open");
-    cx.simulate_click(toggle.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "refs-state-2026-11-02-open");
     assert!(
         cx.debug_bounds("refs-state-2026-11-02-closed").is_some(),
         "the day's references folded"
@@ -1547,8 +1519,7 @@ fn inspector_shows_the_referencing_block(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(target, None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-\\");
     let side = bounds(cx, "right-sidebar");
     let group = bounds(cx, "ref-group-0");
     let row = bounds(cx, "ref-block-0");
@@ -1587,9 +1558,7 @@ fn unlinked_mention_wraps_and_keeps_link_in_view(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(target, None, None, false, window, cx)
     });
-    let header = bounds(cx, "unlinked-header");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "unlinked-header");
     let (link, row) = (0..40)
         .find_map(|ix| {
             let link: &'static str = Box::leak(format!("link-{ix}").into_boxed_str());
@@ -1610,10 +1579,7 @@ fn unlinked_mention_wraps_and_keeps_link_in_view(cx: &mut TestAppContext) {
 #[gpui::test]
 fn unlinked_panel_sits_8_px_under_linked(cx: &mut TestAppContext) {
     let (cx, ws, target) = setup_refs(cx, false);
-    ws.update_in(cx, |w, window, cx| {
-        w.open(target, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &target, cx);
     let end = bounds(cx, "refs-end");
     let header = bounds(cx, "unlinked-header");
     assert!(
@@ -1649,9 +1615,7 @@ fn unlinked_mentions_use_the_reference_text_style(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(target, None, None, false, window, cx)
     });
-    let header = bounds(cx, "unlinked-header");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "unlinked-header");
     let text = (0..40)
         .find_map(|ix| {
             let sel: &'static str = Box::leak(format!("mention-text-{ix}").into_boxed_str());
@@ -1767,9 +1731,7 @@ fn the_right_sidebar_resizes_and_closes(cx: &mut TestAppContext) {
     );
 
     // The × collapses the sidebar and the page takes the space back.
-    let close = bounds(cx, "right-close");
-    cx.simulate_click(close.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "right-close");
     let main = bounds(cx, "main-pane");
     assert!(approx(main.size.width, W - SIDEBAR_WIDTH), "{main:?}");
 
@@ -1786,10 +1748,8 @@ fn type_scale_caps_outline_headings_at_h1(cx: &mut TestAppContext) {
     let cx = setup_page(cx);
     cx.simulate_input("body");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("Heading /head");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, "Heading /head");
+    keys(cx, "enter");
     cx.simulate_input(" one");
     cx.simulate_keystrokes("escape");
     let title = bounds(cx, "page-title");
@@ -1851,20 +1811,10 @@ fn each_density_sets_its_line_and_gap(cx: &mut TestAppContext) {
 
 /// A fresh page window for one menu state, so no debug bounds from the other state linger.
 fn page_title_with_menu(cx: &mut TestAppContext, menu_open: bool) -> Bounds<Pixels> {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Menu Target").unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, None);
+    open(&ws, &page, cx);
     if menu_open {
         let menu = cx
             .debug_bounds("page-menu")
@@ -2068,10 +2018,7 @@ fn page_menu_is_dismissed_by_navigation_escape_and_outside_click(cx: &mut TestAp
         .update(|window, _| window.root::<Workspace>())
         .flatten()
         .expect("workspace root");
-    ws.update_in(cx, |w, window, cx| {
-        w.open(alpha.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &alpha, cx);
     let open = |cx: &mut VisualTestContext| ws.update(cx, |w, _| w.page_menu_open());
 
     // Navigation: click Beta in the sidebar while the menu is open.
@@ -2079,9 +2026,7 @@ fn page_menu_is_dismissed_by_navigation_escape_and_outside_click(cx: &mut TestAp
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
     cx.run_until_parked();
     assert!(open(cx), "the menu opened");
-    let row = bounds(cx, "page-row-1");
-    cx.simulate_click(row.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "page-row-1");
     assert_eq!(
         ws.update(cx, |w, cx| w.main_page(cx)),
         Some(beta),
@@ -2094,8 +2039,7 @@ fn page_menu_is_dismissed_by_navigation_escape_and_outside_click(cx: &mut TestAp
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
     cx.run_until_parked();
     assert!(open(cx));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert!(!open(cx), "Escape closes the menu");
 
     // A click outside the menu closes it.
@@ -2114,8 +2058,7 @@ fn page_menu_is_dismissed_by_navigation_escape_and_outside_click(cx: &mut TestAp
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
     cx.run_until_parked();
     assert!(open(cx));
-    cx.simulate_keystrokes("cmd-shift-d");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-d");
     assert!(!open(cx), "opening the feed closes the menu");
 }
 
@@ -2197,10 +2140,7 @@ fn page_top_bar_breadcrumb_and_actions(cx: &mut TestAppContext) {
         .update(|window, _| window.root::<Workspace>())
         .flatten()
         .expect("workspace root");
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &page, cx);
     let bar = bounds(cx, "top-bar");
     let crumb = bounds(cx, "breadcrumb");
     let menu = bounds(cx, "page-menu");
@@ -2500,19 +2440,12 @@ fn mini_calendar_opens_days_and_marks_notes(cx: &mut TestAppContext) {
 /// moves to its top. The rest are one Quick jump away.
 #[gpui::test]
 fn the_sidebar_lists_the_ten_most_recent_pages(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(today()));
+    let mut store = new_store();
     let ids: Vec<_> = (1..=12)
         .map(|i| store.create_page(&format!("Page {i:02}")).unwrap())
         .collect();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
+    let (ws, cx) = show_page(cx, store, None);
     ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
     cx.run_until_parked();
 
@@ -2531,10 +2464,7 @@ fn the_sidebar_lists_the_ten_most_recent_pages(cx: &mut TestAppContext) {
         (&ids[2], vec!["Page 03", "Page 12"]),
         (&ids[11], vec!["Page 12", "Page 03"]),
     ] {
-        ws.update_in(cx, |w, window, cx| {
-            w.open(open.clone(), None, None, false, window, cx)
-        });
-        cx.run_until_parked();
+        support::open(&ws, open, cx);
         let titles = cx.update(|_, cx| ws.read(cx).recent_titles());
         assert_eq!(titles[..want.len()], want[..], "{titles:?}");
         assert_eq!(titles.len(), 10);
@@ -2577,8 +2507,7 @@ fn sidebar_rows_keep_the_spec_height_in_tight(cx: &mut TestAppContext) {
 fn the_top_bar_pin_button_toggles_the_pin(cx: &mut TestAppContext) {
     let cx = setup_page(cx);
     cx.simulate_input("note");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let off = bounds(cx, "page-pin-off");
     let menu = bounds(cx, "page-menu");
     assert!(
@@ -2596,9 +2525,7 @@ fn the_top_bar_pin_button_toggles_the_pin(cx: &mut TestAppContext) {
         cx.update(|_, cx| utopia_ui::appearance::pinned(cx).len()),
         1
     );
-    let on = bounds(cx, "page-pin-on");
-    cx.simulate_click(on.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "page-pin-on");
     assert!(cx.update(|_, cx| utopia_ui::appearance::pinned(cx).is_empty()));
 
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
@@ -2620,11 +2547,8 @@ fn pinned_daily_pages_show_above_pages(cx: &mut TestAppContext) {
     let cx = setup_page(cx);
     // The pin is only offered on a live page (a draft day has none).
     cx.simulate_input("note");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    let pin = bounds(cx, "page-pin-off");
-    cx.simulate_click(pin.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    keys(cx, "escape");
+    click_drawn(cx, "page-pin-off");
     let header = bounds(cx, "pinned-header");
     let row = bounds_of(cx, "pinned-row-0".into());
     let pages = bounds(cx, "pages-header");
@@ -2641,12 +2565,7 @@ fn setup_quote_and_code(
 ) -> (&mut VisualTestContext, Vec<utopia_core::BlockId>) {
     use utopia_core::{BlockId, BlockKind, Command};
     use utopia_store::EditOpts;
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Types").unwrap();
     // A quote, a code block that names its language, and a plain bullet to measure against.
     let rows = [
@@ -2680,13 +2599,8 @@ fn setup_quote_and_code(
         )
         .unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, None);
+    open(&ws, &page, cx);
     (cx, ids)
 }
 
@@ -2741,8 +2655,7 @@ fn block_affordances_appear_on_hover(cx: &mut TestAppContext) {
     cx.simulate_input("parent");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("child");
-    cx.simulate_keystrokes("tab escape");
-    cx.run_until_parked();
+    keys(cx, "tab escape");
     assert!(
         cx.debug_bounds("grip-1").is_none(),
         "a row shows no drag handle until the pointer is over it"
@@ -2786,8 +2699,7 @@ fn block_affordances_appear_on_hover(cx: &mut TestAppContext) {
 fn todo_box_is_a_drawn_control(cx: &mut TestAppContext) {
     let cx = setup_page(cx);
     cx.simulate_input("milk");
-    cx.simulate_keystrokes("alt-enter escape");
-    cx.run_until_parked();
+    keys(cx, "alt-enter escape");
     let boxed = bounds(cx, "todo-1");
     let content = bounds(cx, "content-1");
     assert!(
@@ -2821,21 +2733,11 @@ fn todo_box_is_a_drawn_control(cx: &mut TestAppContext) {
 
 /// A page with one alias, opened on its own, for the header toolbar (PG-2).
 fn setup_alias_page(cx: &mut TestAppContext) -> &mut VisualTestContext {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Trellis").unwrap();
     store.add_alias(&page, "the board").unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, None);
+    open(&ws, &page, cx);
     cx
 }
 
@@ -2904,9 +2806,7 @@ fn page_menu_opens_the_graph(cx: &mut TestAppContext) {
     let menu = bounds(cx, "page-menu");
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
     cx.run_until_parked();
-    let item = bounds(cx, "page-menu-graph");
-    cx.simulate_click(item.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "page-menu-graph");
     let ws = cx
         .update(|window, _| window.root::<Workspace>())
         .flatten()
@@ -2931,13 +2831,7 @@ fn setup_properties_page<'a>(
     use utopia_core::{BlockId, BlockKind, Command};
     use utopia_store::EditOpts;
     let path = dir.to_path_buf();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::install(cx, &path);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     store.create_page("Ana Lovelace").unwrap();
     let page = store.create_page("Trellis").unwrap();
     let ids: Vec<BlockId> = (0..3).map(|_| BlockId::new()).collect();
@@ -2974,13 +2868,8 @@ fn setup_properties_page<'a>(
         )
         .unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, Some(path.as_path()));
+    open(&ws, &page, cx);
     (cx, ids)
 }
 
@@ -3078,13 +2967,7 @@ fn a_lower_property_block_is_a_normal_bullet(cx: &mut TestAppContext) {
     use utopia_store::EditOpts;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::install(cx, &path);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Trellis").unwrap();
     let mut prev: Option<BlockId> = None;
     let mut cmds = Vec::new();
@@ -3110,13 +2993,8 @@ fn a_lower_property_block_is_a_normal_bullet(cx: &mut TestAppContext) {
         )
         .unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, Some(path.as_path()));
+    open(&ws, &page, cx);
     assert!(cx.debug_bounds("property-0").is_none(), "the bar is empty");
     bounds(cx, "add-property");
     // Both roots are bullets, the lower property included.
@@ -3142,10 +3020,7 @@ fn the_bar_without_properties_shows_only_add_property(cx: &mut TestAppContext) {
         .update(|window, _| window.root::<Workspace>())
         .flatten()
         .expect("workspace root");
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &page, cx);
     bounds(cx, "properties-bar");
     bounds(cx, "add-property");
     bounds(cx, "property-aliases");
@@ -3176,8 +3051,7 @@ fn clicking_a_property_row_edits_its_raw_block(cx: &mut TestAppContext) {
     bounds(cx, "block-editor");
     assert_eq!(editor_target(cx), Some(ids[0].clone()));
     cx.simulate_input("!");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(block_text(cx, &ids[0]), "status:: dogfooding!");
     bounds(cx, "property-status");
 }
@@ -3189,12 +3063,9 @@ fn enter_at_the_end_of_the_last_property_focuses_the_body(cx: &mut TestAppContex
     let dir = tempfile::tempdir().unwrap();
     let (cx, ids) = setup_properties_page(cx, dir.path());
     // The last property is the owner row; clicking it puts the caret at the end.
-    let row = bounds(cx, "property-1");
-    cx.simulate_click(row.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "property-1");
     assert_eq!(editor_target(cx), Some(ids[1].clone()));
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(
         editor_target(cx),
         Some(ids[2].clone()),
@@ -3212,17 +3083,14 @@ fn enter_at_the_end_of_the_last_property_focuses_the_body(cx: &mut TestAppContex
 fn add_property_inserts_an_empty_row_in_edit_mode(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (cx, ids) = setup_properties_page(cx, dir.path());
-    let add = bounds(cx, "add-property");
-    cx.simulate_click(add.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "add-property");
     bounds(cx, "property-edit");
     assert!(
         !ids.contains(&editor_target(cx).expect("a new block is being edited")),
         "the editor is in a fresh block, not an existing property"
     );
     cx.simulate_input("priority:: high");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     bounds(cx, "property-2");
     assert!(root_texts(cx).iter().any(|t| t == "priority:: high"));
 }
@@ -3235,8 +3103,7 @@ fn emptying_a_property_row_removes_the_block(cx: &mut TestAppContext) {
     let row = bounds(cx, "property-0");
     cx.simulate_click(row.center(), gpui::Modifiers::default());
     cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-a backspace escape");
-    cx.run_until_parked();
+    keys(cx, "cmd-a backspace escape");
     let texts = root_texts(cx);
     assert!(
         !texts.iter().any(|t| t == "status:: dogfooding"),
@@ -3252,25 +3119,20 @@ fn emptying_a_property_row_removes_the_block(cx: &mut TestAppContext) {
 fn arrow_keys_move_between_the_bar_and_the_body(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (cx, ids) = setup_properties_page(cx, dir.path());
-    let row = bounds(cx, "property-0");
-    cx.simulate_click(row.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    click_drawn(cx, "property-0");
+    keys(cx, "down");
     assert_eq!(
         editor_target(cx),
         Some(ids[1].clone()),
         "down to the next property"
     );
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    keys(cx, "down");
     assert_eq!(
         editor_target(cx),
         Some(ids[2].clone()),
         "down into the body"
     );
-    cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    keys(cx, "up");
     assert_eq!(
         editor_target(cx),
         Some(ids[1].clone()),
@@ -3290,8 +3152,7 @@ fn backspace_at_the_first_body_block_does_not_merge_the_bar(cx: &mut TestAppCont
         gpui::Modifiers::default(),
     );
     cx.run_until_parked();
-    cx.simulate_keystrokes("backspace");
-    cx.run_until_parked();
+    keys(cx, "backspace");
     assert_eq!(block_text(cx, &ids[2]), "An ordinary note");
     assert_eq!(block_text(cx, &ids[1]), "owner:: [[Ana Lovelace]]");
     assert_eq!(block_text(cx, &ids[0]), "status:: dogfooding");
@@ -3306,13 +3167,7 @@ fn a_property_with_children_ends_the_bar(cx: &mut TestAppContext) {
     use utopia_store::EditOpts;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::install(cx, &path);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Trellis").unwrap();
     let attr = BlockId::new();
     let child = BlockId::new();
@@ -3342,13 +3197,8 @@ fn a_property_with_children_ends_the_bar(cx: &mut TestAppContext) {
         )
         .unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, Some(path.as_path()));
+    open(&ws, &page, cx);
     assert!(
         cx.debug_bounds("property-status").is_none(),
         "a property with children is not a bar row"
@@ -3366,8 +3216,7 @@ fn a_property_with_children_ends_the_bar(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("end");
     cx.simulate_input("!");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         block_text(cx, &child),
         "hidden child!",
@@ -3382,12 +3231,9 @@ fn a_property_with_children_ends_the_bar(cx: &mut TestAppContext) {
 fn tab_does_not_indent_a_property_into_the_bar(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (cx, ids) = setup_properties_page(cx, dir.path());
-    let row = bounds(cx, "property-1");
-    cx.simulate_click(row.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "property-1");
     assert_eq!(editor_target(cx), Some(ids[1].clone()));
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(
         root_texts(cx),
         vec![
@@ -3398,8 +3244,7 @@ fn tab_does_not_indent_a_property_into_the_bar(cx: &mut TestAppContext) {
         "Tab did not indent the owner under the status"
     );
     bounds(cx, "property-1");
-    cx.simulate_keystrokes("shift-tab alt-up");
-    cx.run_until_parked();
+    keys(cx, "shift-tab alt-up");
     assert_eq!(
         root_texts(cx)[1],
         "owner:: [[Ana Lovelace]]",
@@ -3414,9 +3259,7 @@ fn tab_does_not_indent_a_property_into_the_bar(cx: &mut TestAppContext) {
 fn leaving_an_empty_added_property_by_click_removes_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (cx, ids) = setup_properties_page(cx, dir.path());
-    let add = bounds(cx, "add-property");
-    cx.simulate_click(add.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "add-property");
     assert_eq!(root_texts(cx).len(), 4, "a new empty root is being edited");
 
     let note = bounds(cx, "content-1");
@@ -3437,8 +3280,7 @@ fn leaving_an_empty_added_property_by_click_removes_it(cx: &mut TestAppContext) 
         "the empty pending row is removed when the edit moves to the body"
     );
     cx.simulate_input("!");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(block_text(cx, &ids[2]), "!An ordinary note");
 }
 
@@ -3454,8 +3296,7 @@ fn leaving_an_emptied_property_removes_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Empty the row, then leave it with the arrow key: the edit moves to the next property
     // and the emptied block is removed on the way out.
-    cx.simulate_keystrokes("cmd-a backspace down");
-    cx.run_until_parked();
+    keys(cx, "cmd-a backspace down");
     assert_eq!(
         editor_target(cx),
         Some(ids[1].clone()),
@@ -3480,11 +3321,8 @@ fn leaving_an_emptied_property_removes_it(cx: &mut TestAppContext) {
 fn enter_on_an_empty_added_property_removes_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (cx, ids) = setup_properties_page(cx, dir.path());
-    let add = bounds(cx, "add-property");
-    cx.simulate_click(add.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    click_drawn(cx, "add-property");
+    keys(cx, "enter");
     assert_eq!(
         editor_target(cx),
         Some(ids[2].clone()),
@@ -3521,8 +3359,7 @@ fn opening_a_property_target_focuses_its_bar_row(cx: &mut TestAppContext) {
     bounds(cx, "property-edit");
     assert_eq!(editor_target(cx), Some(ids[0].clone()));
     cx.simulate_input("!");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         block_text(cx, &ids[0]),
         "status:: dogfooding!",
@@ -3537,13 +3374,7 @@ fn opening_a_hidden_descendant_reveals_and_focuses_it(cx: &mut TestAppContext) {
     use utopia_core::{BlockId, BlockKind, Command};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::install(cx, &path);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Trellis").unwrap();
     let parent = BlockId::new();
     let child = BlockId::new();
@@ -3574,17 +3405,14 @@ fn opening_a_hidden_descendant_reveals_and_focuses_it(cx: &mut TestAppContext) {
         .unwrap();
     store.set_collapsed(&parent, true).unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
+    let (ws, cx) = show_page(cx, store, Some(path.as_path()));
     ws.update_in(cx, |w, window, cx| {
         w.open(page.clone(), None, Some(child.clone()), false, window, cx)
     });
     cx.run_until_parked();
     assert_eq!(editor_target(cx), Some(child.clone()));
     cx.simulate_input(">");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         block_text(cx, &child),
         "hidden child>",
@@ -3596,41 +3424,15 @@ fn opening_a_hidden_descendant_reveals_and_focuses_it(cx: &mut TestAppContext) {
 /// `key:: value` is code, not a property, so it stays a normal block.
 #[gpui::test]
 fn code_blocks_are_not_properties(cx: &mut TestAppContext) {
-    use utopia_core::{BlockId, BlockKind, Command};
+    use utopia_core::BlockKind;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::install(cx, &path);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Trellis").unwrap();
-    store
-        .execute(
-            &page,
-            vec![Command::InsertBlock {
-                id: BlockId::new(),
-                parent: None,
-                after: None,
-                text: "status:: not a property".into(),
-                kind: BlockKind::Code,
-            }],
-            EditOpts {
-                no_undo: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    store.insert_quiet(&page, "status:: not a property".into(), BlockKind::Code);
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, Some(path.as_path()));
+    open(&ws, &page, cx);
     assert!(
         cx.debug_bounds("property-status").is_none(),
         "a code block is never a property"
@@ -3643,47 +3445,18 @@ fn code_blocks_are_not_properties(cx: &mut TestAppContext) {
 /// block; it must not type into a property's key.
 #[gpui::test]
 fn starting_a_note_on_a_properties_only_page_appends_a_block(cx: &mut TestAppContext) {
-    use utopia_core::{BlockId, BlockKind, Command};
+    use utopia_core::BlockKind;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::install(cx, &path);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Trellis").unwrap();
-    store
-        .execute(
-            &page,
-            vec![Command::InsertBlock {
-                id: BlockId::new(),
-                parent: None,
-                after: None,
-                text: "status:: x".into(),
-                kind: BlockKind::Bullet,
-            }],
-            EditOpts {
-                no_undo: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    store.insert_quiet(&page, "status:: x".into(), BlockKind::Bullet);
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
-    let prompt = bounds(cx, "empty");
-    cx.simulate_click(prompt.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, Some(path.as_path()));
+    open(&ws, &page, cx);
+    click_drawn(cx, "empty");
     cx.simulate_input("note");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         root_texts(cx),
         vec!["status:: x".to_string(), "note".to_string()],
@@ -3715,14 +3488,8 @@ fn navigating_away_finishes_an_emptied_property_row(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
 
-    ws.update_in(cx, |w, window, cx| {
-        w.open(other, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &other, cx);
+    open(&ws, &page, cx);
     assert_eq!(
         root_texts(cx),
         vec![
@@ -3748,19 +3515,11 @@ fn navigating_away_finishes_an_abandoned_add_property_row(cx: &mut TestAppContex
     let other = app.update(cx, |app, _| app.store.create_page("Elsewhere").unwrap());
     let page = ws.update(cx, |w, cx| w.main_page(cx)).expect("a page");
 
-    let add = bounds(cx, "add-property");
-    cx.simulate_click(add.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "add-property");
     assert_eq!(root_texts(cx).len(), 4, "the empty row is being edited");
 
-    ws.update_in(cx, |w, window, cx| {
-        w.open(other, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &other, cx);
+    open(&ws, &page, cx);
     assert_eq!(root_texts(cx).len(), 3, "the empty pending row is gone");
     bounds(cx, "property-0");
 }
@@ -3779,8 +3538,7 @@ fn tab_on_the_first_body_block_does_not_indent_under_a_property(cx: &mut TestApp
     );
     cx.run_until_parked();
     assert_eq!(editor_target(cx), Some(ids[2].clone()));
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(
         root_texts(cx),
         vec![
@@ -3799,12 +3557,9 @@ fn tab_on_the_first_body_block_does_not_indent_under_a_property(cx: &mut TestApp
 fn cmd_enter_in_a_property_row_does_not_insert_a_block(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (cx, ids) = setup_properties_page(cx, dir.path());
-    let row = bounds(cx, "property-0");
-    cx.simulate_click(row.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "property-0");
     assert_eq!(editor_target(cx), Some(ids[0].clone()));
-    cx.simulate_keystrokes("cmd-enter");
-    cx.run_until_parked();
+    keys(cx, "cmd-enter");
     assert_eq!(
         root_texts(cx),
         vec![
@@ -3855,16 +3610,12 @@ fn switching_rows_during_a_composition_keeps_the_row(cx: &mut TestAppContext) {
 fn undoing_an_added_property_removes_the_row(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (cx, _ids) = setup_properties_page(cx, dir.path());
-    let add = bounds(cx, "add-property");
-    cx.simulate_click(add.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "add-property");
     cx.simulate_input("priority:: high");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert!(root_texts(cx).iter().any(|t| t == "priority:: high"));
 
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(
         root_texts(cx),
         vec![
@@ -3879,42 +3630,15 @@ fn undoing_an_added_property_removes_the_row(cx: &mut TestAppContext) {
 /// DESIGN.md §4.2: an empty body is the muted placeholder with a `line_strong` bullet.
 #[gpui::test]
 fn an_empty_body_gets_a_line_strong_bullet(cx: &mut TestAppContext) {
-    use utopia_core::{BlockId, BlockKind, Command};
-    use utopia_store::EditOpts;
+    use utopia_core::BlockKind;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::install(cx, &path);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let page = store.create_page("Trellis").unwrap();
-    store
-        .execute(
-            &page,
-            vec![Command::InsertBlock {
-                id: BlockId::new(),
-                parent: None,
-                after: None,
-                text: "status:: x".into(),
-                kind: BlockKind::Bullet,
-            }],
-            EditOpts {
-                no_undo: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    store.insert_quiet(&page, "status:: x".into(), BlockKind::Bullet);
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    let (ws, cx) = show_page(cx, store, Some(path.as_path()));
+    open(&ws, &page, cx);
     bounds(cx, "empty");
     assert!(
         approx(bounds(cx, "empty-bullet").size.width, 6.),
@@ -3928,9 +3652,7 @@ fn an_empty_body_gets_a_line_strong_bullet(cx: &mut TestAppContext) {
 /// Filter button of the view that still has them closed.
 fn open_ref_controls(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    let filter = bounds(cx, "refs-filter-button-closed");
-    cx.simulate_click(filter.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "refs-filter-button-closed");
 }
 
 fn setup_ref_controls(
@@ -3945,12 +3667,7 @@ fn setup_ref_controls(
 fn setup_ref_controls_closed(
     cx: &mut TestAppContext,
 ) -> (&mut VisualTestContext, Entity<Workspace>, PageId) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let target = store.create_page("Target").unwrap();
     store.create_page("Ana Lovelace").unwrap();
     let src = store.create_page("Source").unwrap();
@@ -3972,9 +3689,7 @@ fn setup_ref_controls_closed(
         .unwrap();
     store.commit_block(&src, &b2).unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
+    let (ws, cx) = show_page(cx, store, None);
     ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("escape");
@@ -4071,16 +3786,11 @@ fn a_reference_menu_floats_without_moving_the_layout(cx: &mut TestAppContext) {
 #[gpui::test]
 fn page_menu_items_take_their_clicks(cx: &mut TestAppContext) {
     let (cx, ws, target) = setup_refs(cx, false);
-    ws.update_in(cx, |w, window, cx| {
-        w.open(target.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &target, cx);
     let menu = bounds(cx, "page-menu");
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
     cx.run_until_parked();
-    let delete = bounds(cx, "page-menu-delete");
-    cx.simulate_click(delete.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "page-menu-delete");
     let app = ws.update(cx, |w, _| w.app().clone());
     let deleted = app.update(cx, |app, _| {
         app.store
@@ -4158,12 +3868,7 @@ fn setup_nested_refs(
     Vec<utopia_core::BlockId>,
 ) {
     use utopia_core::{BlockKind, Command};
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let target = store.create_page("Target").unwrap();
     let atlas = store.create_page("Atlas Launch").unwrap();
     let risks = utopia_core::BlockId::new();
@@ -4199,9 +3904,7 @@ fn setup_nested_refs(
     }
     store.execute(&atlas, cmds, Default::default()).unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
+    let (ws, cx) = show_page(cx, store, None);
     ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("escape");
@@ -4358,9 +4061,7 @@ fn selecting_a_co_reference_chip_filters_and_fills(cx: &mut TestAppContext) {
     );
     // One of the two references also mentions Ana, so the list narrowed to one.
     bounds(cx, "refs-count-1");
-    let selected = bounds(cx, "filter-chip-0");
-    cx.simulate_click(selected.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "filter-chip-0");
     bounds(cx, "refs-count-2");
 }
 
@@ -4439,12 +4140,7 @@ fn reference_controls_fit_a_stacked_pane(cx: &mut TestAppContext) {
 fn setup_ref_token_counts(
     cx: &mut TestAppContext,
 ) -> (&mut VisualTestContext, Entity<Workspace>, PageId) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()));
+    let mut store = new_store();
     let target = store.create_page("Target").unwrap();
     store.create_page("Ana Lovelace").unwrap();
     let src = store.create_page("Source").unwrap();
@@ -4472,9 +4168,7 @@ fn setup_ref_token_counts(
         .unwrap();
     store.commit_block(&src, &b2).unwrap();
     store.sync_index().unwrap();
-    let app = cx.new(|_| AppState::new(store));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
-    cx.simulate_resize(size(px(W), px(H)));
+    let (ws, cx) = show_page(cx, store, None);
     ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("escape");
@@ -4492,9 +4186,7 @@ fn co_reference_counts_match_the_hits_they_select(cx: &mut TestAppContext) {
     let (cx, _, _) = setup_ref_token_counts(cx);
     // Two hits mention Ana; one of them mentions her twice. The chip says 2, not 3.
     bounds(cx, "suggest-count-0-2");
-    let chip = bounds(cx, "suggest-chip-0");
-    cx.simulate_click(chip.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click_drawn(cx, "suggest-chip-0");
     bounds(cx, "refs-count-2");
 }
 
@@ -4506,8 +4198,7 @@ fn co_reference_counts_match_the_hits_they_select(cx: &mut TestAppContext) {
 #[gpui::test]
 fn graph_legend_and_zoom_controls_sit_at_the_edges(cx: &mut TestAppContext) {
     let cx = setup(cx);
-    cx.simulate_keystrokes("escape cmd-shift-g");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-g");
     let canvas = bounds(cx, "graph-canvas");
     let legend = bounds(cx, "graph-legend");
     let zoom_in = bounds(cx, "graph-zoom-in");
@@ -4556,8 +4247,7 @@ fn graph_legend_and_zoom_controls_sit_at_the_edges(cx: &mut TestAppContext) {
 fn graph_panel_keeps_its_viewport_across_an_index_refresh(cx: &mut TestAppContext) {
     use utopia_ui::app_state::IndexUpdated;
     let cx = setup_alias_page(cx);
-    cx.simulate_keystrokes("escape cmd-shift-g");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-g");
     let local = bounds(cx, "graph-local").center();
     cx.simulate_click(local, gpui::Modifiers::default());
     cx.run_until_parked();
