@@ -20,7 +20,10 @@ What is in the folder:
 
 - One Markdown file per live page, named after its title (made safe for the file system,
   shortened, and suffixed when two names differ only in case; daily notes as
-  `2026-11-30.md`). The Markdown is for reading; its layout may change.
+  `2026-11-30.md`). The folder opens as an Obsidian vault: a page reads as a document, not
+  an outline, and a link whose text is not its file's name is written `[[file|text]]`
+  (an alias, or a day as `[[2026-11-30|November 30th, 2026]]`). The files are for reading:
+  some characters are escaped for Markdown, so take exact block text from `graph.json`.
 - `graph.json`, the stable form: every page with `title`, `kind` (`page` or `daily`),
   `daily_date`, `aliases` and a `blocks` tree whose blocks have `id`, `text`, `kind`
   (`bullet`, `numbered`, `todo`, `heading`, `quote`, `code`), `checked` and `children`.
@@ -28,8 +31,8 @@ What is in the folder:
   are on this device).
 
 The three are written one after another, so an edit made meanwhile can be in one and not
-another. A page is often reached through links: search for `[[Title]]`, `#title` and its
-aliases too. Open to-dos:
+another. A page is often reached through links: search for its title, `#title` and its
+aliases as plain text too, not only as `[[Title]]`. Open to-dos:
 
 ```bash
 jq -r '.pages[] | .title as $p | .blocks[] | recurse(.children[])
