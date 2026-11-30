@@ -4,9 +4,7 @@
 //! sidebar's References tab share it (RS-1), so a reference reads the same wherever it is
 //! shown and the two cannot drift.
 
-use std::ops::Range;
-
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, MouseButton, StyledText, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, MouseButton, Window};
 use utopia_core::{BlockId, PageId};
 use utopia_store::{BlockRefStatus, RefHit, Store};
 
@@ -49,16 +47,6 @@ impl<'a> RefRow<'a> {
 /// "open this page here" (a `PageView` emits an event, the workspace switches panes), so the
 /// row calls back into the view that hosts it instead of hard-coding one.
 pub trait RefRowHost: Sized {
-    /// The row itself was clicked: show `page` with `block` focused.
-    fn open_reference(
-        &mut self,
-        page: PageId,
-        block: BlockId,
-        shift: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-
     /// A path part above the row was clicked (LR-3): show `page`, focused on `block` when
     /// the part names an ancestor.
     fn open_reference_page(
@@ -104,17 +92,9 @@ fn body(text: &str, block: &BlockId, theme: &Theme, store: &Store, self_titles: 
         &mut |uid| chip_state(store, uid, block),
         self_titles,
     );
-    let styled =
-        StyledText::new(rendered.text.clone()).with_highlights(rendered.highlights.clone());
-    let layout = styled.layout().clone();
-    let links: Vec<Range<usize>> = rendered.links.iter().map(|(r, _)| r.clone()).collect();
-    let chips = rendered.chips.clone();
+    let (text, layout) = rendered.link_text(theme.tag_bg);
     Body {
-        element: div()
-            .flex_1()
-            .min_w_0()
-            .child(rich::LinkText::new(styled, links).with_chips(chips, theme.tag_bg))
-            .into_any_element(),
+        element: div().flex_1().min_w_0().child(text).into_any_element(),
         layout,
         rendered,
     }
@@ -288,7 +268,13 @@ pub fn reference_row<H: RefRowHost + 'static>(
                 }
             }
             row_host.update(cx, |this, cx| {
-                this.open_reference(page.clone(), block.clone(), e.modifiers.shift, window, cx)
+                this.open_reference_page(
+                    page.clone(),
+                    Some(block.clone()),
+                    e.modifiers.shift,
+                    window,
+                    cx,
+                )
             });
         })
         .into_any_element()

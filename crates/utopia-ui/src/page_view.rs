@@ -7,7 +7,7 @@ use chrono::{NaiveDate, TimeZone};
 use gpui::{
     anchored, deferred, div, list, point, prelude::*, px, AnyElement, Context, Corner, Div, Entity,
     EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, SharedString, StyledText, Subscription, Window,
+    MouseDownEvent, SharedString, Subscription, Window,
 };
 use utopia_core::inline::{extract_refs, plain_text};
 use utopia_core::outline::{self, Focus, Plan};
@@ -450,7 +450,9 @@ fn leading_properties(st: &utopia_core::PageState) -> Vec<PropertyBlock> {
     let mut out = Vec::new();
     for root in st.live_roots() {
         let Some(b) = st.block(&root) else { break };
-        let Some((key, range)) = page_attribute(b.kind, &b.text) else {
+        let Some((key, range)) =
+            utopia_core::inline::attribute(&b.text).filter(|_| b.kind != BlockKind::Code)
+        else {
             break;
         };
         // The bar draws a row, not a subtree. A property with live children therefore ends
@@ -816,18 +818,6 @@ pub fn open_event(
 }
 
 impl crate::reference::RefRowHost for PageView {
-    fn open_reference(
-        &mut self,
-        page: PageId,
-        block: BlockId,
-        sidebar: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.editor.update(cx, |e, cx| e.end(cx));
-        self.emit_open(page, None, Some(block), sidebar, window, cx);
-    }
-
     fn follow_reference(
         &mut self,
         target: LinkTarget,
@@ -1018,10 +1008,6 @@ impl PageView {
         }
     }
 
-    pub fn in_pane(&self) -> bool {
-        self.in_pane
-    }
-
     /// One of this view's own text fields (the title rename, the alias field, the
     /// reference filter) has the keyboard. The block editor is shared and tracked by its
     /// host instead. The workspace keeps such a view drawn and hands the keyboard back
@@ -1087,11 +1073,6 @@ impl PageView {
         }
     }
 
-    /// The pinned day header's height (DN-3, DESIGN.md §3.5): the same in a pane.
-    fn sticky_height(&self) -> f32 {
-        STICKY_HEIGHT
-    }
-
     /// How far below the top of a day's header item the bottom of its title sits: the
     /// space above the header (the feed's top padding for the first day; the gap, the
     /// divider and the space below it for the others), the caption line and the title.
@@ -1112,6 +1093,15 @@ impl PageView {
         } else {
             CONTENT_PADDING_X
         }
+    }
+
+    fn well_side(&self, th: &crate::theme::Theme) -> Div {
+        div()
+            .mx(px(self.refs_pad()))
+            .bg(th.well)
+            .border_l_1()
+            .border_r_1()
+            .border_color(th.line)
     }
 
     /// Air above the column: none in a pane, whose 44 px header is the air (§4.3).
@@ -1295,7 +1285,7 @@ impl PageView {
         }
         // §3.5: pinned only once the day's own title has passed under the pinned row.
         let title_visible = heading.ix == top.item_ix
-            && top.offset_in_item < px(self.day_title_bottom(heading.first) - self.sticky_height());
+            && top.offset_in_item < px(self.day_title_bottom(heading.first) - STICKY_HEIGHT);
         (!title_visible).then_some(heading)
     }
 
@@ -1470,18 +1460,7 @@ impl PageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let block = if first {
-            self.items.iter().find_map(|i| match i {
-                Item::Row(r) if r.embed == 0 && r.page == *page => Some(r.block.clone()),
-                _ => None,
-            })
-        } else {
-            self.items.iter().rev().find_map(|i| match i {
-                Item::Row(r) if r.embed == 0 && r.page == *page => Some(r.block.clone()),
-                _ => None,
-            })
-        };
-        let Some(block) = block else {
+        let Some(block) = self.edge_row(page, !first) else {
             return;
         };
         let caret = first.then_some(0);
@@ -1494,11 +1473,7 @@ impl PageView {
             return;
         };
         // `r.page == page`: in the Daily Notes feed the next rows belong to older days.
-        let first = self.items.iter().find_map(|i| match i {
-            Item::Row(r) if r.embed == 0 && r.page == page => Some(r.block.clone()),
-            _ => None,
-        });
-        let block = match first {
+        let block = match self.edge_row(&page, false) {
             Some(b) => b,
             None => {
                 let zoom = self.zoom();
@@ -1697,7 +1672,7 @@ impl PageView {
             // DN-3: the row was under the pinned heading: put its top below it.
             Some(ix) if under_heading => self.list.scroll_to(ListOffset {
                 item_ix: ix,
-                offset_in_item: -px(self.sticky_height()),
+                offset_in_item: -px(STICKY_HEIGHT),
             }),
             Some(ix) => {
                 self.list.scroll_to_reveal_item(ix);
@@ -1724,17 +1699,17 @@ impl PageView {
         let viewport = self.list.viewport_bounds();
         if viewport.size.height > px(0.) {
             if let Some(row) = self.list.bounds_for_item(ix) {
-                return row.top() < viewport.top() + px(self.sticky_height());
+                return row.top() < viewport.top() + px(STICKY_HEIGHT);
             }
         }
         // A splice (an edit starts by re-registering the rows so the editor can keep the
         // keystrokes) leaves the list with no measured rows until the next layout. Estimate
         // from the offset instead: the heading covers `STICKY_HEIGHT`, and a row is at
         // least one line tall, so only the first few rows can hide under it.
-        if -self.list.logical_scroll_top().offset_in_item >= px(self.sticky_height()) {
+        if -self.list.logical_scroll_top().offset_in_item >= px(STICKY_HEIGHT) {
             return false;
         }
-        let rows = (self.sticky_height() / line_height.max(1.)).ceil() as usize;
+        let rows = (STICKY_HEIGHT / line_height.max(1.)).ceil() as usize;
         ix <= self.list.logical_scroll_top().item_ix + rows
     }
 
@@ -1749,8 +1724,35 @@ impl PageView {
         if self.sticky_heading().is_some() {
             self.list.scroll_to(ListOffset {
                 item_ix: ix,
-                offset_in_item: -px(self.sticky_height()),
+                offset_in_item: -px(STICKY_HEIGHT),
             });
+        }
+    }
+
+    fn rows(&self) -> impl Iterator<Item = &RowItem> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Row(r) => Some(r),
+            _ => None,
+        })
+    }
+
+    fn zoom_on(&self, page: &PageId) -> Option<BlockId> {
+        if self.page().as_ref() == Some(page) {
+            self.zoom()
+        } else {
+            None
+        }
+    }
+
+    fn edge_row(&self, page: &PageId, last: bool) -> Option<BlockId> {
+        let mut rows = self
+            .rows()
+            .filter(|r| r.embed == 0 && r.page == *page)
+            .map(|r| r.block.clone());
+        if last {
+            rows.last()
+        } else {
+            rows.next()
         }
     }
 
@@ -2308,17 +2310,6 @@ impl PageView {
                 GROUP_PREVIEW
             }
         };
-        let mut folded: Vec<BlockId> = Vec::new();
-        let mut opened: Vec<BlockId> = Vec::new();
-        for g in &refs.groups {
-            for h in g.hits.iter().take(shown(g)) {
-                if self.expanded_children.contains(&h.block) {
-                    opened.push(h.block.clone());
-                } else {
-                    folded.push(h.block.clone());
-                }
-            }
-        }
         // The showed children only change when the index does (or the setting does), so
         // keep them across rebuilds instead of running SQL for every block on every edit.
         let key = (self.app.read(cx).refs_version, self.ref_children_limit);
@@ -2327,69 +2318,48 @@ impl PageView {
             self.ref_children_cache_key = Some(key);
         }
         let mut children = HashMap::new();
-        let mut missing_folded = Vec::new();
-        let mut missing_opened = Vec::new();
-        for id in &folded {
-            match self.ref_children_cache.get(&(id.clone(), false)) {
-                Some(c) => {
-                    children.insert(id.clone(), c.clone());
-                }
-                None => missing_folded.push(id.clone()),
-            }
-        }
-        for id in &opened {
-            match self.ref_children_cache.get(&(id.clone(), true)) {
-                Some(c) => {
-                    children.insert(id.clone(), c.clone());
-                }
-                None => missing_opened.push(id.clone()),
-            }
-        }
-        let (folded_read, opened_read) = {
-            let store = &self.app.read(cx).store;
-            let folded_read = if missing_folded.is_empty() {
-                HashMap::new()
-            } else {
-                #[cfg(debug_assertions)]
-                {
-                    self.ref_children_queries
-                        .set(self.ref_children_queries.get() + 1);
-                    if self.in_render {
-                        self.ref_children_frame_queries
-                            .set(self.ref_children_frame_queries.get() + 1);
+        for all in [false, true] {
+            let mut missing = Vec::new();
+            for g in &refs.groups {
+                for h in g.hits.iter().take(shown(g)) {
+                    if self.expanded_children.contains(&h.block) != all {
+                        continue;
+                    }
+                    match self.ref_children_cache.get(&(h.block.clone(), all)) {
+                        Some(c) => {
+                            children.insert(h.block.clone(), c.clone());
+                        }
+                        None => missing.push(h.block.clone()),
                     }
                 }
-                store
-                    .ref_children(&missing_folded, self.ref_children_limit)
-                    .unwrap_or_default()
-            };
-            let opened_read = if missing_opened.is_empty() {
-                HashMap::new()
-            } else {
-                #[cfg(debug_assertions)]
-                {
-                    self.ref_children_queries
-                        .set(self.ref_children_queries.get() + 1);
-                    if self.in_render {
-                        self.ref_children_frame_queries
-                            .set(self.ref_children_frame_queries.get() + 1);
-                    }
+            }
+            if missing.is_empty() {
+                continue;
+            }
+            #[cfg(debug_assertions)]
+            {
+                self.ref_children_queries
+                    .set(self.ref_children_queries.get() + 1);
+                if self.in_render {
+                    self.ref_children_frame_queries
+                        .set(self.ref_children_frame_queries.get() + 1);
                 }
-                store
-                    .ref_children(&missing_opened, usize::MAX)
-                    .unwrap_or_default()
+            }
+            let limit = if all {
+                usize::MAX
+            } else {
+                self.ref_children_limit
             };
-            (folded_read, opened_read)
-        };
-        for (id, c) in folded_read {
-            self.ref_children_cache
-                .insert((id.clone(), false), c.clone());
-            children.insert(id, c);
-        }
-        for (id, c) in opened_read {
-            self.ref_children_cache
-                .insert((id.clone(), true), c.clone());
-            children.insert(id, c);
+            let read = self
+                .app
+                .read(cx)
+                .store
+                .ref_children(&missing, limit)
+                .unwrap_or_default();
+            for (id, c) in read {
+                self.ref_children_cache.insert((id.clone(), all), c.clone());
+                children.insert(id, c);
+            }
         }
         let mut first_group = true;
         for g in &refs.groups {
@@ -2497,7 +2467,7 @@ impl PageView {
                     let last = self.is_last_property(&t.block);
                     self.editor.update(cx, |e, cx| e.end(cx));
                     if at_end && last {
-                        self.focus_body(window, cx);
+                        self.focus_first(window, cx);
                     }
                     return;
                 }
@@ -2523,7 +2493,9 @@ impl PageView {
                 );
             }
             EditorEvent::Indent => {
-                if self.is_property_block(&t.block) || self.indent_reaches_a_property(&t, cx) {
+                let into_bar = self.page().as_ref() == Some(&t.page)
+                    && self.bar_or_nothing_above(&t, self.zoom().as_ref(), cx);
+                if self.is_property_block(&t.block) || into_bar {
                     return;
                 }
                 let caret = editor.read(cx).cursor();
@@ -2548,34 +2520,13 @@ impl PageView {
                 }
             }
             EditorEvent::MergeBackward => {
-                let zoom = if self.page().as_ref() == Some(&t.page) {
-                    self.zoom()
-                } else {
-                    None
-                };
-                let collapsed = self.app.read(cx).store.collapsed_set().clone();
-                // Visibility here is the renderer's, not the store's alone.
-                let properties: Vec<BlockId> = self
-                    .header
-                    .properties
-                    .iter()
-                    .map(|p| p.block.clone())
-                    .collect();
+                let zoom = self.zoom_on(&t.page);
                 // The properties bar is not part of the outline. If the row above is a
                 // property (or there is none), Backspace has nothing to merge into.
-                let blocked = self.app.update(cx, |app, _| {
-                    let Ok(st) = app.store.page_state(&t.page) else {
-                        return true;
-                    };
-                    let rows = st.visible_rows(zoom.as_ref(), &|b| collapsed.contains(b));
-                    match rows.iter().position(|(r, _)| r == &t.block) {
-                        Some(0) | None => true,
-                        Some(ix) => properties.contains(&rows[ix - 1].0),
-                    }
-                });
-                if blocked {
+                if self.bar_or_nothing_above(&t, zoom.as_ref(), cx) {
                     return;
                 }
+                let collapsed = self.app.read(cx).store.collapsed_set().clone();
                 let now = self.app.read(cx).store.now();
                 self.run_plan(
                     &t.page,
@@ -2594,6 +2545,12 @@ impl PageView {
             }
             EditorEvent::Navigate { up, x, count } => {
                 let count = (*count).max(1);
+                let x = x.unwrap_or(px(0.));
+                let goal = if *up {
+                    Goal::LastLine(x)
+                } else {
+                    Goal::FirstLine(x)
+                };
                 if self.is_property_block(&t.block) {
                     let props = self.property_blocks();
                     let pos = props.iter().position(|b| b == &t.block);
@@ -2608,12 +2565,6 @@ impl PageView {
                     });
                     match next {
                         Some((block, to_end)) => {
-                            let x = x.unwrap_or(px(0.));
-                            let goal = if *up {
-                                Goal::LastLine(x)
-                            } else {
-                                Goal::FirstLine(x)
-                            };
                             let len = self.block_text_len(&block, cx);
                             self.edit_property_at(
                                 block,
@@ -2624,33 +2575,21 @@ impl PageView {
                             );
                         }
                         // Down from the last row, or up from the first: leave the bar.
-                        None if !*up => self.focus_body(window, cx),
+                        None if !*up => self.focus_first(window, cx),
                         None => {}
                     }
                     return;
                 }
-                let Some(ix) = self.row_index(&t.block) else {
-                    return;
-                };
-                let rows: Vec<(usize, &RowItem)> = self
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, it)| match it {
-                        Item::Row(r) => Some((i, r)),
-                        _ => None,
-                    })
-                    .collect();
-                let Some(p) = rows.iter().position(|(i, _)| *i == ix) else {
+                let rows: Vec<&RowItem> = self.rows().collect();
+                let Some(p) = rows.iter().position(|r| r.block == t.block) else {
                     return;
                 };
                 if *up && p < count {
                     let remaining = count - p;
                     let props = self.property_blocks();
                     if let Some(last) = props.get(props.len().saturating_sub(remaining)).cloned() {
-                        let x = x.unwrap_or(px(0.));
                         let len = self.block_text_len(&last, cx);
-                        self.edit_property_at(last, Some(len), Some(Goal::LastLine(x)), window, cx);
+                        self.edit_property_at(last, Some(len), Some(goal), window, cx);
                         return;
                     }
                 }
@@ -2662,13 +2601,7 @@ impl PageView {
                 if target == p {
                     return;
                 }
-                if let Some(r) = rows.get(target).map(|(_, r)| (*r).clone()) {
-                    let x = x.unwrap_or(px(0.));
-                    let goal = if *up {
-                        Goal::LastLine(x)
-                    } else {
-                        Goal::FirstLine(x)
-                    };
+                if let Some(r) = rows.get(target).map(|r| (*r).clone()) {
                     let caret = if *up { r.text.len() } else { 0 };
                     self.edit(r.page, r.block, Some(caret), Some(goal), window, cx);
                 }
@@ -2680,19 +2613,8 @@ impl PageView {
             // the end of the block below, which is what macOS text views do with a
             // paragraph (`editor.rs` `paragraph_up` / `paragraph_down`).
             EditorEvent::BlockEdge { to_start } => {
-                let Some(ix) = self.row_index(&t.block) else {
-                    return;
-                };
-                let rows: Vec<(usize, &RowItem)> = self
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, it)| match it {
-                        Item::Row(r) => Some((i, r)),
-                        _ => None,
-                    })
-                    .collect();
-                let pos = rows.iter().position(|(i, _)| *i == ix);
+                let rows: Vec<&RowItem> = self.rows().collect();
+                let pos = rows.iter().position(|r| r.block == t.block);
                 let next = pos.and_then(|p| {
                     if *to_start {
                         p.checked_sub(1)
@@ -2700,7 +2622,7 @@ impl PageView {
                         Some(p + 1)
                     }
                 });
-                if let Some(r) = next.and_then(|n| rows.get(n)).map(|(_, r)| (*r).clone()) {
+                if let Some(r) = next.and_then(|n| rows.get(n)).map(|r| (*r).clone()) {
                     // `None` puts the caret at the end of the block that opens.
                     let caret = to_start.then_some(0);
                     self.edit(r.page, r.block, caret, None, window, cx);
@@ -2764,11 +2686,7 @@ impl PageView {
                 }
                 self.yank_blocks(&t, *count, *register, true, cx);
                 let now = self.app.read(cx).store.now();
-                let zoom = if self.page().as_ref() == Some(&t.page) {
-                    self.zoom()
-                } else {
-                    None
-                };
+                let zoom = self.zoom_on(&t.page);
                 let collapsed = self.app.read(cx).store.collapsed_set().clone();
                 self.run_plan(
                     &t.page,
@@ -2794,11 +2712,7 @@ impl PageView {
                 if self.is_property_block(&t.block) {
                     return;
                 }
-                let zoom = if self.page().as_ref() == Some(&t.page) {
-                    self.zoom()
-                } else {
-                    None
-                };
+                let zoom = self.zoom_on(&t.page);
                 let collapsed = self.app.read(cx).store.collapsed_set().clone();
                 let now = self.app.read(cx).store.now();
                 self.run_plan(
@@ -3253,7 +3167,6 @@ impl PageView {
                 None => cx.open_url(&url),
             },
         }
-        let _ = window;
     }
 
     fn drop_block(&mut self, d: &DraggedBlock, target: &RowItem, cx: &mut Context<Self>) {
@@ -3597,13 +3510,9 @@ impl PageView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let th = theme(cx).clone();
-        let styled =
-            StyledText::new(rendered.text.clone()).with_highlights(rendered.highlights.clone());
-        let layout = styled.layout().clone();
+        let (link_text, layout) = rendered.link_text(th.tag_bg);
         let end = prefix + source_len;
         let row2 = row.clone();
-        let links = rendered.links.iter().map(|(r, _)| r.clone()).collect();
-        let chips = rendered.chips.clone();
         // §4.3: the link the next pane came from. A string compare per link, no store read.
         let rings = self.next_link.as_ref().map_or_else(Vec::new, |next| {
             rendered
@@ -3622,11 +3531,7 @@ impl PageView {
             // An editable row shows the I-beam between its links; a read-only one (a query
             // or search hit) is itself clickable, so it keeps its container's pointer.
             .when(row.is_some(), |d| d.cursor_text())
-            .child(
-                rich::LinkText::new(styled, links)
-                    .with_chips(chips, th.tag_bg)
-                    .with_rings(rings, th.link_tint),
-            )
+            .child(link_text.with_rings(rings, th.link_tint))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -3831,11 +3736,7 @@ impl PageView {
         // side padding, so a top-level bullet starts exactly where the title does. The
         // right sidebar is narrower (its design is still open, §6), so its rows keep the
         // gutter inside.
-        let pad_x = if self.compact {
-            crate::theme::SPACING[3]
-        } else {
-            CONTENT_PADDING_X
-        };
+        let pad_x = self.refs_pad();
         let row_gutter = if self.compact { 0. } else { ROW_GUTTER };
         div()
             .id(("row", ix))
@@ -3896,22 +3797,10 @@ impl PageView {
                         // check cut out of it (the page colour). gpui has no native
                         // checkbox, so this is a drawn control with the same behaviour.
                         d.child(
-                            div()
+                            todo_box(r.checked, lh, &th)
                                 .id(("todo", ix))
                                 .debug_selector(|| format!("todo-{ix}"))
-                                .size(px(TODO_SIZE))
                                 .mr(px(TODO_GAP))
-                                .mt(px((lh - TODO_SIZE) / 2.))
-                                .rounded(px(crate::theme::RADIUS_CHIP))
-                                .border_1()
-                                .border_color(if r.checked { th.link } else { th.line_strong })
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .font_family(crate::theme::code_mono())
-                                .text_size(px(TODO_CHECK_SIZE))
-                                .when(r.checked, |d| d.bg(th.link).text_color(th.paper).child("✓"))
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         this.toggle_checked(&row, cx)
@@ -3987,16 +3876,6 @@ impl PageView {
                     }),
             )
             .into_any_element()
-    }
-
-    fn button(
-        &self,
-        id: &'static str,
-        label: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let th = theme(cx).clone();
-        quiet_control(id, label, &th)
     }
 
     /// The page actions for a compact pane's card (RS-5): the same items the top bar's menu
@@ -4184,11 +4063,10 @@ impl PageView {
             )
             // On click, not mouse-down: gpui focuses the workspace root on mouse-down, and a
             // focus taken during that same event is lost again when it finishes.
-            .on_click(
-                cx.listener(move |this, _, window, cx| {
-                    this.edit_property(block.clone(), window, cx)
-                }),
-            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let len = this.block_text_len(&block, cx);
+                this.edit_property_at(block.clone(), Some(len), None, window, cx)
+            }))
             .into_any_element()
     }
 
@@ -4218,7 +4096,7 @@ impl PageView {
                         .text_size(px(crate::theme::SMALL.size))
                         .text_color(th.ink)
                         // Title-cased for display only; the block keeps what was typed.
-                        .child(title_case(&p.value)),
+                        .child(crate::actions::title_case(&p.value)),
                 )
                 .into_any_element(),
             PropertyKind::Linked => {
@@ -4337,7 +4215,7 @@ impl PageView {
                     .child(input.clone()),
             ),
             None => value.child(
-                self.button("add-alias", "Add alias", cx)
+                quiet_control("add-alias", "Add alias", &th)
                     .debug_selector(|| "add-alias".into())
                     .on_click(cx.listener(|this, _, window, cx| this.start_alias(window, cx))),
             ),
@@ -4422,14 +4300,12 @@ impl PageView {
         })
     }
 
-    /// True when indenting `t.block` would make a leading property its parent. The row
-    /// above the first body block is the last bar row, and the bar cannot draw a subtree
-    /// (DESIGN.md §3.1/§3.8): Tab there must do nothing rather than demote the properties.
-    fn indent_reaches_a_property(&self, t: &EditTarget, cx: &mut Context<Self>) -> bool {
-        if self.page().as_ref() != Some(&t.page) {
-            return false;
-        }
-        let zoom = self.zoom();
+    fn bar_or_nothing_above(
+        &self,
+        t: &EditTarget,
+        zoom: Option<&BlockId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let properties: Vec<BlockId> = self
             .header
             .properties
@@ -4441,7 +4317,7 @@ impl PageView {
             let Ok(st) = app.store.page_state(&t.page) else {
                 return true;
             };
-            let rows = st.visible_rows(zoom.as_ref(), &|b| collapsed.contains(b));
+            let rows = st.visible_rows(zoom, &|b| collapsed.contains(b));
             match rows.iter().position(|(r, _)| r == &t.block) {
                 Some(0) | None => true,
                 Some(ix) => properties.contains(&rows[ix - 1].0),
@@ -4481,12 +4357,6 @@ impl PageView {
 
     fn is_last_property(&self, block: &BlockId) -> bool {
         self.property_blocks().last() == Some(block)
-    }
-
-    /// Draw a property row as its raw block text and put the caret in it (§3.8).
-    fn edit_property(&mut self, block: BlockId, window: &mut Window, cx: &mut Context<Self>) {
-        let len = self.block_text_len(&block, cx);
-        self.edit_property_at(block, Some(len), None, window, cx);
     }
 
     fn edit_property_at(
@@ -4576,11 +4446,6 @@ impl PageView {
         self.cycle.invalidate(Invalidation::rows());
     }
 
-    /// Enter at the end of the last property row: the first body block, created if needed.
-    fn focus_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus_first(window, cx);
-    }
-
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let h = self.header.clone();
@@ -4588,11 +4453,7 @@ impl PageView {
             .flex()
             .flex_col()
             .gap_1()
-            .px(px(if self.compact {
-                crate::theme::SPACING[3]
-            } else {
-                CONTENT_PADDING_X
-            }))
+            .px(px(self.refs_pad()))
             .pt(px(if self.compact {
                 crate::theme::SPACING[3]
             } else {
@@ -4614,40 +4475,30 @@ impl PageView {
             .gap_1()
             .when(self.compact && self.close, |d| {
                 d.child(
-                    self.button("close", "✕", cx)
+                    quiet_control("close", "✕", &th)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(PageViewEvent::Close))),
                 )
             })
             .when(h.kind == PageKind::Daily, |d| {
-                d.child(self.button("prev-day", "‹", cx).on_click(cx.listener(
-                    |this, e: &gpui::ClickEvent, w, cx| {
-                        if let Some(date) = this.header.date {
-                            this.pick_date(
-                                date.pred_opt().unwrap_or(date),
-                                e.modifiers().shift,
-                                w,
-                                cx,
-                            );
-                        }
+                d.children([("prev-day", "‹", -1), ("next-day", "›", 1)].map(
+                    |(id, label, step)| {
+                        quiet_control(id, label, &th).on_click(cx.listener(
+                            move |this, e: &gpui::ClickEvent, w, cx| {
+                                if let Some(date) = this.header.date {
+                                    let next = date
+                                        .checked_add_signed(chrono::Duration::days(step))
+                                        .unwrap_or(date);
+                                    this.pick_date(next, e.modifiers().shift, w, cx);
+                                }
+                            },
+                        ))
                     },
-                )))
-                .child(self.button("next-day", "›", cx).on_click(cx.listener(
-                    |this, e: &gpui::ClickEvent, w, cx| {
-                        if let Some(date) = this.header.date {
-                            this.pick_date(
-                                date.succ_opt().unwrap_or(date),
-                                e.modifiers().shift,
-                                w,
-                                cx,
-                            );
-                        }
-                    },
-                )))
+                ))
             })
             .child(div().flex_1())
             .when(h.deleted, |d| {
                 d.child(
-                    self.button("restore", "Restore from trash", cx)
+                    quiet_control("restore", "Restore from trash", &th)
                         .on_click(cx.listener(|this, _, _, cx| this.page_action("restore", cx))),
                 )
             });
@@ -4743,7 +4594,7 @@ impl PageView {
                         div()
                             .relative()
                             .child(
-                                self.button("pane-page-menu", "···", cx)
+                                quiet_control("pane-page-menu", "···", &th)
                                     .debug_selector(|| "pane-page-menu".into())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.page_menu = !this.page_menu;
@@ -4764,7 +4615,6 @@ impl PageView {
         }
         if self.show_calendar {
             let today = self.app.read(cx).store.today();
-            let existing: HashSet<NaiveDate> = HashSet::new();
             col = col.child(
                 div()
                     .w(px(crate::theme::CALENDAR_PANEL_WIDTH))
@@ -4776,7 +4626,6 @@ impl PageView {
                         cx,
                         self.calendar_month,
                         today,
-                        &existing,
                         Self::pick_date,
                         Self::shift_month,
                     )),
@@ -4936,11 +4785,7 @@ impl PageView {
                     .child(format!("{title} ×"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.query.also.retain(|p| *p != id);
-                        this.refs_key = None;
-                        this.controls_open = true;
-                        this.cycle
-                            .invalidate(Invalidation::rows() | Invalidation::refs());
-                        cx.notify();
+                        this.requery(cx);
                     })),
             );
         }
@@ -4975,11 +4820,7 @@ impl PageView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.query.also.push(id.clone());
                         this.filter_titles.insert(id.clone(), t.clone());
-                        this.refs_key = None;
-                        this.controls_open = true;
-                        this.cycle
-                            .invalidate(Invalidation::rows() | Invalidation::refs());
-                        cx.notify();
+                        this.requery(cx);
                     })),
             );
         }
@@ -5001,8 +4842,6 @@ impl PageView {
             RefSort::Title => "title",
             RefSort::Recency => "recent",
         };
-        let date_open = self.controls_menu == Some(ControlMenu::Date);
-        let sort_open = self.controls_menu == Some(ControlMenu::Sort);
         div()
             .debug_selector(|| "refs-controls".into())
             .flex()
@@ -5032,61 +4871,63 @@ impl PageView {
                             .text_size(px(crate::theme::BODY_SIZE))
                             .child(self.filter.clone()),
                     )
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .child(
-                                quiet_menu("date-filter", date_label, &th)
-                                    .debug_selector(move || format!("refs-date-menu-{date_key}"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.controls_menu = if date_open {
-                                            None
-                                        } else {
-                                            Some(ControlMenu::Date)
-                                        };
-                                        cx.notify();
-                                    })),
-                            )
-                            .children(date_open.then(|| {
-                                deferred(
-                                    anchored()
-                                        .anchor(Corner::TopLeft)
-                                        .offset(point(px(0.), px(MENU_OFFSET)))
-                                        .child(self.controls_menu_popup(ControlMenu::Date, cx)),
-                                )
-                                .with_priority(1)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .child(
-                                quiet_menu("sort", sort_label, &th)
-                                    .debug_selector(move || format!("refs-sort-menu-{sort_key}"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.controls_menu = if sort_open {
-                                            None
-                                        } else {
-                                            Some(ControlMenu::Sort)
-                                        };
-                                        cx.notify();
-                                    })),
-                            )
-                            .children(sort_open.then(|| {
-                                deferred(
-                                    anchored()
-                                        .anchor(Corner::TopLeft)
-                                        .offset(point(px(0.), px(MENU_OFFSET)))
-                                        .child(self.controls_menu_popup(ControlMenu::Sort, cx)),
-                                )
-                                .with_priority(1)
-                            })),
-                    ),
+                    .child(self.control_menu(
+                        ControlMenu::Date,
+                        "date-filter",
+                        date_label,
+                        format!("refs-date-menu-{date_key}"),
+                        cx,
+                    ))
+                    .child(self.control_menu(
+                        ControlMenu::Sort,
+                        "sort",
+                        sort_label.to_string(),
+                        format!("refs-sort-menu-{sort_key}"),
+                        cx,
+                    )),
             )
             .child(chips)
             .into_any_element()
+    }
+
+    fn requery(&mut self, cx: &mut Context<Self>) {
+        self.refs_key = None;
+        self.controls_open = true;
+        self.cycle
+            .invalidate(Invalidation::rows() | Invalidation::refs());
+        cx.notify();
+    }
+
+    fn control_menu(
+        &self,
+        menu: ControlMenu,
+        id: &'static str,
+        label: String,
+        selector: String,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let th = theme(cx).clone();
+        let open = self.controls_menu == Some(menu);
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                quiet_menu(id, label, &th)
+                    .debug_selector(move || selector)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.controls_menu = if open { None } else { Some(menu) };
+                        cx.notify();
+                    })),
+            )
+            .children(open.then(|| {
+                deferred(
+                    anchored()
+                        .anchor(Corner::TopLeft)
+                        .offset(point(px(0.), px(MENU_OFFSET)))
+                        .child(self.controls_menu_popup(menu, cx)),
+                )
+                .with_priority(1)
+            }))
     }
 
     /// The menu behind a reference control (LR-1): plain choices, the current one marked.
@@ -5181,11 +5022,7 @@ impl PageView {
                         this.query.since = None;
                     }
                     this.controls_menu = None;
-                    this.refs_key = None;
-                    this.controls_open = true;
-                    this.cycle
-                        .invalidate(Invalidation::rows() | Invalidation::refs());
-                    cx.notify();
+                    this.requery(cx);
                 }))
         });
         div()
@@ -5482,11 +5319,6 @@ impl PageView {
             // column, its date title, and a ghost Write button. Clicking either target
             // expands the day with one empty block focused; nothing is written until the
             // first keystroke (FR-1.2).
-            // DESIGN.md §3.6, one list item per day so a long gap is virtualized: the first
-            // row of a run carries the 40 px gap and the single 1 px divider, the rest sit
-            // 4 px apart. Each row has the fixed weekday column, its date and a ghost Write;
-            // clicking either target expands the day with one empty block focused, and
-            // nothing is written until the first keystroke (FR-1.2).
             Item::EmptyDay {
                 date,
                 weekday,
@@ -5494,7 +5326,6 @@ impl PageView {
                 first,
             } => {
                 let iso = utopia_core::date::iso(date);
-                let write = date;
                 let row_sel = format!("empty-day-{iso}");
                 let title_sel = format!("empty-title-{iso}");
                 let write_sel = format!("empty-write-{iso}");
@@ -5543,7 +5374,7 @@ impl PageView {
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.start_day(write, window, cx);
+                                this.start_day(date, window, cx);
                             },
                         )),
                     )
@@ -5572,32 +5403,30 @@ impl PageView {
                 .child("Click to start writing")
                 .on_click(cx.listener(move |this, _, window, cx| this.start_day(date, window, cx)))
                 .into_any_element(),
-            Item::JournalEnd => {
-                // Coming into view (the list renders a margin past the viewport) loads
-                // older days, so the feed scrolls on without a button, like Roam's.
-                let this = cx.weak_entity();
-                cx.defer(move |cx| {
-                    let _ = this.update(cx, |v, cx| v.load_older_days(cx));
-                });
+            Item::JournalEnd | Item::JournalExhausted => {
+                let loading = matches!(item, Item::JournalEnd);
+                if loading {
+                    // Coming into view (the list renders a margin past the viewport) loads
+                    // older days, so the feed scrolls on without a button, like Roam's.
+                    let this = cx.weak_entity();
+                    cx.defer(move |cx| {
+                        let _ = this.update(cx, |v, cx| v.load_older_days(cx));
+                    });
+                }
                 div()
-                    .debug_selector(|| "journal-end".into())
+                    .debug_selector(move || if loading { "journal-end" } else { "feed-end" }.into())
                     .px(px(CONTENT_PADDING_X))
                     .pt_8()
                     .pb(px(self.pad_bottom()))
                     .text_size(px(crate::theme::BODY_SIZE))
                     .text_color(th.muted)
-                    .child("Loading older days…")
+                    .child(if loading {
+                        "Loading older days…"
+                    } else {
+                        "No earlier notes."
+                    })
                     .into_any_element()
             }
-            Item::JournalExhausted => div()
-                .debug_selector(|| "feed-end".into())
-                .px(px(CONTENT_PADDING_X))
-                .pt_8()
-                .pb(px(self.pad_bottom()))
-                .text_size(px(crate::theme::BODY_SIZE))
-                .text_color(th.muted)
-                .child("No earlier notes.")
-                .into_any_element(),
             // DESIGN.md §3.7: a bordered well panel with a 12 x 16 header. On a page view
             // the header carries the Filter button; in the feed it is a full-width button
             // that collapses that day's panel.
@@ -5607,177 +5436,122 @@ impl PageView {
                 date,
                 collapsed,
                 scheduled,
-            } => {
-                let th = th.clone();
-                let pad = if self.compact {
-                    crate::theme::SPACING[3]
+            } => div()
+                .id(("refs-header", ix))
+                .debug_selector(|| "refs-header".into())
+                .mx(px(self.refs_pad()))
+                .mt(px(if self.is_journal() {
+                    crate::theme::SPACING[5]
                 } else {
-                    CONTENT_PADDING_X
-                };
-                let mut header = div()
-                    .id(("refs-header", ix))
-                    .debug_selector(|| "refs-header".into())
-                    .mx(px(pad))
-                    .mt(px(if self.is_journal() {
-                        crate::theme::SPACING[5]
-                    } else {
-                        PAGE_REFS_GAP
-                    }))
-                    .bg(th.well)
-                    .border_1()
-                    .border_color(th.line)
-                    .when(collapsed, |d| d.rounded(px(crate::theme::RADIUS_PANEL)))
-                    .when(!collapsed, |d| {
-                        d.rounded_t(px(crate::theme::RADIUS_PANEL)).border_b_0()
-                    })
-                    .px(px(crate::theme::SPACING[3]))
-                    .py(px(crate::theme::SPACING[2]))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    // DESIGN.md §3.7: the panel's heading is 14/600 `ink`, so it is not
-                    // quieter than the group titles under it.
-                    .text_size(px(crate::theme::UI.size))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(th.ink);
-                match date {
-                    Some(date) => {
-                        let iso = utopia_core::date::iso(date);
-                        header = header
-                            .cursor_pointer()
-                            .hover(|d| d.bg(th.hover))
-                            .child(
-                                div()
-                                    .debug_selector(move || {
-                                        format!(
-                                            "refs-state-{iso}-{}",
-                                            if collapsed { "closed" } else { "open" }
-                                        )
-                                    })
-                                    .child(icon(
-                                        if collapsed {
-                                            Icon::ChevronRight
-                                        } else {
-                                            Icon::ChevronDown
-                                        },
-                                        crate::icons::ICON_SIZE,
-                                        th.ink_3,
-                                    )),
-                            )
-                            .child(div().debug_selector(|| "refs-title".into()).child(title))
-                            .child(
-                                crate::theme::count_chip(count, &th)
-                                    .debug_selector(move || format!("refs-count-{count}")),
-                            )
-                            .when(scheduled, |d| d.child(scheduled_label(&th)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.collapsed_ref_days.remove(&date) {
-                                    this.collapsed_ref_days.insert(date);
+                    PAGE_REFS_GAP
+                }))
+                .bg(th.well)
+                .border_1()
+                .border_color(th.line)
+                .when(collapsed, |d| d.rounded(px(crate::theme::RADIUS_PANEL)))
+                .when(!collapsed, |d| {
+                    d.rounded_t(px(crate::theme::RADIUS_PANEL)).border_b_0()
+                })
+                .px(px(crate::theme::SPACING[3]))
+                .py(px(crate::theme::SPACING[2]))
+                .flex()
+                .items_center()
+                .gap_2()
+                // DESIGN.md §3.7: the panel's heading is 14/600 `ink`, so it is not
+                // quieter than the group titles under it.
+                .text_size(px(crate::theme::UI.size))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(th.ink)
+                .when_some(date, |d, date| {
+                    let iso = utopia_core::date::iso(date);
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(th.hover))
+                        .child(
+                            div()
+                                .debug_selector(move || {
+                                    format!(
+                                        "refs-state-{iso}-{}",
+                                        if collapsed { "closed" } else { "open" }
+                                    )
+                                })
+                                .child(icon(
+                                    if collapsed {
+                                        Icon::ChevronRight
+                                    } else {
+                                        Icon::ChevronDown
+                                    },
+                                    crate::icons::ICON_SIZE,
+                                    th.ink_3,
+                                )),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.collapsed_ref_days.remove(&date) {
+                                this.collapsed_ref_days.insert(date);
+                            }
+                            this.cycle.invalidate(Invalidation::rows());
+                            cx.notify();
+                        }))
+                })
+                .child(div().debug_selector(|| "refs-title".into()).child(title))
+                .child(
+                    crate::theme::count_chip(count, &th)
+                        .debug_selector(move || format!("refs-count-{count}")),
+                )
+                .when(scheduled, |d| d.child(scheduled_label(&th)))
+                .when(date.is_none(), |d| {
+                    // Filter opens the controls and puts the caret in the field;
+                    // pressed again it closes them, unless a filter is in force
+                    // (then it only focuses the field, which shows the filter).
+                    let open = self.controls_shown();
+                    d.child(div().flex_1()).child(
+                        outline_button("refs-filter-button", "Filter", &th)
+                            .debug_selector(move || {
+                                format!(
+                                    "refs-filter-button-{}",
+                                    if open { "open" } else { "closed" }
+                                )
+                            })
+                            .when(open, |d| d.bg(th.selected))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.controls_shown() && !this.filtering() {
+                                    this.controls_open = false;
+                                    this.controls_menu = None;
+                                } else {
+                                    this.controls_open = true;
+                                    this.filter.update(cx, |f, _| f.focus(window));
                                 }
                                 this.cycle.invalidate(Invalidation::rows());
                                 cx.notify();
-                            }));
-                    }
-                    None => {
-                        header = header
-                            .child(div().debug_selector(|| "refs-title".into()).child(title))
-                            .child(
-                                crate::theme::count_chip(count, &th)
-                                    .debug_selector(move || format!("refs-count-{count}")),
-                            )
-                            .when(scheduled, |d| d.child(scheduled_label(&th)))
-                            .child(div().flex_1())
-                            .child({
-                                // Filter opens the controls and puts the caret in the field;
-                                // pressed again it closes them, unless a filter is in force
-                                // (then it only focuses the field, which shows the filter).
-                                let open = self.controls_shown();
-                                outline_button("refs-filter-button", "Filter", &th)
-                                    .debug_selector(move || {
-                                        format!(
-                                            "refs-filter-button-{}",
-                                            if open { "open" } else { "closed" }
-                                        )
-                                    })
-                                    .when(open, |d| d.bg(th.selected))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if this.controls_shown() && !this.filtering() {
-                                            this.controls_open = false;
-                                            this.controls_menu = None;
-                                        } else {
-                                            this.controls_open = true;
-                                            this.filter.update(cx, |f, _| f.focus(window));
-                                        }
-                                        this.cycle.invalidate(Invalidation::rows());
-                                        cx.notify();
-                                    }))
-                            });
-                    }
-                }
-                header.into_any_element()
-            }
+                            })),
+                    )
+                })
+                .into_any_element(),
             // Twice the panel radius tall: gpui rounds a corner by at most half the
             // element's height, and the open panel's bottom keeps the full 10 px (§3.7).
-            Item::UnlinkedEnd => div()
+            Item::UnlinkedEnd => self
+                .well_side(&th)
                 .debug_selector(|| "unlinked-end".into())
-                .mx(px(self.refs_pad()))
                 .h(px(2. * crate::theme::RADIUS_PANEL))
-                .bg(th.well)
-                .border_l_1()
-                .border_r_1()
                 .border_b_1()
-                .border_color(th.line)
                 .rounded_b(px(crate::theme::RADIUS_PANEL))
                 .into_any_element(),
-            Item::RefsEnd => {
-                let pad = if self.compact {
-                    crate::theme::SPACING[3]
-                } else {
-                    CONTENT_PADDING_X
-                };
-                div()
-                    .debug_selector(|| "refs-end".into())
-                    .mx(px(pad))
-                    .h(px(crate::theme::SPACING[1]))
-                    .bg(th.well)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_b_1()
-                    .border_color(th.line)
-                    .rounded_b(px(crate::theme::RADIUS_PANEL))
-                    .into_any_element()
-            }
-            Item::RefsControls => {
-                let pad = if self.compact {
-                    crate::theme::SPACING[3]
-                } else {
-                    CONTENT_PADDING_X
-                };
-                div()
-                    .mx(px(pad))
-                    .bg(th.well)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(th.line)
-                    .child(self.render_controls(cx))
-                    .into_any_element()
-            }
+            Item::RefsEnd => self
+                .well_side(&th)
+                .debug_selector(|| "refs-end".into())
+                .h(px(crate::theme::SPACING[1]))
+                .border_b_1()
+                .rounded_b(px(crate::theme::RADIUS_PANEL))
+                .into_any_element(),
+            Item::RefsControls => self
+                .well_side(&th)
+                .child(self.render_controls(cx))
+                .into_any_element(),
             Item::GroupHeader { page, count, first } => {
                 let id = page.id.clone();
-                let pad = if self.compact {
-                    crate::theme::SPACING[3]
-                } else {
-                    CONTENT_PADDING_X
-                };
-                div()
+                self.well_side(&th)
                     .id(("group", ix))
                     .flex()
                     .items_center()
-                    .mx(px(pad))
-                    .bg(th.well)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(th.line)
                     .when(!first, |d| d.border_t_1())
                     .px(px(crate::theme::SPACING[4]))
                     // DESIGN.md §3.7: a group title sits with its own blocks: 12 below the
@@ -5828,18 +5602,7 @@ impl PageView {
             } => {
                 // The same row the right sidebar draws (RS-1), with the path above it (LR-3)
                 // and its first children inline (LR-4).
-                let th = th.clone();
-                let pad = if self.compact {
-                    crate::theme::SPACING[3]
-                } else {
-                    CONTENT_PADDING_X
-                };
-                div()
-                    .mx(px(pad))
-                    .bg(th.well)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(th.line)
+                self.well_side(&th)
                     .child(crate::reference::reference_row(
                         "hit",
                         ix,
@@ -5864,62 +5627,40 @@ impl PageView {
                 page,
                 title,
                 hidden,
-            } => {
-                let pad = if self.compact {
-                    crate::theme::SPACING[3]
-                } else {
-                    CONTENT_PADDING_X
-                };
-                div()
-                    .mx(px(pad))
-                    .bg(th.well)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(th.line)
-                    .px(px(crate::theme::SPACING[4] - ROW_HOVER_BLEED))
-                    .pt(px(crate::theme::SPACING[0]))
-                    .pb(px(crate::theme::SPACING[1]))
-                    .child(
-                        div()
-                            .id(("more", ix))
-                            .debug_selector(move || format!("group-more-{hidden}"))
-                            .h(px(crate::theme::GHOST_TEXT_HEIGHT))
-                            .px(px(ROW_HOVER_BLEED))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .rounded(px(crate::theme::RADIUS_CONTROL))
-                            .text_size(px(crate::theme::SMALL.size))
-                            .text_color(th.ink_3)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(th.hover).text_color(th.ink))
-                            .child(icon(Icon::ChevronDown, crate::icons::ICON_SIZE, th.ink_3))
-                            .child(format!("Show {hidden} more from {title}"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_expanded(page.clone(), cx)
-                            })),
-                    )
-                    .into_any_element()
-            }
-            Item::NoRefs => {
-                let pad = if self.compact {
-                    crate::theme::SPACING[3]
-                } else {
-                    CONTENT_PADDING_X
-                };
-                div()
-                    .mx(px(pad))
-                    .bg(th.well)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(th.line)
-                    .px(px(crate::theme::SPACING[4]))
-                    .pb_6()
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .text_color(th.muted)
-                    .child("No linked references yet.")
-                    .into_any_element()
-            }
+            } => self
+                .well_side(&th)
+                .px(px(crate::theme::SPACING[4] - ROW_HOVER_BLEED))
+                .pt(px(crate::theme::SPACING[0]))
+                .pb(px(crate::theme::SPACING[1]))
+                .child(
+                    div()
+                        .id(("more", ix))
+                        .debug_selector(move || format!("group-more-{hidden}"))
+                        .h(px(crate::theme::GHOST_TEXT_HEIGHT))
+                        .px(px(ROW_HOVER_BLEED))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .rounded(px(crate::theme::RADIUS_CONTROL))
+                        .text_size(px(crate::theme::SMALL.size))
+                        .text_color(th.ink_3)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(th.hover).text_color(th.ink))
+                        .child(icon(Icon::ChevronDown, crate::icons::ICON_SIZE, th.ink_3))
+                        .child(format!("Show {hidden} more from {title}"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.set_expanded(page.clone(), cx)),
+                        ),
+                )
+                .into_any_element(),
+            Item::NoRefs => self
+                .well_side(&th)
+                .px(px(crate::theme::SPACING[4]))
+                .pb_6()
+                .text_size(px(crate::theme::BODY_SIZE))
+                .text_color(th.muted)
+                .child("No linked references yet.")
+                .into_any_element(),
             // DESIGN.md §3.7: the second half of "who mentions this page", so the same
             // panel as Linked references: a 44 px well header with a chevron, the heading
             // and its count, collapsed until opened. The mentions are searched when it is
@@ -5989,20 +5730,14 @@ impl PageView {
                 }))
                 .into_any_element(),
             Item::Mention(m) => {
-                let th2 = th.clone();
                 let highlight = gpui::HighlightStyle {
-                    background_color: Some(th2.highlight_bg),
+                    background_color: Some(th.highlight_bg),
                     ..Default::default()
                 };
                 let m2 = m.clone();
-                div()
+                self.well_side(&th)
                     .id(("mention", ix))
                     .debug_selector(|| format!("mention-{ix}"))
-                    .mx(px(self.refs_pad()))
-                    .bg(th.well)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(th.line)
                     .px(px(crate::theme::SPACING[4]))
                     .py_1()
                     .flex()
@@ -6050,19 +5785,15 @@ impl PageView {
                             .border_1()
                             .border_color(th.line)
                             .cursor_pointer()
-                            .hover(|s| s.bg(th2.hover))
+                            .hover(|s| s.bg(th.hover))
                             .child("Link")
                             .on_click(cx.listener(move |this, _, _, cx| this.promote(&m2, cx))),
                     )
                     .into_any_element()
             }
-            Item::NoMentions => div()
+            Item::NoMentions => self
+                .well_side(&th)
                 .debug_selector(|| "unlinked-empty".into())
-                .mx(px(self.refs_pad()))
-                .bg(th.well)
-                .border_l_1()
-                .border_r_1()
-                .border_color(th.line)
                 .px(px(crate::theme::SPACING[4]))
                 .py_1()
                 .text_size(px(crate::theme::CAPTION_SIZE))
@@ -6162,15 +5893,6 @@ fn start_note(
     })
 }
 
-/// DESIGN.md §3.8: the status value is title-cased for display only.
-fn title_case(value: &str) -> String {
-    let mut chars = value.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
-}
-
 /// The avatar's initials: the first letters of the first and last words ("Ana Lovelace" →
 /// "AL"), two letters of a single word.
 fn initials(title: &str) -> String {
@@ -6188,16 +5910,6 @@ fn initials(title: &str) -> String {
         out.push('?');
     }
     out
-}
-
-/// PG-1's one classification of page metadata: a root `key:: value` block is an attribute,
-/// except a code block — the index never records code as an attribute (`attr_row` is skipped
-/// for `BlockKind::Code`), so `std::cout << …` stays a code block and not a `std` key.
-fn page_attribute(kind: BlockKind, text: &str) -> Option<(String, std::ops::Range<usize>)> {
-    if kind == BlockKind::Code {
-        return None;
-    }
-    utopia_core::inline::attribute(text)
 }
 
 /// Push a page's visible rows. `skip` holds the leading property blocks the properties bar
@@ -6219,23 +5931,13 @@ fn push_page_rows(
             continue;
         }
         folded = None;
-        let Some(b) = st.block(&id) else { continue };
+        let Some(item) = row_item(st, page, &id, depth, 0, collapsed) else {
+            continue;
+        };
         if skip.contains(&id) {
             folded = Some(depth);
             continue;
         }
-        let item = RowItem {
-            page: page.clone(),
-            block: id.clone(),
-            text: b.text.clone(),
-            depth,
-            has_children: st.has_live_children(&id),
-            collapsed: collapsed.contains(&id),
-            embed: 0,
-            kind: b.kind,
-            checked: b.checked,
-            number: st.index_in_parent(&id, true).map_or(1, |i| i + 1),
-        };
         push_with_embeds(
             app,
             item,
@@ -6245,6 +5947,45 @@ fn push_page_rows(
             out,
         );
     }
+}
+
+fn row_item(
+    st: &utopia_core::PageState,
+    page: &PageId,
+    id: &BlockId,
+    depth: usize,
+    embed: u8,
+    collapsed: &HashSet<BlockId>,
+) -> Option<RowItem> {
+    let b = st.block(id)?;
+    Some(RowItem {
+        page: page.clone(),
+        block: id.clone(),
+        text: b.text.clone(),
+        depth,
+        has_children: st.has_live_children(id),
+        collapsed: collapsed.contains(id),
+        embed,
+        kind: b.kind,
+        checked: b.checked,
+        number: st.index_in_parent(id, true).map_or(1, |i| i + 1),
+    })
+}
+
+pub(crate) fn todo_box(checked: bool, line: f32, th: &crate::theme::Theme) -> Div {
+    div()
+        .size(px(TODO_SIZE))
+        .mt(px((line - TODO_SIZE) / 2.))
+        .rounded(px(crate::theme::RADIUS_CHIP))
+        .border_1()
+        .border_color(if checked { th.link } else { th.line_strong })
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .font_family(crate::theme::code_mono())
+        .text_size(px(TODO_CHECK_SIZE))
+        .when(checked, |d| d.bg(th.link).text_color(th.paper).child("✓"))
 }
 
 /// The bullet, which is also the row's drag handle (PG-4). At rest it is the ink dot (an
@@ -6522,18 +6263,9 @@ fn push_with_embeds(
             if count > MAX_EMBED_BLOCKS {
                 break;
             }
-            let Some(b) = st.block(&id) else { continue };
-            let child = RowItem {
-                page: row.page_id.clone(),
-                block: id.clone(),
-                text: b.text.clone(),
-                depth: depth + 1 + d,
-                has_children: st.has_live_children(&id),
-                collapsed: collapsed.contains(&id),
-                embed: embed + 1,
-                kind: b.kind,
-                checked: b.checked,
-                number: st.index_in_parent(&id, true).map_or(1, |i| i + 1),
+            let Some(child) = row_item(&st, &row.page_id, &id, depth + 1 + d, embed + 1, collapsed)
+            else {
+                continue;
             };
             chain.push(target.clone());
             push_with_embeds(app, child, open, collapsed, chain, out);

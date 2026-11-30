@@ -351,19 +351,6 @@ pub struct Workspace {
 }
 
 impl crate::reference::RefRowHost for Workspace {
-    /// A reference row was clicked: open its page with that block focused (§7). Shift
-    /// stacks the page in this sidebar instead of replacing the main pane.
-    fn open_reference(
-        &mut self,
-        page: PageId,
-        block: BlockId,
-        shift: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_shifted(page, None, Some(block), shift, window, cx);
-    }
-
     fn open_reference_page(
         &mut self,
         page: PageId,

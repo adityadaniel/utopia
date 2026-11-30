@@ -61,7 +61,6 @@ pub fn render<V: 'static>(
     cx: &mut Context<V>,
     month: NaiveDate,
     today: NaiveDate,
-    existing: &HashSet<NaiveDate>,
     pick: fn(&mut V, NaiveDate, bool, &mut Window, &mut Context<V>),
     shift: fn(&mut V, i32, &mut Context<V>),
 ) -> Div {
@@ -107,7 +106,6 @@ pub fn render<V: 'static>(
     let cells = grid(month).into_iter().map(|d| {
         let in_month = d.month() == month.month();
         let is_today = d == today;
-        let has = existing.contains(&d);
         let iso = d.format("%Y-%m-%d").to_string();
         div()
             // The strip's cells are `cal-<iso>` (a click target for tests); the popover's
@@ -122,7 +120,6 @@ pub fn render<V: 'static>(
             .rounded(px(crate::theme::RADIUS_CHIP))
             .cursor_pointer()
             .text_color(if in_month { th.ink } else { th.muted })
-            .when(has, |c| c.font_weight(gpui::FontWeight::BOLD))
             .when(is_today, |c| c.bg(th.line_soft).text_color(th.link))
             .hover(|s| s.bg(th.hover))
             .child(d.day().to_string())
@@ -133,19 +130,20 @@ pub fn render<V: 'static>(
                 }),
             )
     });
-    let mut rows = Vec::new();
-    let cells: Vec<_> = cells.collect();
-    let mut it = cells.into_iter();
-    for _ in 0..6 {
-        rows.push(div().flex().children(it.by_ref().take(7)));
-    }
     div()
         .flex()
         .flex_col()
         .gap_1()
         .child(header)
         .child(names)
-        .children(rows)
+        .children(weeks(cells))
+}
+
+fn weeks<E: IntoElement>(cells: impl IntoIterator<Item = E>) -> Vec<Div> {
+    let mut it = cells.into_iter();
+    (0..6)
+        .map(|_| div().flex().children(it.by_ref().take(7)))
+        .collect()
 }
 
 /// The callbacks the sidebar's mini calendar needs, bundled so the render signature stays
@@ -211,68 +209,60 @@ pub fn render_month_strip<V: 'static>(
                 .text_color(th.muted)
                 .child(*n)
         }));
-    let cells: Vec<_> = grid(month)
-        .into_iter()
-        .map(|d| {
-            let in_month = d.month() == month.month();
-            let is_today = d == today;
-            let has = existing.contains(&d);
-            let iso = d.format("%Y-%m-%d").to_string();
-            let dot_iso = iso.clone();
-            div()
-                .id(gpui::ElementId::Name(iso.clone().into()))
-                .debug_selector(move || format!("cal-{iso}"))
-                .flex_1()
-                .h(px(CALENDAR_CELL_HEIGHT))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .rounded(px(crate::theme::RADIUS_CONTROL))
-                .cursor_pointer()
-                .text_size(px(crate::theme::SMALL.size))
-                .line_height(px(crate::theme::SMALL_TIGHT.line))
-                .text_color(if is_today {
-                    th.paper
-                } else if in_month {
-                    th.ink
-                } else {
-                    th.muted
-                })
-                .when(is_today, |d| {
-                    d.bg(th.link).font_weight(gpui::FontWeight::MEDIUM)
-                })
-                // The strip sits on `shelf`: its hover is `nav_hover` (DESIGN.md §2.1).
-                .when(!is_today, |d| d.hover(|s| s.bg(th.nav_hover)))
-                .child(d.day().to_string())
-                .child(
-                    div()
-                        .h(px(CALENDAR_DOT + 2.))
-                        .flex()
-                        .items_center()
-                        .when(has, |d| {
-                            d.child(
-                                div()
-                                    .debug_selector(move || format!("cal-dot-{dot_iso}"))
-                                    .size(px(CALENDAR_DOT))
-                                    .rounded_full()
-                                    .bg(if is_today { th.paper } else { th.link }),
-                            )
-                        }),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |v, e: &MouseDownEvent, w, cx| {
-                        (actions.pick)(v, d, e.modifiers.shift, w, cx)
+    let cells = grid(month).into_iter().map(|d| {
+        let in_month = d.month() == month.month();
+        let is_today = d == today;
+        let has = existing.contains(&d);
+        let iso = d.format("%Y-%m-%d").to_string();
+        let dot_iso = iso.clone();
+        div()
+            .id(gpui::ElementId::Name(iso.clone().into()))
+            .debug_selector(move || format!("cal-{iso}"))
+            .flex_1()
+            .h(px(CALENDAR_CELL_HEIGHT))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .rounded(px(crate::theme::RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_size(px(crate::theme::SMALL.size))
+            .line_height(px(crate::theme::SMALL_TIGHT.line))
+            .text_color(if is_today {
+                th.paper
+            } else if in_month {
+                th.ink
+            } else {
+                th.muted
+            })
+            .when(is_today, |d| {
+                d.bg(th.link).font_weight(gpui::FontWeight::MEDIUM)
+            })
+            // The strip sits on `shelf`: its hover is `nav_hover` (DESIGN.md §2.1).
+            .when(!is_today, |d| d.hover(|s| s.bg(th.nav_hover)))
+            .child(d.day().to_string())
+            .child(
+                div()
+                    .h(px(CALENDAR_DOT + 2.))
+                    .flex()
+                    .items_center()
+                    .when(has, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(move || format!("cal-dot-{dot_iso}"))
+                                .size(px(CALENDAR_DOT))
+                                .rounded_full()
+                                .bg(if is_today { th.paper } else { th.link }),
+                        )
                     }),
-                )
-        })
-        .collect();
-    let mut rows = Vec::new();
-    let mut it = cells.into_iter();
-    for _ in 0..6 {
-        rows.push(div().flex().children(it.by_ref().take(7)));
-    }
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |v, e: &MouseDownEvent, w, cx| {
+                    (actions.pick)(v, d, e.modifiers.shift, w, cx)
+                }),
+            )
+    });
     div().flex().flex_col().gap_0p5().child(header).child(
         div()
             .debug_selector(|| "left-calendar".into())
@@ -280,7 +270,7 @@ pub fn render_month_strip<V: 'static>(
             .flex_col()
             .gap_0p5()
             .child(names)
-            .children(rows),
+            .children(weeks(cells)),
     )
 }
 
