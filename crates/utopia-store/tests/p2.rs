@@ -581,12 +581,9 @@ fn markdown_export_carries_attachments() {
     let out = dir.path().join("export");
     s.export_markdown(&out).unwrap();
     let md = std::fs::read_to_string(out.join("Pets.md")).unwrap();
-    assert!(
-        md.contains(&format!("![cat.png](blobs/{})", a.hash)),
-        "{md}"
-    );
+    assert_eq!(md, "![[attachments/cat.png]]\n");
     assert_eq!(
-        std::fs::read(out.join("blobs").join(&a.hash)).unwrap(),
+        std::fs::read(out.join("attachments").join("cat.png")).unwrap(),
         b"\x89PNG\r\n\x1a\nmeow"
     );
 }

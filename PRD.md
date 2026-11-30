@@ -1368,6 +1368,24 @@ Rules:
    and any `)` or `]` it does not open. It is opaque like `code`: a `#` or `_` inside it is
    never a tag or emphasis. It renders as a link to itself.
 
+### B.1 Markdown export (EX)
+
+`utopia export` (and Export in the page menu) writes a folder that opens as an Obsidian
+vault. A page reads as a document, not as one bullet list. The decisions and their
+trade-offs are in ADR 0016.
+
+| Id | Requirement |
+|---|---|
+| EX-1 | The folder holds one `.md` file per live page at its root, the attachments in `attachments/`, and `graph.json` and `graph.opml` beside them. Every `[[link]]` that resolves in Utopia names a file in the folder, and every `#^id` it names exists in that file. |
+| EX-2 | A page reads as a document. Top-level blocks are paragraphs separated by a blank line. Kinds map to native Markdown: heading `#`–`###`, quote `>`, code a fenced block with its language, numbered `1.`, to-do `- [ ]` / `- [x]`. A heading's children are its section. The children of any other block are a list directly under it, so the hierarchy survives. A line of a block's text never starts a Markdown construct (it is escaped). |
+| EX-3 | The file name is the title: no `# Title` line. Characters Obsidian refuses or that break a link (`* " \ / < > : \| ? # ^ [ ]`) become `-`, a clash gets ` (2)`, and a daily page is `YYYY-MM-DD.md`. YAML frontmatter appears only when there is something to say: `aliases` (the page's aliases, plus the real title when the file name differs from it). |
+| EX-4 | A link whose target file name differs from its text is written `[[file\|text]]`: an alias, a sanitized or clashing title, a title that differs only after normalization, and every link to a day (`[[2026-11-30\|November 30th, 2026]]`). Targets come from the store's resolutions (§10.3.1), not a second resolver. |
+| EX-5 | `#tag` stays a tag when Obsidian accepts it as one. `#[[Multi Word]]` and a tag Obsidian would not accept (`#2026`) become `[[…]]` links. |
+| EX-6 | `((id))` becomes `[[File#^id\|text]]` and `{{embed: ((id))}}` becomes `![[File#^id]]`. A block that is referenced carries ` ^id`, and no other block does. A reference to a deleted or missing block stays as text. |
+| EX-7 | Attachments keep a readable name and an extension so Obsidian previews them. Images and `{{pdf: …}}` embed (`![[attachments/x]]`), other files link, and a `{{highlight: …}}` links to its page of the PDF. |
+| EX-8 | `key:: value` attributes stay as written (Dataview reads them). `{{query: …}}` has no Obsidian form and keeps its text. `^^highlight^^` becomes `==highlight==`. |
+| EX-9 | The outline format used by copy and paste, templates and the MCP tools, `graph.json` and `graph.opml` do not change. |
+
 ### C. Command surface (`utopia-core`)
 
 ```rust

@@ -214,7 +214,8 @@ pub const TOPICS: &[HelpTopic] = &[
         summary: "Your notes are files on your disk. They can also follow you.",
         body: &[
             "The graph is a single file you can copy, back up or put in version control. \
-             Export writes plain Markdown, JSON and OPML, so nothing is trapped here.",
+             Export writes a folder of Markdown that opens as an Obsidian vault, plus JSON \
+             and OPML, so nothing is trapped here.",
             "Sync runs against a relay or a shared folder and merges edits from several \
              machines without a server deciding who wins; turn on end-to-end encryption and \
              the relay only ever sees ciphertext.",

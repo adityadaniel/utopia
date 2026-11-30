@@ -1,31 +1,56 @@
-//! Export (G4, §2.3 principle 8): Markdown (one file per page) and JSON. Both read the
-//! shards, not the projections, so they work even if the index is damaged (§15.3).
+//! Export (G4, §2.3 principle 8, EX): an Obsidian vault and JSON, from the shards. Only link
+//! targets come from the `ref` rows; a missing row leaves the link as written (ADR 0016).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use utopia_core::markdown::page_to_markdown;
-use utopia_core::{BlockId, PageState};
+use utopia_core::attach::{blob_refs, highlights, is_hash, sniff_mime};
+use utopia_core::date::{iso, parse_unambiguous_date};
+use utopia_core::inline::{parse, Inline};
+use utopia_core::title::normalize_title;
+use utopia_core::vault::{block_label, page_document, BlockTarget, VaultLinks};
+use utopia_core::{BlockId, BlockKind, DateFormat, PageId, PageState};
 
 use crate::project::display_title;
 use crate::{Result, Store};
+
+pub const ATTACHMENT_DIR: &str = "attachments";
+
+const MAX_NAME_CHARS: usize = 120;
 
 fn sanitize(name: &str) -> String {
     let s: String = name
         .chars()
         .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' | '^' | '[' | ']' => '-',
             c if c.is_control() => '-',
             c => c,
         })
         .collect();
-    let s = s.trim().trim_start_matches('.').to_string();
+    let s = s
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' ']);
     if s.is_empty() {
         "untitled".into()
     } else {
-        s.chars().take(120).collect()
+        s.chars()
+            .take(MAX_NAME_CHARS)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     }
+}
+
+fn claim(used: &mut HashSet<String>, base: &str, ext: &str) -> String {
+    let mut name = base.to_string();
+    let mut i = 2;
+    while !used.insert(format!("{name}{ext}").to_lowercase()) {
+        name = format!("{base} ({i})");
+        i += 1;
+    }
+    format!("{name}{ext}")
 }
 
 fn block_json(st: &PageState, id: &BlockId) -> Value {
@@ -58,45 +83,280 @@ pub struct ExportSnapshot {
     pub mem_blobs: HashMap<String, Vec<u8>>,
     /// Hashes of every attachment the pages reference.
     pub blobs: Vec<String>,
+    pub blob_names: HashMap<String, String>,
+    pub resolutions: HashMap<String, PageId>,
+    pub date_format: DateFormat,
 }
 
-/// One `.md` file per page in the snapshot, attachments copied into `blobs/` beside them.
-/// Returns the number of pages written. Touches no store, so it can run anywhere.
-pub fn write_markdown(snapshot: &ExportSnapshot, dir: &Path) -> Result<usize> {
-    std::fs::create_dir_all(dir)?;
-    let mut used: HashSet<String> = HashSet::new();
-    let mut n = 0;
-    for (title, st) in &snapshot.pages {
-        let base = match st.meta.daily_date {
-            Some(d) => utopia_core::date::iso(d),
-            None => sanitize(title),
-        };
-        let mut name = base.clone();
-        let mut i = 2;
-        while !used.insert(name.to_lowercase()) {
-            name = format!("{base} ({i})");
-            i += 1;
+impl ExportSnapshot {
+    fn blob_head(&self, hash: &str) -> Vec<u8> {
+        if let Some(bytes) = self.mem_blobs.get(hash) {
+            return bytes.iter().take(16).copied().collect();
         }
-        // Attachments are copied beside the pages and linked relatively, so the export
-        // opens in any Markdown tool (G4).
-        let md = page_to_markdown(st, title).replace("](blob:", "](blobs/");
-        std::fs::write(dir.join(format!("{name}.md")), md)?;
-        n += 1;
+        let Some(path) = self.blob_dir.as_ref().map(|d| d.join(hash)) else {
+            return Vec::new();
+        };
+        let mut head = [0u8; 16];
+        let n = std::fs::File::open(path)
+            .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+            .unwrap_or(0);
+        head[..n].to_vec()
     }
-    if !snapshot.blobs.is_empty() {
-        std::fs::create_dir_all(dir.join("blobs"))?;
-        for hash in &snapshot.blobs {
-            let target = dir.join("blobs").join(hash);
-            if let Some(bytes) = snapshot.mem_blobs.get(hash) {
-                std::fs::write(target, bytes)?;
-            } else if let Some(from) = snapshot.blob_dir.as_ref().map(|d| d.join(hash)) {
-                if from.is_file() {
-                    std::fs::copy(from, target)?;
+
+    fn copy_blob(&self, hash: &str, target: &Path) -> Result<()> {
+        if let Some(bytes) = self.mem_blobs.get(hash) {
+            std::fs::write(target, bytes)?;
+        } else if let Some(from) = self.blob_dir.as_ref().map(|d| d.join(hash)) {
+            if from.is_file() {
+                std::fs::copy(from, target)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn live_blocks(st: &PageState) -> Vec<BlockId> {
+    st.live_roots()
+        .iter()
+        .flat_map(|r| st.subtree(r, true))
+        .collect()
+}
+
+fn ref_uids(nodes: &[Inline], out: &mut Vec<String>) {
+    for n in nodes {
+        match n {
+            Inline::Emph { children, .. } => ref_uids(children, out),
+            Inline::BlockRef { uid, .. } | Inline::Embed { uid, .. } => out.push(uid.clone()),
+            _ => {}
+        }
+    }
+}
+
+fn extension_for(mime: &str) -> Option<&'static str> {
+    Some(match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        _ => return None,
+    })
+}
+
+fn has_extension(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty()
+            && (1..=5).contains(&ext.len())
+            && ext.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
+struct Vault<'a> {
+    snapshot: &'a ExportSnapshot,
+    files: Vec<String>,
+    by_page: HashMap<&'a PageId, usize>,
+    blocks: HashMap<&'a str, usize>,
+    anchors: HashMap<String, String>,
+    attachments: Vec<(String, String)>,
+    attachment_paths: HashMap<String, String>,
+}
+
+impl<'a> Vault<'a> {
+    fn new(snapshot: &'a ExportSnapshot) -> Self {
+        let pages = &snapshot.pages;
+        let mut used = HashSet::new();
+        let mut files = vec![String::new(); pages.len()];
+        let daily_first = (0..pages.len()).filter(|i| pages[*i].1.meta.daily_date.is_some());
+        let others = (0..pages.len()).filter(|i| pages[*i].1.meta.daily_date.is_none());
+        for i in daily_first.chain(others) {
+            let (title, st) = &pages[i];
+            let base = match st.meta.daily_date {
+                Some(d) => iso(d),
+                None => sanitize(title),
+            };
+            files[i] = claim(&mut used, &base, "");
+        }
+        let by_page = pages
+            .iter()
+            .enumerate()
+            .map(|(i, (_, st))| (&st.page_id, i))
+            .collect();
+
+        let mut blocks = HashMap::new();
+        let mut referenced: Vec<String> = Vec::new();
+        let mut markup_names: Vec<(String, String)> = Vec::new();
+        for (i, (_, st)) in pages.iter().enumerate() {
+            for id in live_blocks(st) {
+                let b = st.block(&id).expect("listed by state");
+                blocks.insert(b.id.as_str(), i);
+                if b.kind == BlockKind::Code {
+                    continue;
+                }
+                ref_uids(&parse(&b.text), &mut referenced);
+                for r in blob_refs(&b.text) {
+                    let name = if b.text[r.range.clone()].starts_with("{{") {
+                        String::new()
+                    } else {
+                        r.name
+                    };
+                    markup_names.push((r.hash, name));
+                }
+                for h in highlights(&b.text) {
+                    markup_names.push((h.hash, String::new()));
                 }
             }
         }
+
+        let mut anchors = HashMap::new();
+        let mut used_anchors = HashSet::new();
+        for uid in referenced {
+            if anchors.contains_key(&uid) || !blocks.contains_key(uid.as_str()) {
+                continue;
+            }
+            let base: String = uid
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let mut anchor = base.clone();
+            let mut n = 2;
+            while !used_anchors.insert(anchor.to_lowercase()) {
+                anchor = format!("{base}-{n}");
+                n += 1;
+            }
+            anchors.insert(uid, anchor);
+        }
+
+        let mut names: Vec<(String, String)> = Vec::new();
+        let mut seen = HashSet::new();
+        let order = markup_names
+            .iter()
+            .map(|(h, _)| h.clone())
+            .chain(snapshot.blobs.iter().cloned());
+        for hash in order {
+            if !is_hash(&hash) || !seen.insert(hash.clone()) {
+                continue;
+            }
+            let from_markup = markup_names
+                .iter()
+                .find(|(h, n)| *h == hash && !n.is_empty())
+                .map(|(_, n)| n.clone());
+            let name = snapshot
+                .blob_names
+                .get(&hash)
+                .cloned()
+                .filter(|n| !n.trim().is_empty())
+                .or(from_markup)
+                .unwrap_or_else(|| hash[..12].to_string());
+            names.push((hash, name));
+        }
+        let mut used_files = HashSet::new();
+        let mut attachments = Vec::new();
+        let mut attachment_paths = HashMap::new();
+        for (hash, name) in names {
+            let clean = sanitize(&name);
+            let (base, ext) = if has_extension(&clean) {
+                let (stem, ext) = clean.rsplit_once('.').expect("has an extension");
+                (stem.to_string(), format!(".{ext}"))
+            } else {
+                let ext = extension_for(sniff_mime(&clean, &snapshot.blob_head(&hash)))
+                    .map(|e| format!(".{e}"))
+                    .unwrap_or_default();
+                (clean, ext)
+            };
+            let file = claim(&mut used_files, &base, &ext);
+            attachment_paths.insert(hash.clone(), format!("{ATTACHMENT_DIR}/{file}"));
+            attachments.push((hash, file));
+        }
+
+        Vault {
+            snapshot,
+            files,
+            by_page,
+            blocks,
+            anchors,
+            attachments,
+            attachment_paths,
+        }
     }
-    Ok(n)
+
+    fn aliases(&self, i: usize) -> Vec<String> {
+        let (title, st) = &self.snapshot.pages[i];
+        let mut out = Vec::new();
+        if st.meta.daily_date.is_none() && self.files[i] != *title {
+            out.push(title.clone());
+        }
+        for a in &st.meta.aliases {
+            if !out.contains(a) && *a != self.files[i] {
+                out.push(a.clone());
+            }
+        }
+        out
+    }
+}
+
+impl VaultLinks for Vault<'_> {
+    fn page_file(&self, target: &str) -> String {
+        let key = normalize_title(target);
+        if let Some(i) = self
+            .snapshot
+            .resolutions
+            .get(&key)
+            .and_then(|p| self.by_page.get(p))
+        {
+            return self.files[*i].clone();
+        }
+        if let Some(d) = parse_unambiguous_date(target, &self.snapshot.date_format) {
+            return iso(d);
+        }
+        sanitize(target)
+    }
+
+    fn block(&self, uid: &str) -> Option<BlockTarget> {
+        let i = *self.blocks.get(uid)?;
+        let anchor = self.anchors.get(uid)?.clone();
+        let st = &self.snapshot.pages[i].1;
+        let text = st.block(&BlockId(uid.to_string()))?.text.as_str();
+        Some(BlockTarget {
+            file: self.files[i].clone(),
+            anchor,
+            label: block_label(text),
+        })
+    }
+
+    fn attachment(&self, hash: &str) -> Option<String> {
+        self.attachment_paths.get(hash).cloned()
+    }
+
+    fn anchor(&self, id: &BlockId) -> Option<String> {
+        self.anchors.get(id.as_str()).cloned()
+    }
+}
+
+/// One `.md` file per page in the snapshot, attachments in `attachments/`: a folder Obsidian
+/// opens as a vault (EX-1). Returns the number of pages. Touches no store, so it runs anywhere.
+pub fn write_markdown(snapshot: &ExportSnapshot, dir: &Path) -> Result<usize> {
+    std::fs::create_dir_all(dir)?;
+    let vault = Vault::new(snapshot);
+    for (i, (_, st)) in snapshot.pages.iter().enumerate() {
+        let md = page_document(st, &vault.aliases(i), &vault);
+        std::fs::write(dir.join(format!("{}.md", vault.files[i])), md)?;
+    }
+    if !vault.attachments.is_empty() {
+        let into = dir.join(ATTACHMENT_DIR);
+        std::fs::create_dir_all(&into)?;
+        for (hash, file) in &vault.attachments {
+            snapshot.copy_blob(hash, &into.join(file))?;
+        }
+    }
+    Ok(snapshot.pages.len())
 }
 
 /// The whole snapshot as JSON: pages with nested live blocks.
@@ -178,11 +438,30 @@ impl Store {
         } else {
             HashMap::new()
         };
+        let mut blob_names = HashMap::new();
+        for h in &blobs {
+            if let Some(a) = self.attachment(h)? {
+                blob_names.insert(h.clone(), a.name);
+            }
+        }
+        let mut resolutions = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT dst_title_key, dst_page_id FROM ref
+             WHERE dst_kind='page' AND dst_title_key IS NOT NULL AND dst_page_id IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (key, page) = row?;
+            resolutions.entry(key).or_insert(PageId(page));
+        }
         Ok(ExportSnapshot {
             pages,
             blob_dir,
             mem_blobs,
             blobs,
+            blob_names,
+            resolutions,
+            date_format: self.date_format.clone(),
         })
     }
 
@@ -213,5 +492,12 @@ mod tests {
         assert_eq!(sanitize("a/b:c"), "a-b-c");
         assert_eq!(sanitize("..hidden"), "hidden");
         assert_eq!(sanitize("   "), "untitled");
+    }
+
+    #[test]
+    fn ex_3_no_character_obsidian_refuses_survives() {
+        assert_eq!(sanitize("Q&A? #1 ^x [[y]] a|b"), "Q&A- -1 -x --y-- a-b");
+        assert_eq!(sanitize("Mr. "), "Mr");
+        assert_eq!(sanitize("..."), "untitled");
     }
 }
