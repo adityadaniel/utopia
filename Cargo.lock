@@ -7656,7 +7656,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "core-graphics 0.24.0",
- "core-text",
  "foreign-types",
  "gpui",
  "image",

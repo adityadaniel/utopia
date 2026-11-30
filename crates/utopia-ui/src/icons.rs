@@ -154,9 +154,6 @@ pub fn icon(icon: Icon, size: f32, color: Hsla) -> Svg {
 
 /// DESIGN.md §2.5's size for a control icon.
 pub const ICON_SIZE: f32 = 16.;
-/// The panel icons are 18 px with a 1.75 px stroke; Lucide's 3-unit stroke at 18 px is
-/// 2.25, so the panel passes its own size and lives with the same rounded drawing.
-pub const PANEL_ICON_SIZE: f32 = 18.;
 
 /// The asset source the app installs (`Application::with_assets`) so `svg()` can find
 /// these files. A missing path is not an error: gpui draws nothing rather than failing.

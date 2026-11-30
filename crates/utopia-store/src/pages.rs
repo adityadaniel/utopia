@@ -51,16 +51,6 @@ impl PageFate {
         matches!(self, PageFate::Live)
     }
 
-    /// When the page was tombstoned; `None` while it is live.
-    pub fn tombstoned_at(&self) -> Option<i64> {
-        match self {
-            PageFate::Live => None,
-            PageFate::Trashed { at } | PageFate::Merged { at, .. } | PageFate::Purged { at } => {
-                Some(*at)
-            }
-        }
-    }
-
     /// The local `trash` row this fate owns: `Some(at)` only for `Trashed`. A merged page's
     /// content is not in the trash, and a live page has no row at all.
     pub fn trashed_at(&self) -> Option<i64> {

@@ -2753,10 +2753,6 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn left_sidebar_open(&self) -> bool {
-        self.left_open
-    }
-
     /// Whether the top bar's page menu is open (DESIGN.md §3.3), for scripts: it is
     /// transient and must be false after any navigation, Escape or an outside click.
     pub fn page_menu_open(&self) -> bool {

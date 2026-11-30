@@ -309,8 +309,6 @@ pub const KBD_HEIGHT: f32 = 20.;
 /// this themselves when they have a focus handle.
 pub const FOCUS_RING: f32 = 2.;
 pub const FOCUS_RING_OFFSET: f32 = 2.;
-/// A "Today" pill or tag chip's side padding (§3.4).
-pub const CHIP_PADDING_X: f32 = 7.;
 /// A keyboard hint chip's side padding.
 pub const KBD_PADDING_X: f32 = 6.;
 /// The page actions menu's width (§3.3).
@@ -887,9 +885,8 @@ pub const H2_SIZE: f32 = 18.;
 pub const H3_SIZE: f32 = 17.;
 pub const BODY_SIZE: f32 = BODY.size;
 pub const CAPTION_SIZE: f32 = SMALL_TIGHT.size;
-/// The Body role's text and leading. An outline row takes its line box from `Density` in
+/// The Body role's leading. An outline row takes its line box from `Density` in
 /// [`crate::appearance`] instead (22, 24 or 26 px); this is the fallback before a layout.
-pub const TEXT_SIZE: f32 = BODY.size;
 pub const LINE_HEIGHT: f32 = BODY.line;
 /// The UI caps visual indentation; deeper blocks show a depth badge (§6.1).
 pub const MAX_VISUAL_DEPTH: usize = 12;
