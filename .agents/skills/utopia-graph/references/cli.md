@@ -24,7 +24,8 @@ What is in the folder:
 - `graph.json`, the stable form: every page with `title`, `kind` (`page` or `daily`),
   `daily_date`, `aliases` and a `blocks` tree whose blocks have `id`, `text`, `kind`
   (`bullet`, `numbered`, `todo`, `heading`, `quote`, `code`), `checked` and `children`.
-- `graph.opml`, and `blobs/` when there are attachments whose bytes are on this device.
+- `graph.opml`, and `blobs/` when pages reference attachments (holding those whose bytes are on
+  this device).
 
 The three are written one after another, so an edit made meanwhile can be in one and not
 another. A page is often reached through links: search for `[[Title]]`, `#title` and its
@@ -37,11 +38,12 @@ jq -r '.pages[] | .title as $p | .blocks[] | recurse(.children[])
 
 ## Sync
 
-- `ut sync status --graph "$graph"`: mode, target, graph id, whether secrets are stored, last
-  sync, `pending` changes (with sync Off they wait for sync to be turned on; that is normal)
+- `ut sync status --graph "$graph"`: mode, target, graph id, whether secrets are present
+  (`stored` also when only an environment variable supplies one for this run), last sync, `pending` changes (with sync Off they wait for sync to be turned on; that is normal)
   and `owner:` (`free`, or another process).
-- `ut sync inspect --graph "$graph"` compares this device with the destination. Exit 0: they
-  agree. Exit 1: it found something, or could not reach the destination (read which).
+- `ut sync inspect --graph "$graph"` compares this device with the destination. Exit 0: no
+  findings in the page list, pull positions and unsent changes; page copies are compared only
+  with `--deep` or `--page <page>`. Exit 1: it found something, or could not reach the destination (read which).
   Exit 2: sync is Off for this graph.
 - `ut sync --graph "$graph"`, only when the user asks: exit 0 synced, 1 failed, 2 sync is Off,
   3 another process holds the graph (the app syncs it if its sync is on; a plain `serve-api`

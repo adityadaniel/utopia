@@ -84,8 +84,9 @@ write, and do not skip a note because a similar one exists: add it, and mention 
 UTOPIA_GRAPH="$graph" ut capture "Called the printer about the [[Atlas Launch]] posters"
 ```
 
-- It writes one plain block to today's note: at the end, or into the note's only line when
-  that is empty. It prints `captured to <today's title>`, or `captured to today's note in the
+- It writes one block to today's note: at the end, or into the note's only line when that is
+  empty (which keeps that line's kind and children); a day's first write can apply the
+  journal template. It prints `captured to <today's title>`, or `captured to today's note in the
   open Utopia app` when the app has the graph open. Links and tags work; `[ ] `, `TODO` and
   `- ` stay text.
 - `Error: This graph is already open in Utopia: …` means another process holds the graph and
@@ -97,8 +98,8 @@ UTOPIA_GRAPH="$graph" ut capture "Called the printer about the [[Atlas Launch]] 
 ## 4. Check and sync
 
 - `ut doctor "$graph"`: it changes no note and works while the app is open. Exit 0 prints
-  `ok: all invariants hold`. Exit 1 prints `problem: …` lines, or an error opening the graph:
-  read which. Report each problem's kind and the ids it names; do not paste the note text a
+  `ok: all invariants hold`. Exit 1 prints `problem: …` lines, or an error opening or checking the
+  graph: read which. Report each problem's kind and the ids it names; do not paste the note text a
   problem line quotes.
 - `ut sync status` and `ut sync inspect` (both `--graph "$graph"`) change no note. Their
   output and exit codes: [references/cli.md](references/cli.md).

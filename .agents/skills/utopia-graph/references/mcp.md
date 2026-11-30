@@ -33,8 +33,8 @@ If no `utopia` server is connected at all:
 
   It needs `jq`; `$UT` is the path of the binary when `ut` is not on `PATH`. Put arguments
   that hold note text in the heredoc, not on the command line. Exit 0: the result is on
-  stdout. Exit 1: the tool refused or failed; its text on stderr says whether anything was
-  written. Exit 2: the call never reached a tool. Exit 3: the outcome is unknown; read back
+  stdout. Exit 1: the tool refused or failed (text on stderr); read back before retrying a
+  write unless the text says nothing was written. Exit 2: the call never reached a tool. Exit 3: the outcome is unknown; read back
   before you try a write again.
 
 ## Access: off until the user turns it on
@@ -51,9 +51,9 @@ pass raises it. Pass these refusals on as they are and stop; none of them wrote 
 | `Utopia has this graph open but does not answer calls from assistants, …` | Another process holds the graph and takes no calls. Try once more after a few seconds. |
 | `This client runs in read-only mode (utopia mcp --read-only). Nothing was changed.` | This server is read-only. |
 
-A write refused this way has no CLI fallback. Any other failure text says itself whether
-the call wrote; `The call may have run, so read again before you write` means read back
-before retrying. There is no call that only reports the level: just make the call.
+A write refused this way has no CLI fallback. After any other failed write, read back
+before retrying unless the text says nothing was written. There is no call that only
+reports the level: just make the call.
 
 `ut sync status --graph <file>` says `owner: free` when no process holds the graph. A write
 then runs without the app: it is not synced until Utopia or `ut sync` next runs, and the
@@ -83,7 +83,8 @@ heading prefix.
 - `list_pages` leaves out the daily notes unless you pass `"include_daily": true`.
 - `read_page` and `read_block` cut a result at 24 KB; the last line gives an `after` id to
   continue with. `search` and `run_query` return at most `limit` results (default 20, at most
-  100) and cannot continue: when you get exactly `limit`, there may be more.
+  100; `search` counts pages and blocks separately) and cannot continue: when a group has
+  exactly `limit`, there may be more.
 
 ## Recipes
 
