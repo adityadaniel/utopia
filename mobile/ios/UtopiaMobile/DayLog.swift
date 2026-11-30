@@ -240,9 +240,9 @@ struct TodoBox: View {
 #Preview("To-do box") {
     @Previewable @State var done = false
     HStack(spacing: 24) {
-        TodoBox(done: done, lineHeight: 24) { done.toggle() }
-        TodoBox(done: true, lineHeight: 24) {}
-        TodoBox(done: false, lineHeight: 24) {}
+        TodoBox(done: done, lineHeight: 24, blockHeight: 44) { done.toggle() }
+        TodoBox(done: true, lineHeight: 24, blockHeight: 44) {}
+        TodoBox(done: false, lineHeight: 24, blockHeight: 44) {}
     }
     .padding(40)
 }
