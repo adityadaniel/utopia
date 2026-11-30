@@ -10,6 +10,8 @@
 //! own graph or config. `UTOPIA_GRAPH` is set even where `--graph` is missing, so that a
 //! test proves the command never falls back to the app's start-up order.
 
+mod support;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
@@ -20,63 +22,30 @@ use utopia_api::access::Level;
 use utopia_api::Access;
 use utopia_store::{OwnerLock, Store};
 
+use support::GraphScratch;
+
 /// The two `_meta` keys of the 2026-07-28 era (`docs/mcp-design.md` §3.2).
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
 const CLIENT_KEY: &str = "io.modelcontextprotocol/clientInfo";
 
-struct Scratch {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    graph: PathBuf,
-}
+type Scratch = GraphScratch;
 
-impl Scratch {
-    /// A graph with one page and one block that `search` finds.
+impl GraphScratch {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        let graph = root.join("g.utopia");
-        let mut store = Store::open(&graph).unwrap();
-        let page = store.create_page("Zebra").unwrap();
-        let first = store.ensure_first_block(&page).unwrap();
-        store
-            .set_block_text(&page, &first, "zebrasearch the quick brown fox", None, None)
-            .unwrap();
-        store.commit_block(&page, &first).unwrap();
-        drop(store);
-        Self {
-            _dir: dir,
-            root,
-            graph,
-        }
-    }
-
-    fn config(&self) -> PathBuf {
-        self.root.join("config")
+        Self::with(true, |store| {
+            let page = store.create_page("Zebra").unwrap();
+            let first = store.ensure_first_block(&page).unwrap();
+            store
+                .set_block_text(&page, &first, "zebrasearch the quick brown fox", None, None)
+                .unwrap();
+            store.commit_block(&page, &first).unwrap();
+        })
     }
 
     /// A graph path that nothing has created yet.
     fn unopened(root: &Path) -> PathBuf {
         root.join("later.utopia")
-    }
-
-    /// The binary, confined to this scratch directory.
-    fn utopia(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_utopia"));
-        cmd.env("UTOPIA_GRAPH", &self.graph)
-            .env("UTOPIA_CONFIG_DIR", self.config())
-            .env("HOME", self.root.join("home"))
-            .env_remove("UTOPIA_API")
-            .env_remove("UTOPIA_DB_PASSPHRASE")
-            .env_remove("UTOPIA_SHOT_SCRIPT")
-            .env_remove("UTOPIA_SYNC_URL")
-            .env_remove("UTOPIA_SYNC_FOLDER")
-            .env_remove("UTOPIA_LAN_SERVE")
-            .stdin(Stdio::null());
-        cmd
     }
 
     /// Write this graph's access setting (MC-1, MC-5).
@@ -102,28 +71,6 @@ impl Scratch {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         Server::start(cmd)
-    }
-
-    /// Start `serve-api` as the graph's owner and wait until it serves (the bridge's other
-    /// end).
-    fn serve_api(&self) -> Child {
-        let mut child = self
-            .utopia()
-            .args([
-                "serve-api",
-                &self.graph.display().to_string(),
-                "127.0.0.1:0",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert!(line.contains("automation API on"), "serve-api said: {line}");
-        child
     }
 }
 

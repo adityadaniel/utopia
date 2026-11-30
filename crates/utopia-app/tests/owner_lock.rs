@@ -5,58 +5,24 @@
 //! directory: `capture` otherwise falls back to the last graph in the real config directory
 //! or the only graph in `~/Documents/Utopia`, and would write into the user's own notes.
 
+mod support;
+
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use utopia_store::{OwnerLock, Store};
 
+use support::{hits, GraphScratch};
+
 const ALREADY_OPEN: &str = "This graph is already open in Utopia";
 
-struct Scratch {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    graph: PathBuf,
-}
+type Scratch = GraphScratch;
 
-impl Scratch {
+impl GraphScratch {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        let graph = root.join("g.utopia");
-        drop(Store::open(&graph).unwrap());
-        Self {
-            _dir: dir,
-            root,
-            graph,
-        }
+        Self::with(false, |_| {})
     }
-
-    /// The binary, confined to this scratch directory.
-    fn utopia(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_utopia"));
-        cmd.env("UTOPIA_GRAPH", &self.graph)
-            .env("UTOPIA_CONFIG_DIR", self.root.join("config"))
-            .env("HOME", self.root.join("home"))
-            .env_remove("UTOPIA_API")
-            .env_remove("UTOPIA_SHOT_SCRIPT")
-            .env_remove("UTOPIA_SYNC_URL")
-            .env_remove("UTOPIA_SYNC_FOLDER")
-            .env_remove("UTOPIA_LAN_SERVE")
-            .stdin(Stdio::null());
-        cmd
-    }
-}
-
-fn hits(graph: &Path, word: &str) -> usize {
-    Store::open(graph)
-        .unwrap()
-        .search_blocks(word, 10)
-        .unwrap()
-        .len()
 }
 
 #[test]
@@ -187,33 +153,6 @@ fn mc_4_a_killed_owner_leaves_no_lock() {
         OwnerLock::try_acquire(&s.graph).unwrap().is_some(),
         "a killed owner leaves no lock"
     );
-}
-
-impl Scratch {
-    fn config(&self) -> PathBuf {
-        self.root.join("config")
-    }
-
-    /// Start `serve-api` as the graph's owner and wait until it serves.
-    fn serve_api(&self) -> std::process::Child {
-        let mut child = self
-            .utopia()
-            .args([
-                "serve-api",
-                &self.graph.display().to_string(),
-                "127.0.0.1:0",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert!(line.contains("automation API on"), "serve-api said: {line}");
-        child
-    }
 }
 
 /// D10 A (MC-4): with the API running at the owner, `capture` sends the text there and
