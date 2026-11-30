@@ -264,7 +264,7 @@ final class LineTextView: UITextView {
         isActive: false,
         caret: nil,
         size: 16,
-        onText: { _ in },
+        onText: { _, _, _ in },
         onReturn: {},
         onDeleteAtStart: {},
         onPicker: {},
