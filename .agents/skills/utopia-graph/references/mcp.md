@@ -42,7 +42,8 @@ These refusals write nothing; pass them on to the user as they are and stop:
 | `Assistant access is off for this graph. Turn it on in Utopia: Settings → Assistants.` | No access at all. |
 | `This graph gives assistants read access only. …` | Reads work; writes need "Read and write". |
 | `Utopia is not running. Open Utopia, or turn on "Work when closed" …` | The app is closed and calls may only run through it. |
-| `This client runs in read-only mode (utopia mcp --read-only).` | This server entry is read-only. |
+| `Utopia has this graph open but does not answer calls from assistants, …` | Another process holds the graph and takes no calls (a short `ut` command, or an app started before access was on). Try once more after a few seconds, then pass the text on. |
+| `This client runs in read-only mode (utopia mcp --read-only). Nothing was changed.` | This server entry is read-only. |
 
 Do not write `<config>/mcp/<key>.json` to change any of these. A refused write has no CLI
 fallback: the CLI cannot edit, so tell the user and stop. There is no call that only reports
@@ -83,7 +84,7 @@ text. Append the words, then make that block a to-do:
 1. `append_blocks` `{"page": "today", "markdown": "- Book the venue for the [[Atlas Launch]] party", "create": true}`
    answers `The new block is 01M8P60VVK3BG8P02GHMRW2BRR; …`. (`create` makes the day's
    note if nothing was written on that day yet; without it the call fails with
-   `No page titled …` and writes nothing.)
+   `No page titled "…"` and writes nothing.)
 2. `update_block` `{"id": "01M8P60VVK3BG8P02GHMRW2BRR", "kind": "todo"}`.
 
 For several to-dos, append them all in one outline and convert each id; the answer gives the
@@ -121,7 +122,7 @@ and name the page it is on.
 **Move a block.** `move_block` `{"id": …, "page": "Home", "parent": …, "after": …}`. With
 neither `parent` nor `after` it becomes the **first** block of the page. Unless the user
 said where, put it last: `read_page` the target and pass its last top-level block's id as
-`after`. The target page must exist; a day with no note yet answers `no page titled …`,
+`after`. The target page must exist; a day with no note yet answers `no page titled "…"`,
 and `move_block` has no `create`. The block and its children keep their ids.
 
 **Delete a block.** Only after the user confirmed which one. `delete_block` removes it and

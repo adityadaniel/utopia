@@ -135,7 +135,8 @@ both for one run. `ut` exits 64 for a command it does not know.
 
 [`skills/utopia-graph`](skills/utopia-graph/SKILL.md) is an agent skill (Claude Code, Codex) for
 working on a graph through `ut` and `utopia mcp`: what each path can do and the rules that keep
-the graph safe. Copy or link that folder into `~/.claude/skills/` to use it outside this repository.
+the graph safe. To use it outside this repository, copy `.agents/skills/utopia-graph` (the folder
+the `skills/` link points to) into `~/.claude/skills/`.
 
 ## Keyboard essentials
 
