@@ -1686,14 +1686,8 @@ fn open_today_new_block(steps: &mut Vec<String>) {
 }
 
 fn help_shots() -> Result<()> {
-    let ShotApp {
-        root,
-        scratch,
-        config,
-        graph,
-        bin,
-    } = shot_app("help-shots")?;
-    let out = root.join("crates/utopia-ui/assets/help");
+    let app = shot_app("help-shots")?;
+    let out = app.root.join("crates/utopia-ui/assets/help");
     std::fs::create_dir_all(&out)?;
     let png = |name: &str| out.join(format!("{name}.png")).display().to_string();
     let script = [
@@ -1730,23 +1724,17 @@ fn help_shots() -> Result<()> {
         "wait 1500".to_string(),
         "target last".to_string(),
         "wait 700".to_string(),
-        format!("shot {}", scratch.join("settings-throwaway.png").display()),
+        format!(
+            "shot {}",
+            app.scratch.join("settings-throwaway.png").display()
+        ),
         "click 60 245".to_string(),
         "wait 900".to_string(),
         format!("shot {}", png("assistants")),
     ]
     .join("; ");
 
-    run_shot_script(
-        &ShotApp {
-            root: root.clone(),
-            scratch,
-            config,
-            graph,
-            bin,
-        },
-        &script,
-    )?;
+    run_shot_script(&app, &script)?;
 
     for name in [
         "daily-notes",

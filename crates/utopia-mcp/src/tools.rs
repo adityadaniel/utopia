@@ -315,19 +315,27 @@ struct Args<'a> {
 }
 
 impl Args<'_> {
-    fn string(&self, key: &str) -> Result<String, ToolError> {
+    fn required(&self, key: &str) -> Result<&str, ToolError> {
         match self.map.get(key) {
-            Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
-            Some(Value::String(_)) => {
-                Err(ToolError::Failed(format!("The `{key}` argument is empty.")))
-            }
-            Some(other) => Err(ToolError::Failed(format!(
-                "The `{key}` argument must be a string, not {other}."
-            ))),
             None => Err(ToolError::Failed(format!(
                 "The `{key}` argument is required."
             ))),
+            Some(Value::String(s)) if s.trim().is_empty() => Err(empty(key)),
+            Some(Value::String(s)) => Ok(s),
+            Some(other) => Err(not_a_string(key, other)),
         }
+    }
+
+    fn optional(&self, key: &str) -> Result<Option<&str>, ToolError> {
+        match self.map.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s)),
+            Some(other) => Err(not_a_string(key, other)),
+        }
+    }
+
+    fn string(&self, key: &str) -> Result<String, ToolError> {
+        Ok(self.required(key)?.trim().to_string())
     }
 
     /// A text argument that keeps its whitespace. The markdown of `append_blocks` is
@@ -335,42 +343,19 @@ impl Args<'_> {
     /// first line's indentation — the only one `trim` can reach — would turn siblings into a
     /// parent and its child (MC-8). Emptiness is still judged without the whitespace.
     fn text(&self, key: &str) -> Result<String, ToolError> {
-        match self.map.get(key) {
-            Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
-            Some(Value::String(_)) => {
-                Err(ToolError::Failed(format!("The `{key}` argument is empty.")))
-            }
-            Some(other) => Err(ToolError::Failed(format!(
-                "The `{key}` argument must be a string, not {other}."
-            ))),
-            None => Err(ToolError::Failed(format!(
-                "The `{key}` argument is required."
-            ))),
-        }
+        Ok(self.required(key)?.to_string())
     }
 
     /// An optional string argument: absent and `null` both mean "not given".
     fn optional_string(&self, key: &str) -> Result<Option<String>, ToolError> {
-        match self.map.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
-            Some(Value::String(_)) => {
-                Err(ToolError::Failed(format!("The `{key}` argument is empty.")))
-            }
-            Some(other) => Err(ToolError::Failed(format!(
-                "The `{key}` argument must be a string, not {other}."
-            ))),
+        match self.optional(key)? {
+            Some(s) if s.trim().is_empty() => Err(empty(key)),
+            other => Ok(other.map(|s| s.trim().to_string())),
         }
     }
 
     fn boolean(&self, key: &str, default: bool) -> Result<bool, ToolError> {
-        match self.map.get(key) {
-            None | Some(Value::Null) => Ok(default),
-            Some(Value::Bool(b)) => Ok(*b),
-            Some(other) => Err(ToolError::Failed(format!(
-                "The `{key}` argument must be true or false, not {other}."
-            ))),
-        }
+        Ok(self.optional_boolean(key)?.unwrap_or(default))
     }
 
     /// An optional true/false argument: absent and `null` both mean "not given".
@@ -388,16 +373,12 @@ impl Args<'_> {
     /// one is refused: emptying a block is not something these tools do, and a model that
     /// meant to write a word should learn that it did not, not lose the block's text.
     fn optional_text(&self, key: &str) -> Result<Option<String>, ToolError> {
-        match self.map.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.clone())),
-            Some(Value::String(_)) => Err(ToolError::Failed(format!(
+        match self.optional(key)? {
+            Some(s) if s.trim().is_empty() => Err(ToolError::Failed(format!(
                 "The `{key}` argument is empty: send the block's new text, or leave `{key}` \
                  out to keep the text it has."
             ))),
-            Some(other) => Err(ToolError::Failed(format!(
-                "The `{key}` argument must be a string, not {other}."
-            ))),
+            other => Ok(other.map(str::to_string)),
         }
     }
 
@@ -406,17 +387,24 @@ impl Args<'_> {
     fn limit(&self, default: usize) -> Result<usize, ToolError> {
         match self.map.get("limit") {
             None | Some(Value::Null) => Ok(default),
-            Some(Value::Number(n)) => match n.as_u64() {
+            Some(v) => match v.as_u64() {
                 Some(n @ 1..=100) => Ok(n as usize),
                 _ => Err(ToolError::Failed(
                     "The `limit` argument must be a whole number from 1 to 100.".to_string(),
                 )),
             },
-            Some(_) => Err(ToolError::Failed(
-                "The `limit` argument must be a whole number from 1 to 100.".to_string(),
-            )),
         }
     }
+}
+
+fn empty(key: &str) -> ToolError {
+    ToolError::Failed(format!("The `{key}` argument is empty."))
+}
+
+fn not_a_string(key: &str, other: &Value) -> ToolError {
+    ToolError::Failed(format!(
+        "The `{key}` argument must be a string, not {other}."
+    ))
 }
 
 /// The `limit` both `search` and `run_query` use when the argument is absent: the same 20
@@ -854,7 +842,7 @@ fn block_line(node: &Value, depth: usize, text: &str) -> String {
         Some("quote") => "> ",
         Some("heading") => {
             let level = node["heading"].as_u64().unwrap_or(1).clamp(1, 3) as usize;
-            return heading_line(&pad, level, text);
+            return format!("{pad}- {} {text}\n", "#".repeat(level));
         }
         _ => "",
     };
@@ -869,12 +857,6 @@ fn block_line(node: &Value, depth: usize, text: &str) -> String {
             s.push_str(line);
         }
     }
-    s.push('\n');
-    s
-}
-
-fn heading_line(pad: &str, level: usize, text: &str) -> String {
-    let mut s = format!("{pad}- {} {text}", "#".repeat(level));
     s.push('\n');
     s
 }

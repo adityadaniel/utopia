@@ -55,13 +55,7 @@ pub fn destination_origin(base: &str, graph: &str) -> String {
 }
 
 /// Graph ids travel in URLs; keep them to a safe alphabet.
-pub fn valid_graph_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
+pub use utopia_proto::valid_id as valid_graph_id;
 
 fn map_err(e: ureq::Error) -> SyncError {
     match e {

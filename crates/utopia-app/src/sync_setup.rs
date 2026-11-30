@@ -29,7 +29,7 @@ type Discover = Arc<sync_target::Discover>;
 const DISCOVERY_RETRY: Duration = utopia_ui::sync_runner::SLOW;
 
 fn lan_discovery() -> Discover {
-    Arc::new(|graph: &str| utopia_syncd::lan::discover(graph, Duration::from_secs(5)))
+    Arc::new(sync_target::lan_discovery)
 }
 
 pub struct Coordinator {
@@ -224,13 +224,10 @@ impl Coordinator {
                 };
                 let lan = target.lan;
                 let cfg = target.config;
-                let transport = sync_target::transport(&cfg, &client)?;
-                let mut transport = utopia_sync::setup::verified_target::VerifiedTarget::new(transport);
                 // Learn relay identity before choosing a destination; an unavailable relay
                 // still starts the normal retry loop, preserving offline-first editing.
-                let connected = probe(&mut transport);
+                let (transport, connected) = sync_target::connect(&cfg, &client)?;
                 let connection = connected.connection();
-                if transport.unreadable { return Err(utopia_sync::setup::verified_target::UNREADABLE.into()); }
                 // The first E2E use freezes the key (marker + Keychain), so Apply insists on a
                 // target that was reached and read with it. A launch with saved or environment
                 // credentials against an unreachable target still starts: `VerifiedTarget`

@@ -510,11 +510,7 @@ impl Ctx {
 }
 
 fn valid_id(s: &str) -> ApiResult<()> {
-    let ok = !s.is_empty()
-        && s.len() <= 128
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if ok {
+    if utopia_proto::valid_id(s) {
         Ok(())
     } else {
         Err(ApiError::BadRequest(format!("invalid id {s:?}")))

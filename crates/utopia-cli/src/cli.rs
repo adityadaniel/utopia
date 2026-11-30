@@ -187,6 +187,13 @@ pub fn prompt_secret(prompt: &str) -> Result<String> {
     Ok(line.trim_end_matches(['\n', '\r']).to_string())
 }
 
+fn db_passphrase_or_prompt(graph: &Path, prompt: &str) -> Result<String> {
+    match crate::paths::db_passphrase(graph) {
+        Some(p) => Ok(p),
+        None => prompt_secret(prompt),
+    }
+}
+
 /// Open a graph for a command, unlocking it if it is encrypted at rest.
 pub fn open_store(graph: &Path) -> Result<Store> {
     if !graph.exists() {
@@ -195,10 +202,7 @@ pub fn open_store(graph: &Path) -> Result<Store> {
     if !utopia_store::is_encrypted(graph) {
         return Store::open(graph).with_context(|| format!("opening {}", graph.display()));
     }
-    let pass = match crate::paths::db_passphrase(graph) {
-        Some(p) => p,
-        None => prompt_secret("passphrase: ")?,
-    };
+    let pass = db_passphrase_or_prompt(graph, "passphrase: ")?;
     Store::open_with_key(graph, Some(&pass)).with_context(|| format!("opening {}", graph.display()))
 }
 
@@ -211,10 +215,7 @@ pub fn encrypt(graph: &Path) -> Result<()> {
         bail!("no graph at {}", graph.display());
     }
     let current = if utopia_store::is_encrypted(graph) {
-        Some(match crate::paths::db_passphrase(graph) {
-            Some(p) => p,
-            None => prompt_secret("current passphrase: ")?,
-        })
+        Some(db_passphrase_or_prompt(graph, "current passphrase: ")?)
     } else {
         None
     };
@@ -245,10 +246,7 @@ pub fn decrypt(graph: &Path) -> Result<()> {
     if !utopia_store::is_encrypted(graph) {
         bail!("{} is not encrypted", graph.display());
     }
-    let pass = match crate::paths::db_passphrase(graph) {
-        Some(p) => p,
-        None => prompt_secret("passphrase: ")?,
-    };
+    let pass = db_passphrase_or_prompt(graph, "passphrase: ")?;
     utopia_store::set_encryption(graph, Some(&pass), None)?;
     println!("{} is no longer encrypted", graph.display());
     Ok(())
