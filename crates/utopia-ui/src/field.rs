@@ -957,10 +957,10 @@ impl<V: FieldHost> Element for FieldElement<V> {
                 .is_empty()
                 .then(|| layout.position_for_index(ix))
                 .flatten();
-            if let Some(position) = caret.filter(|_| smooth && !f.composing() && !f.selecting) {
+            if let Some(laid_out) = caret.filter(|_| smooth && !f.composing() && !f.selecting) {
                 // Relative to the field, so the animation follows the text when it scrolls.
                 let target = CaretTarget {
-                    position: position - bounds.origin,
+                    position: laid_out - bounds.origin,
                     cursor: ix,
                     line_height: lh,
                     width: bounds.size.width,
@@ -973,9 +973,10 @@ impl<V: FieldHost> Element for FieldElement<V> {
                     cx.background_executor().now(),
                     crate::motion::reduce_motion,
                 );
-                if moving {
-                    window.request_animation_frame();
+                if !moving {
+                    return Some(laid_out);
                 }
+                window.request_animation_frame();
                 Some(position + bounds.origin)
             } else {
                 f.reset_caret_motion();
