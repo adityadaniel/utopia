@@ -933,7 +933,7 @@ fn block_cell<V: FieldHost>(
             frame.line_height,
             &th,
         );
-        v.field_mut().cursor_cell = Some(cell.cell).filter(|_| frame.focused);
+        v.field_mut().cursor_cell = frame.focused.then_some(cell.cell);
         cell
     })
 }
