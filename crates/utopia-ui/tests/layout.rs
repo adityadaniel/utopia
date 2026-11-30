@@ -4884,8 +4884,9 @@ fn vim_block_cursor_on_the_first_grapheme_of_a_wrapped_row_sits_on_that_row(
 fn vim_block_cursor_redraws_its_letter_with_smooth_caret_on(cx: &mut TestAppContext) {
     use utopia_ui::field::CellInk;
     let (ws, cx) = vim_block_setup(cx, "alpha beta");
+    let config = tempfile::tempdir().unwrap();
     cx.update(|_, cx| {
-        utopia_ui::appearance::set_smooth_caret(cx, true, std::path::Path::new("")).unwrap();
+        utopia_ui::appearance::set_smooth_caret(cx, true, config.path()).unwrap();
     });
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
