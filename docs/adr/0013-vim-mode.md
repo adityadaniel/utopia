@@ -101,11 +101,21 @@ that the code does not show and that are easy to undo by mistake.
   Escape from Insert closes it, so Tab indents again (VM-3, F3).
 - Normal takes no marked text from the input method, and the buffer does not change when it
   refuses (VM-14).
-- The block cursor is steady: the blink timer does not start in Normal or Visual. It is
-  painted with the selection quads, before the text, so the character under it stays
-  readable. It uses the `--selection` fill and a 1 px `--link` outline, so it needs no new
-  colour. `VIM_CURSOR_MIN_WIDTH` keeps it visible where there is no cell to fill: an empty
-  block, a line break, or a grapheme that wraps.
+- The block cursor is a solid `--link` cell with the grapheme under it redrawn in `--paper`
+  (amended after the owner asked for a solid, smoothly blinking cursor; it was a steady
+  `--selection` cell with a 1 px `--link` outline). The quad is painted after the text and the
+  cell's own shaped glyphs are painted again on top (`field::cell_glyphs`), so no text run has
+  to be split at the cursor. The redrawn glyph is clipped to the cell. An emoji keeps a solid
+  cell under it; where no glyph starts at the cursor, or the cell is still gliding, the cell
+  falls back to a `--selection` fill under the text, so `--link` text stays readable on it. It blinks by fading (DESIGN.md §2.6, `field::cursor_blink`), separate from
+  the bar caret's `Blink`, which still does not run in Normal or Visual: the hold restarts
+  from a keystroke interceptor, so a count or an operator that moves nothing holds it too, and
+  it rests solid after `VIM_CURSOR_BLINKS` cycles because each ramp frame redraws the window.
+  `VIM_CURSOR_MIN_WIDTH` applies only where nothing follows the cursor on its row: a line
+  break, the end of the text, or the space that ends a wrapped row. Anywhere else the cell is
+  the grapheme's advance exactly, because an opaque cell wider than a narrow letter would hide
+  the start of the next one, which is not redrawn. An empty block's cell is the placeholder's first letter,
+  and a grapheme that starts a wrapped row takes its cell on that row.
 - A count of `j` or `k` first walks the wrapped lines inside the block, then the host moves
   the rest as whole blocks. An upward count clamps at the first body row when there is no
   properties bar to use the rest of it, as a downward count clamps at the last row (VM-7,

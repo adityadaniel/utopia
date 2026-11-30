@@ -360,7 +360,7 @@ Today the caret is a 2 px `--link` bar, painted after the text (`field.rs:772-77
 - **Block shape:** the cell from the cursor's grapheme to the next one on the same visual line, painted **under** the text, like the selection quads (`field.rs:796-798`).
   - Fill `--selection`, 1 px `--link` outline. `--selection` is already the fill text must stay readable on (`DESIGN.md:189`), so no new colour is needed.
   - A minimum width (a new `theme.rs` constant) applies at an empty block (the hint is shown, `editor.rs:2279-2290`), at a line break, and where the next grapheme wraps.
-  - Steady, not blinking; the blink is the Insert caret's (`DESIGN.md:163`).
+  - Steady, not blinking; the blink is the Insert caret's (`DESIGN.md:163`). (Superseded: a solid `--link` cell that fades, ADR 0013, DESIGN.md §2.6 and §3.1.)
 - **Normal clamp:** the cursor rests on a grapheme, never after the last one of a line; an empty block has it at 0.
 - **Visual:** `field.sel` holds anchor to cursor inclusive, so the existing selection paint (`field.rs:743-771`) and the existing selection actions work unchanged: Cmd+B/I/E (`mark`, `editor.rs:2023-2037`), Copy, Cut. The cursor end gets the same outline.
 
@@ -434,7 +434,7 @@ DESIGN has no status bar, and the sidebar footer disappears when the sidebar is 
 - PRD §15.4 asks for full keyboard operability and promises no VoiceOver parity (`PRD.md:1166-1167`). There is no accessibility tree (`DESIGN.md:771`).
 - Vim mode adds keyboard reach and removes none: Tab, Shift-Tab, Escape and every Cmd chord keep their meaning.
 - The mode is shown in words, not colour alone.
-- The block cursor does not blink, so it adds no motion.
+- The block cursor does not blink, so it adds no motion. (Superseded: it fades, and Reduce Motion turns the fade into a snap, DESIGN.md §2.6.)
 
 **Performance (rule 10).**
 - With Vim off: one boolean check in the interceptor and one branch in `render`.

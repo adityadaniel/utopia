@@ -351,6 +351,10 @@ pub const COLLAPSED_RING: f32 = 12.;
 /// The collapse chevron (§3.1).
 pub const CARET_SIZE: f32 = 12.;
 pub const VIM_CURSOR_MIN_WIDTH: f32 = 8.;
+pub const VIM_CURSOR_FADE: std::time::Duration = std::time::Duration::from_millis(250);
+pub const VIM_CURSOR_HIDDEN: std::time::Duration = std::time::Duration::from_millis(100);
+pub const VIM_CURSOR_SOLID: std::time::Duration = std::time::Duration::from_millis(400);
+pub const VIM_CURSOR_BLINKS: u32 = 15;
 const SWITCH_WIDTH: f32 = 34.;
 const SWITCH_HEIGHT: f32 = 20.;
 const SWITCH_PADDING: f32 = 2.;

@@ -305,7 +305,10 @@ UTOPIA_SHOT_SCRIPT="wait 900; keys escape; wait 300; keys cmd-shift-t; wait 700;
 - The caret blinks (`field::Blink`, Zed's blink manager): steady for 500 ms after the last
   keystroke or caret move, then 500 ms on, 500 ms off. A `shot` itself takes ~400 ms to
   present and capture, so a shot that must show the caret goes right after the key, with no
-  `wait`; a shot taken later may land in the off half and is not a bug.
+  `wait`; a shot taken later may land in the off half and is not a bug. With `"vim": true` the
+  Normal block cursor is solid for 500 ms after a key, then fades out and in each second
+  (gone for 100 ms; DESIGN.md §2.6): a later shot may catch it part-faded or gone. It stays
+  solid when the window is inactive (a locked screen, another app in front).
 - `wait` generously (500–1200 ms) after anything that opens a panel, loads days or lays out the
   graph. A shot taken too early captures a half-drawn frame and is worse than no shot.
 - For a second window (Settings), `keys cmd-,; wait 1200; target last; wait 500; shot …`.

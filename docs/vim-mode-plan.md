@@ -88,6 +88,7 @@ apply inside a run."
 File: `DESIGN.md`.
 - §3.1 state table: add a row "Editing, Vim Normal". The cursor is a block, not a bar.
   Fill `--selection`, 1 px `--link` outline, painted under the text. It does not blink.
+  (Superseded: a solid `--link` cell that fades, see ADR 0013 and DESIGN.md §2.6, §3.1.)
 - §3.3 top bar: add the mode label. Text `NORMAL`, `INSERT` or `VISUAL` in the Mono label
   role, colour `--ink-3`, no fill. Pending keys follow it. It shows only with Vim on.
 - §4.9 (or the Settings section): add the switch in Settings → Keybindings, above the
@@ -584,6 +585,8 @@ File: `crates/utopia-ui/src/field.rs`, in `prepaint` and `paint`.
 - Fill `--selection`; 1 px `--link` outline. `--selection` is already the fill that text
   must stay readable on, so no new colour token is needed.
 - It is steady. Do not blink it; the blink belongs to the Insert caret.
+- Superseded since: the cell is solid `--link` with the grapheme in `--paper`, and it fades
+  (ADR 0013, DESIGN.md §2.6 and §3.1).
 - A minimum width applies in three cases: an empty block, a line break, and where the
   next grapheme wraps to the next line. Add the constant to
   `crates/utopia-ui/src/theme.rs`, e.g. `pub const VIM_CURSOR_MIN_WIDTH: f32 = 8.;`.

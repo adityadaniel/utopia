@@ -1265,7 +1265,7 @@ impl Workspace {
         if (to - from).abs() < 0.5 {
             self.scroll_anim = None;
             self.scroll_x = to;
-        } else if self.animate && !reduce_motion() {
+        } else if self.animate && !reduce_motion(cx) {
             self.scroll_anim = Some(ScrollAnim {
                 from,
                 to,

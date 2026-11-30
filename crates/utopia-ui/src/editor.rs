@@ -409,8 +409,10 @@ pub struct BlockEditor {
     /// The block, text length and selection the caret was last drawn for: a change in any
     /// of them is a keystroke or a move, which holds the caret steady (see `render`).
     blink_mark: (Option<BlockId>, usize, std::ops::Range<usize>),
+    cursor_mark: Option<(BlockId, usize, std::ops::Range<usize>)>,
     _sub: Subscription,
     _page_sub: Subscription,
+    _keys: Subscription,
 }
 
 impl EventEmitter<EditorEvent> for BlockEditor {}
@@ -494,6 +496,15 @@ impl BlockEditor {
             target.page = e.to.clone();
             cx.notify();
         });
+        let me = cx.entity().downgrade();
+        let keys = cx.intercept_keystrokes(move |_, window, cx| {
+            me.update(cx, |this, cx| {
+                if this.focus.is_focused(window) {
+                    this.hold_block_cursor(cx);
+                }
+            })
+            .ok();
+        });
         Self {
             app,
             field: TextField::new(true),
@@ -503,8 +514,42 @@ impl BlockEditor {
             vim: crate::vim::VimState::default(),
             blink: Blink::default(),
             blink_mark: (None, 0, 0..0),
+            cursor_mark: None,
             _sub: sub,
             _page_sub: page_sub,
+            _keys: keys,
+        }
+    }
+
+    fn hold_block_cursor(&mut self, cx: &mut Context<Self>) {
+        if self.target().is_some() && self.caret_shape(cx) == crate::field::CaretShape::Block {
+            self.field.restart_cursor_blink();
+            cx.notify();
+        }
+    }
+
+    pub fn block_cursor_fade(&self) -> Option<crate::field::Fade> {
+        self.field.block_cursor_fade()
+    }
+
+    pub fn block_cursor_cell(&self) -> Option<crate::field::CursorCell> {
+        self.field.block_cursor_cell()
+    }
+
+    fn sync_block_blink(&mut self, block: bool) {
+        let mark = self.target().filter(|_| block).map(|t| {
+            (
+                t.block.clone(),
+                self.field.text.len(),
+                self.field.sel.clone(),
+            )
+        });
+        if mark.is_none() {
+            self.cursor_mark = None;
+            self.field.clear_cursor_blink();
+        } else if self.cursor_mark != mark {
+            self.cursor_mark = mark;
+            self.field.restart_cursor_blink();
         }
     }
 
@@ -515,7 +560,9 @@ impl BlockEditor {
     /// path that moves the caret can forget to show it.
     fn sync_blink(&mut self, cx: &mut Context<Self>) {
         let target = self.target().map(|t| t.block.clone());
-        if target.is_none() || self.caret_shape(cx) == crate::field::CaretShape::Block {
+        let block = self.caret_shape(cx) == crate::field::CaretShape::Block;
+        self.sync_block_blink(block);
+        if target.is_none() || block {
             self.blink.disable();
             return;
         }

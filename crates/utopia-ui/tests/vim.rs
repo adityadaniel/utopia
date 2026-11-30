@@ -11,6 +11,8 @@ use utopia_store::Store;
 use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::editor::BlockEditor;
+use utopia_ui::field::{Fade, Wake};
+use utopia_ui::motion::{set_reduce_motion, ReduceMotion};
 use utopia_ui::theme::Theme;
 use utopia_ui::vim::{Mode, Register, Resume};
 use utopia_ui::workspace::Workspace;
@@ -2827,4 +2829,173 @@ fn vm_10_p_after_an_undone_cut_copies(cx: &mut TestAppContext) {
     assert_eq!(after.len(), before.len() + 1, "a new id was minted");
     assert!(before.iter().all(|id| after.contains(id)));
     let _ = ws;
+}
+
+fn cursor_fade(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Fade> {
+    ws.update(cx, |w, cx| w.editor().read(cx).block_cursor_fade())
+}
+
+fn cursor_opacity(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<f32> {
+    cursor_fade(ws, cx).map(|f| f.opacity)
+}
+
+fn after(d: std::time::Duration, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(d);
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn vm_block_cursor_holds_solid_after_a_key_then_fades_and_rests_when_inactive(
+    cx: &mut TestAppContext,
+) {
+    use std::time::Duration;
+    use utopia_ui::field::BLINK_INTERVAL;
+    use utopia_ui::theme::{VIM_CURSOR_FADE, VIM_CURSOR_HIDDEN};
+    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+        seed_roots(s, &["alpha beta"]);
+    });
+    cx.update(|window, cx| {
+        set_reduce_motion(cx, ReduceMotion::Off);
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| window.is_window_active()));
+    assert_eq!(mode(&ws, cx), Mode::Normal);
+
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_opacity(&ws, cx),
+        Some(1.),
+        "solid at once after a key"
+    );
+    after(BLINK_INTERVAL - Duration::from_millis(10), cx);
+    assert_eq!(cursor_opacity(&ws, cx), Some(1.), "solid through the hold");
+    after(Duration::from_millis(10) + VIM_CURSOR_FADE / 2, cx);
+    let mid = cursor_opacity(&ws, cx).unwrap();
+    assert!(mid > 0. && mid < 1., "half way down the fade: {mid}");
+    after(VIM_CURSOR_FADE / 2 + VIM_CURSOR_HIDDEN / 2, cx);
+    assert_eq!(cursor_opacity(&ws, cx), Some(0.), "briefly gone");
+
+    cx.simulate_keystrokes("0");
+    cx.run_until_parked();
+    assert_eq!(cursor(&ws, cx), 0);
+    assert_eq!(cursor_opacity(&ws, cx), Some(1.), "a move shows it at once");
+    after(BLINK_INTERVAL + VIM_CURSOR_FADE / 2, cx);
+    assert!(cursor_opacity(&ws, cx).unwrap() < 1.);
+    cx.simulate_keystrokes("2");
+    cx.run_until_parked();
+    assert_eq!(pending(&ws, cx), "2");
+    assert_eq!(
+        cursor_opacity(&ws, cx),
+        Some(1.),
+        "a key that moves nothing (a count) holds it solid too"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    cx.deactivate_window();
+    after(BLINK_INTERVAL + VIM_CURSOR_FADE / 2, cx);
+    assert!(!cx.update(|window, _| window.is_window_active()));
+    assert_eq!(
+        cursor_opacity(&ws, cx),
+        Some(1.),
+        "an inactive window shows a steady cursor"
+    );
+
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("i");
+    cx.run_until_parked();
+    assert_eq!(mode(&ws, cx), Mode::Insert);
+    assert_eq!(cursor_opacity(&ws, cx), None, "Insert draws the bar caret");
+}
+
+#[gpui::test]
+fn vm_block_cursor_hold_ends_by_its_own_timer_without_a_forced_repaint(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    use utopia_ui::field::BLINK_INTERVAL;
+    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+        seed_roots(s, &["alpha beta"]);
+    });
+    cx.update(|window, cx| {
+        set_reduce_motion(cx, ReduceMotion::Off);
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx).map(|f| f.wake),
+        Some(Wake::After(BLINK_INTERVAL)),
+        "solid, with one timer armed for the end of the hold"
+    );
+    cx.executor()
+        .advance_clock(BLINK_INTERVAL - Duration::from_millis(1));
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx).map(|f| f.wake),
+        Some(Wake::After(BLINK_INTERVAL)),
+        "nothing draws during the hold"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        Some(Fade {
+            opacity: 1.,
+            wake: Wake::NextFrame
+        }),
+        "the timer drew a frame at the end of the hold, which starts the ramp"
+    );
+}
+
+#[gpui::test]
+fn vm_block_cursor_under_reduce_motion_snaps_on_timers_and_asks_for_no_frames(
+    cx: &mut TestAppContext,
+) {
+    use utopia_ui::field::BLINK_INTERVAL;
+    use utopia_ui::theme::{VIM_CURSOR_FADE, VIM_CURSOR_HIDDEN};
+    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+        seed_roots(s, &["alpha beta"]);
+    });
+    cx.update(|window, cx| {
+        set_reduce_motion(cx, ReduceMotion::On);
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    let held = |opacity: f32, wait| {
+        Some(Fade {
+            opacity,
+            wake: Wake::After(wait),
+        })
+    };
+    assert_eq!(cursor_fade(&ws, cx), held(1., BLINK_INTERVAL), "the hold");
+    cx.executor().advance_clock(BLINK_INTERVAL);
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        held(1., VIM_CURSOR_FADE / 2),
+        "still solid where the fade would start; the next wake is the snap off"
+    );
+    cx.executor().advance_clock(VIM_CURSOR_FADE / 2);
+    cx.run_until_parked();
+    let gone = VIM_CURSOR_FADE / 2 + VIM_CURSOR_HIDDEN + VIM_CURSOR_FADE / 2;
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        held(0., gone),
+        "off at once at the ramp's midpoint"
+    );
+    cx.executor().advance_clock(gone);
+    cx.run_until_parked();
+    let period = VIM_CURSOR_FADE * 2 + VIM_CURSOR_HIDDEN + utopia_ui::theme::VIM_CURSOR_SOLID;
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        held(1., period - VIM_CURSOR_FADE / 2 - gone),
+        "on at once at the next midpoint, by timer, with no animation frame asked for"
+    );
 }
