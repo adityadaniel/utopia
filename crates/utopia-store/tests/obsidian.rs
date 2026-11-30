@@ -374,3 +374,87 @@ fn ex_7_attachments_keep_a_name_an_extension_and_stay_in_the_folder() {
     );
     assert!(dangling(&out).is_empty());
 }
+
+#[test]
+fn ex_6_code_keeps_its_links_byte_for_byte() {
+    let (mut s, dir) = store();
+    let atlas = s.create_page("Atlas Launch").unwrap();
+    s.add_alias(&atlas, "the board").unwrap();
+    let anchor = write(&mut s, &atlas, "anchor");
+    s.ensure_daily_page(day(30)).unwrap();
+    let p = s.create_page("Notes").unwrap();
+    let code_text = format!(
+        "rust\nlet a = \"[[the board]] [[November 30th, 2026]] (({}))\";",
+        anchor.as_str()
+    );
+    let code = write(&mut s, &p, &code_text);
+    s.set_block_kind(&p, &code, BlockKind::Code, false).unwrap();
+    write(
+        &mut s,
+        &p,
+        &format!("`[[the board]] (({}))` then [[the board]]", anchor.as_str()),
+    );
+    let out = export(&mut s, &dir);
+    assert_eq!(
+        read(&out, "Notes.md"),
+        format!(
+            "```rust\nlet a = \"[[the board]] [[November 30th, 2026]] (({id}))\";\n```\n\n`[[the board]] (({id}))` then [[Atlas Launch|the board]]\n",
+            id = anchor.as_str()
+        )
+    );
+    assert_eq!(read(&out, "Atlas Launch.md").matches('^').count(), 0);
+}
+
+#[test]
+fn ex_6_a_reference_to_an_empty_block_stays_text() {
+    let (mut s, dir) = store();
+    let ana = s.create_page("Ana").unwrap();
+    write(&mut s, &ana, "before");
+    let empty = write(&mut s, &ana, "   ");
+    let p = s.create_page("Notes").unwrap();
+    write(&mut s, &p, &format!("See (({}))", empty.as_str()));
+    let out = export(&mut s, &dir);
+    assert_eq!(read(&out, "Ana.md"), "before\n");
+    assert_eq!(
+        read(&out, "Notes.md"),
+        format!("See (({}))\n", empty.as_str())
+    );
+}
+
+#[test]
+fn ex_4_an_unresolved_link_never_lands_on_another_page() {
+    let (mut s, dir) = store();
+    let q = s.create_page("Q&A*").unwrap();
+    write(&mut s, &q, "taken");
+    let p = s.create_page("Notes").unwrap();
+    let plan = outline::append_block(s.page_state(&p).unwrap(), None);
+    let raw = s.execute_plan(&p, plan, None).unwrap().unwrap().block;
+    s.set_block_text(&p, &raw, "[[Q&A:]] and [[Q&A*]]", None, None)
+        .unwrap();
+    let out = export(&mut s, &dir);
+    assert_eq!(
+        read(&out, "Notes.md"),
+        "[[Q&A- (2)|Q&A:]] and [[Q&A-|Q&A*]]\n"
+    );
+}
+
+#[test]
+fn ex_7_an_extension_is_letters_and_survives_a_long_name() {
+    let (mut s, dir) = store();
+    let png = s.add_blob("Report 2.0", b"\x89PNG\r\n\x1a\nv2").unwrap();
+    let long = format!("{}.txt", "n".repeat(130));
+    let txt = s.add_blob(&long, b"plain").unwrap();
+    let p = s.create_page("Files").unwrap();
+    for a in [&png, &txt] {
+        write(
+            &mut s,
+            &p,
+            &utopia_core::attach::markup(&a.name, &a.hash, &a.mime),
+        );
+    }
+    let out = export(&mut s, &dir);
+    assert!(out.join("attachments/Report 2.0.png").is_file());
+    let short = format!("{}.txt", "n".repeat(120));
+    assert!(out.join("attachments").join(&short).is_file());
+    assert!(dangling(&out).is_empty());
+}

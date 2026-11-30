@@ -46,9 +46,17 @@ export from the snapshot.
      previous block's children. That run uses `*` (`* [ ]`) or `1)` instead, which starts
      a new list. Obsidian's documented task syntax and its Tasks plugin accept any bullet
      marker, so `* [ ]` should still be a task; this is not verified in Obsidian (below).
-   - A line inside a block that would start a Markdown construct (`# `, `> `, `- `, `* `,
-     `+ `, `1. `, `1) `, a thematic break, a `===` underline, a fence) gets a backslash
-     before its marker, so a block's text never changes its structure.
+   - Each line of a block's text loses its leading and trailing spaces and tabs, and blank
+     lines at the start and end of a block are dropped. Leading spaces mean nothing in
+     Utopia's rendering, but in Markdown they nest a paragraph into the list above it or
+     make an indented code block.
+   - A line that would then start a Markdown construct gets a backslash before its
+     marker, so a block's text never changes the document's structure. The constructs
+     are: `# `, `> `, `- `, `* `, `+ `, `1. `, `1) `, a thematic break, a `===` or `-`
+     underline, a fence, a link reference or footnote definition (`[1]:`, `[^1]:`), an
+     HTML block start (`<` followed by a letter, `/`, `!` or `?`), and a table delimiter
+     row (`--- | ---`). A heading that ends in ` #` keeps it (`## Issue \#`), since a
+     trailing `#` run is a closing sequence.
    - A single newline inside a block is kept. Obsidian shows it as a line break by default
      ("Strict line breaks" off), which is how Utopia shows it. A strict CommonMark
      renderer joins the lines with a space. A trailing two spaces or `\` would force the
@@ -78,12 +86,17 @@ export from the snapshot.
    (`[[2026-11-30|November 30th, 2026]]`). A link Utopia leaves unresolved keeps its text.
    It becomes the day's file name when it parses as a date, so a click in Obsidian
    creates the right daily note, and otherwise its sanitized text, with the original as
-   the display text. A missing `ref` row, for example a damaged index, makes a resolved
+   the display text. If that name is already a file in the vault, it gets the first free
+   ` (n)`, so an unresolved link never lands on another page (`[[Q&A:]]` beside a page
+   `Q&A*` → `[[Q&A- (2)|Q&A:]]`). A `!` right before any link becomes `\!`, so it is
+   not read as Obsidian's embed syntax (`Done![[Page]]` is a `!` and a link in Utopia). A missing `ref` row, for example a damaged index, makes a resolved
    link fall back to those rules. That is right for every link whose text is its title.
    The page text itself still comes from the shards, so §15.3 holds for the content.
 6. **Tags.** A `#tag` stays a tag when Obsidian accepts it: tag characters with at least
    one non-digit. `#[[x]]` is the same edge as `#x` (FR-2.15), so it is written `#x`
-   when `x` is a valid tag. `#[[Multi Word]]` and `#2026` become `[[…]]` links. This is a
+   when `x` is a valid tag. `#[[Multi Word]]` and `#2026` become `[[…]]` links, and so does a
+   tag directly followed by a tag character or `/` (`#[[beta]]s`, `#beta/x`), which
+   Obsidian would read as a different tag (`betas`, the nested `beta/x`). This is a
    trade-off. In Utopia a tag is a page link. In Obsidian `#tag` is a tag, which the tag
    pane and search find, but it is not a link: the note `beta.md` does not list `#beta`
    among its backlinks.
@@ -96,12 +109,17 @@ export from the snapshot.
    which is where Obsidian reads it for those blocks. In a list a code block gets it on
    the line after the fence. Obsidian takes only letters, digits and `-` in a block id,
    so other characters (Roam uids carry `_`) become `-`, with `-2`, `-3` on a collision.
-   A reference to a deleted or missing block stays `((id))` as text. Code blocks are
-   never rewritten: they have no `ref` rows, and their text is code.
+   A reference to a deleted or missing block stays `((id))` as text, and so does a
+   reference to a block whose text is blank: an anchor on an empty line would name the
+   block before it. Code blocks and inline code are never rewritten: they have no `ref`
+   rows, and their text is code. An embed shows the block only: `![[File#^id]]` of a
+   paragraph does not bring its child list, which Utopia's embed shows.
 8. **Attachments** are copied to `attachments/` under a readable name. The name is the
    attachment row's name, else the name in the markup, else the first 12 characters of
-   the hash. The extension comes from the name, else from the sniffed bytes (PNG, JPEG,
-   GIF, WebP, PDF). The name is sanitized like a page title, so `../x` cannot leave the
+   the hash. The extension comes from the name (1 to 5 letters and digits, at least one
+   letter, so `Report 2.0` has none), else from the sniffed bytes (PNG, JPEG, GIF, WebP,
+   PDF). The extension is split off before the stem is sanitized and cut to 120
+   characters, so a long name keeps it. The name is sanitized like a page title, so `../x` cannot leave the
    folder, and two files with one name get ` (2)`. They are linked with Obsidian
    wikilinks, because a path with spaces breaks a Markdown `](…)` link unless it is
    encoded. `![…](blob:)` and `{{pdf: …}}` become `![[attachments/x]]`, which embeds the
@@ -132,10 +150,16 @@ other caller and is gone. The outline format, `graph.json` and `graph.opml` are 
   a block reference on every block) writes Markdown, JSON and OPML in 2.4 s. The G4 budget
   is 10 s in release, and `xtask bench` still times "Export Markdown + JSON, 100k blocks".
 - Not verified in Obsidian itself (it is not installed where this was built). These are
-  checked against CommonMark (markdown-it) and Obsidian's documented syntax only: `^id`
-  at the end of a heading, `* [ ]` as a task, `1)` lists, `#page=N` on a wikilink to a
-  PDF, and the separate-line `^id` for quotes and code.
-- Known gaps: a paragraph line that starts with four spaces becomes an indented code
-  block. Inline HTML in a block's text is rendered by Obsidian. A `|` or `]` inside a
-  link's display text is written as is. `==` in a block's text becomes a highlight.
-  Collapse state is not exported (it is local UI state, rule 9).
+  checked against CommonMark (markdown-it) and Obsidian's documented syntax only:
+  - `^id` at the end of a heading, and on the last line of a multi-line heading nested in
+    a list;
+  - `* [ ]` as a task, and `1)` lists;
+  - `#page=N` on a wikilink to a PDF;
+  - the separate-line `^id` for quotes and code, including `> q\n\n^id` directly
+    followed by the quote's child list with no blank line;
+  - `text ^id` directly followed by the paragraph's child list;
+  - `- > quoted ^id`, and a nested code block's `^id` on the line after its fence.
+- Known gaps: inline HTML in the middle of a line is rendered by Obsidian (only a line
+  that starts an HTML block is escaped). A `|` or `]` inside a link's display text is
+  written as is. `==` in a block's text becomes a highlight. Collapse state is not
+  exported (it is local UI state, rule 9).

@@ -1,5 +1,5 @@
-//! Export (G4, §2.3 principle 8, EX): an Obsidian vault and JSON, from the shards. Only link
-//! targets come from the `ref` rows; a missing row leaves the link as written (ADR 0016).
+//! Export (G4, §2.3 principle 8, EX): an Obsidian vault and JSON. Blocks come from the shards,
+//! link targets from `ref` rows and attachment names from `attachment` rows (ADR 0016).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -145,16 +145,18 @@ fn extension_for(mime: &str) -> Option<&'static str> {
     })
 }
 
-fn has_extension(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(stem, ext)| {
-        !stem.is_empty()
+fn split_extension(name: &str) -> Option<(&str, &str)> {
+    name.rsplit_once('.').filter(|(stem, ext)| {
+        !stem.trim().is_empty()
             && (1..=5).contains(&ext.len())
             && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            && ext.chars().any(|c| c.is_ascii_alphabetic())
     })
 }
 
 struct Vault<'a> {
     snapshot: &'a ExportSnapshot,
+    used: HashSet<String>,
     files: Vec<String>,
     by_page: HashMap<&'a PageId, usize>,
     blocks: HashMap<&'a str, usize>,
@@ -186,7 +188,8 @@ impl<'a> Vault<'a> {
 
         let mut blocks = HashMap::new();
         let mut referenced: Vec<String> = Vec::new();
-        let mut markup_names: Vec<(String, String)> = Vec::new();
+        let mut blob_order: Vec<String> = Vec::new();
+        let mut markup_names: HashMap<String, String> = HashMap::new();
         for (i, (_, st)) in pages.iter().enumerate() {
             for id in live_blocks(st) {
                 let b = st.block(&id).expect("listed by state");
@@ -196,23 +199,25 @@ impl<'a> Vault<'a> {
                 }
                 ref_uids(&parse(&b.text), &mut referenced);
                 for r in blob_refs(&b.text) {
-                    let name = if b.text[r.range.clone()].starts_with("{{") {
-                        String::new()
-                    } else {
-                        r.name
-                    };
-                    markup_names.push((r.hash, name));
+                    if !b.text[r.range.clone()].starts_with("{{") && !r.name.trim().is_empty() {
+                        markup_names.entry(r.hash.clone()).or_insert(r.name);
+                    }
+                    blob_order.push(r.hash);
                 }
-                for h in highlights(&b.text) {
-                    markup_names.push((h.hash, String::new()));
-                }
+                blob_order.extend(highlights(&b.text).into_iter().map(|h| h.hash));
             }
         }
 
         let mut anchors = HashMap::new();
         let mut used_anchors = HashSet::new();
         for uid in referenced {
-            if anchors.contains_key(&uid) || !blocks.contains_key(uid.as_str()) {
+            let blank = blocks.get(uid.as_str()).is_none_or(|i| {
+                pages[*i]
+                    .1
+                    .block(&BlockId(uid.clone()))
+                    .is_none_or(|b| b.text.trim().is_empty())
+            });
+            if anchors.contains_key(&uid) || blank {
                 continue;
             }
             let base: String = uid
@@ -236,18 +241,11 @@ impl<'a> Vault<'a> {
 
         let mut names: Vec<(String, String)> = Vec::new();
         let mut seen = HashSet::new();
-        let order = markup_names
-            .iter()
-            .map(|(h, _)| h.clone())
-            .chain(snapshot.blobs.iter().cloned());
-        for hash in order {
+        for hash in blob_order.into_iter().chain(snapshot.blobs.iter().cloned()) {
             if !is_hash(&hash) || !seen.insert(hash.clone()) {
                 continue;
             }
-            let from_markup = markup_names
-                .iter()
-                .find(|(h, n)| *h == hash && !n.is_empty())
-                .map(|(_, n)| n.clone());
+            let from_markup = markup_names.get(&hash).cloned();
             let name = snapshot
                 .blob_names
                 .get(&hash)
@@ -261,15 +259,15 @@ impl<'a> Vault<'a> {
         let mut attachments = Vec::new();
         let mut attachment_paths = HashMap::new();
         for (hash, name) in names {
-            let clean = sanitize(&name);
-            let (base, ext) = if has_extension(&clean) {
-                let (stem, ext) = clean.rsplit_once('.').expect("has an extension");
-                (stem.to_string(), format!(".{ext}"))
-            } else {
-                let ext = extension_for(sniff_mime(&clean, &snapshot.blob_head(&hash)))
-                    .map(|e| format!(".{e}"))
-                    .unwrap_or_default();
-                (clean, ext)
+            let (base, ext) = match split_extension(&name) {
+                Some((stem, ext)) => (sanitize(stem), format!(".{ext}")),
+                None => {
+                    let clean = sanitize(&name);
+                    let ext = extension_for(sniff_mime(&clean, &snapshot.blob_head(&hash)))
+                        .map(|e| format!(".{e}"))
+                        .unwrap_or_default();
+                    (clean, ext)
+                }
             };
             let file = claim(&mut used_files, &base, &ext);
             attachment_paths.insert(hash.clone(), format!("{ATTACHMENT_DIR}/{file}"));
@@ -278,6 +276,7 @@ impl<'a> Vault<'a> {
 
         Vault {
             snapshot,
+            used,
             files,
             by_page,
             blocks,
@@ -313,10 +312,17 @@ impl VaultLinks for Vault<'_> {
         {
             return self.files[*i].clone();
         }
-        if let Some(d) = parse_unambiguous_date(target, &self.snapshot.date_format) {
-            return iso(d);
+        let base = match parse_unambiguous_date(target, &self.snapshot.date_format) {
+            Some(d) => iso(d),
+            None => sanitize(target),
+        };
+        let mut name = base.clone();
+        let mut i = 2;
+        while self.used.contains(&name.to_lowercase()) {
+            name = format!("{base} ({i})");
+            i += 1;
         }
-        sanitize(target)
+        name
     }
 
     fn block(&self, uid: &str) -> Option<BlockTarget> {
@@ -402,8 +408,8 @@ pub fn write_opml(snapshot: &ExportSnapshot, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Write what `utopia export <graph> <dir>` writes: Markdown pages (attachments in
-/// `blobs/`), `graph.json` and `graph.opml`. Returns the number of pages.
+/// Write what `utopia export <graph> <dir>` writes: the vault's pages (attachments in
+/// `attachments/`), `graph.json` and `graph.opml`. Returns the number of pages.
 pub fn write_export(snapshot: &ExportSnapshot, dir: &Path) -> Result<usize> {
     std::fs::create_dir_all(dir)?;
     let n = write_markdown(snapshot, dir)?;

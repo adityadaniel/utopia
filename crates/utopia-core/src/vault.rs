@@ -59,6 +59,16 @@ fn wikilink(file: &str, text: &str) -> String {
 pub fn rewrite_inline(src: &str, links: &dyn VaultLinks) -> String {
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     collect_edits(src, &parse(src), links, &mut edits);
+    let bangs: Vec<(Range<usize>, String)> = edits
+        .iter()
+        .filter(|(r, rep)| {
+            rep.starts_with("[[")
+                && src[..r.start].ends_with('!')
+                && !src[..r.start].ends_with("\\!")
+        })
+        .map(|(r, _)| (r.start - 1..r.start, "\\!".to_string()))
+        .collect();
+    edits.extend(bangs);
     edits.sort_by_key(|(r, _)| r.start);
     let mut out = String::with_capacity(src.len() + 16 * edits.len());
     let mut at = 0;
@@ -94,7 +104,11 @@ fn collect_edits(
                 edits.push((range.clone(), wikilink(&links.page_file(title), title)));
             }
             Inline::Tag { title, range, .. } => {
-                let rep = if is_obsidian_tag(title) {
+                let glued = src[range.end..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| is_tag_char(c) || c == '/');
+                let rep = if is_obsidian_tag(title) && !glued {
                     format!("#{title}")
                 } else {
                     wikilink(&links.page_file(title), title)
@@ -155,10 +169,28 @@ fn is_thematic_break(rest: &str) -> bool {
     n >= 3
 }
 
+fn is_table_delimiter(rest: &str) -> bool {
+    let t = rest.trim_end();
+    t.contains('|')
+        && t.contains('-')
+        && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+}
+
 fn block_marker_at(rest: &str) -> Option<usize> {
     let b = rest.as_bytes();
     let spaced = |i: usize| i == b.len() || matches!(b[i], b' ' | b'\t');
+    if is_table_delimiter(rest) {
+        return Some(0);
+    }
     match *b.first()? {
+        b'[' => rest
+            .find(']')
+            .is_some_and(|close| close > 1 && rest[close + 1..].starts_with(':'))
+            .then_some(0),
+        b'<' => b
+            .get(1)
+            .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?'))
+            .then_some(0),
         b'#' => {
             let n = b.iter().take_while(|c| **c == b'#').count();
             (n <= 6 && spaced(n)).then_some(0)
@@ -266,19 +298,39 @@ impl Doc<'_> {
         out
     }
 
-    fn text_lines(&self, text: &str) -> Vec<String> {
-        rewrite_inline(text, self.links)
+    fn content_lines(&self, text: &str) -> Vec<String> {
+        let rewritten = rewrite_inline(text, self.links);
+        let lines: Vec<&str> = rewritten
             .split('\n')
-            .map(escape_line)
+            .map(|l| l.trim_matches([' ', '\t']))
+            .collect();
+        let start = lines.iter().position(|l| !l.is_empty());
+        let end = lines.iter().rposition(|l| !l.is_empty());
+        match (start, end) {
+            (Some(a), Some(z)) => lines[a..=z].iter().map(|l| l.to_string()).collect(),
+            _ => vec![String::new()],
+        }
+    }
+
+    fn text_lines(&self, text: &str) -> Vec<String> {
+        self.content_lines(text)
+            .iter()
+            .map(|l| escape_line(l))
             .collect()
     }
 
     fn heading_lines(&self, level: u8, text: &str) -> Vec<String> {
-        let rewritten = rewrite_inline(text, self.links);
-        let mut lines = rewritten.split('\n');
+        let mut lines = self.content_lines(text).into_iter();
         let hashes = "#".repeat(level.clamp(1, 3) as usize);
-        let mut out = vec![format!("{hashes} {}", lines.next().unwrap_or("").trim())];
-        out.extend(lines.map(escape_line));
+        let first = lines.next().unwrap_or_default();
+        let kept = first.trim_end_matches('#');
+        let first = if first.ends_with('#') && (kept.is_empty() || kept.ends_with([' ', '\t'])) {
+            format!("{kept}\\{}", &first[kept.len()..])
+        } else {
+            first
+        };
+        let mut out = vec![format!("{hashes} {first}")];
+        out.extend(lines.map(|l| escape_line(&l)));
         out
     }
 
@@ -712,6 +764,17 @@ mod tests {
             ("2026. A year", "2026\\. A year"),
             ("3.5 apples", "3.5 apples"),
             ("  - x", "  \\- x"),
+            ("[1]: https://e.com", "\\[1]: https://e.com"),
+            ("[^1]: a note", "\\[^1]: a note"),
+            ("[[Ana]]: said hi", "[[Ana]]: said hi"),
+            ("[x] done", "[x] done"),
+            ("<details>", "\\<details>"),
+            ("</div>", "\\</div>"),
+            ("<!-- c -->", "\\<!-- c -->"),
+            ("< 3", "< 3"),
+            ("--- | ---", "\\--- | ---"),
+            ("|:-|-:|", "\\|:-|-:|"),
+            ("a | b", "a | b"),
             ("plain", "plain"),
         ] {
             assert_eq!(escape_line(line), want, "{line:?}");
@@ -872,5 +935,111 @@ mod tests {
             "---\naliases:\n  - \"the \\\"board\\\": #1\"\n---\n\nbody\n"
         );
         assert_eq!(frontmatter(&[]), "");
+    }
+
+    #[test]
+    fn ex_2_a_blank_first_line_never_leaves_a_bare_marker() {
+        for (child, want) in [
+            ((1, Bullet, "\nfoo"), "Parent\n- foo\n"),
+            ((1, Bullet, " \nfoo"), "Parent\n- foo\n"),
+            ((1, Numbered, "\nfoo"), "Parent\n1. foo\n"),
+            ((1, Bullet, "foo\n\n"), "Parent\n- foo\n"),
+            ((1, Bullet, "    x"), "Parent\n- x\n"),
+        ] {
+            assert_eq!(doc(&[(0, Bullet, "Parent"), child]), want, "{child:?}");
+        }
+        assert_eq!(
+            doc(&[(0, Bullet, "Top"), (1, Bullet, "a"), (2, Bullet, "\nfoo")]),
+            "Top\n- a\n  - foo\n"
+        );
+        assert_eq!(doc(&[(0, Bullet, "\n\nlead\n  tail  \n")]), "lead\ntail\n");
+    }
+
+    #[test]
+    fn ex_2_leading_spaces_never_nest_or_make_code() {
+        assert_eq!(
+            doc(&[
+                (0, Bullet, "Parent"),
+                (1, Bullet, "kid"),
+                (0, Bullet, "  indented text"),
+                (0, Todo, "a"),
+                (0, Bullet, "    four spaces"),
+            ]),
+            "Parent\n- kid\n\nindented text\n\n- [ ] a\n\nfour spaces\n"
+        );
+    }
+
+    #[test]
+    fn ex_2_html_reference_and_table_lines_stay_text() {
+        assert_eq!(
+            doc(&[
+                (0, Bullet, "<details>"),
+                (1, Bullet, "a"),
+                (1, Bullet, "b"),
+                (0, Bullet, "[1]: https://example.com"),
+                (0, Bullet, "a | b\n--- | ---\n1 | 2"),
+            ]),
+            "\\<details>\n- a\n- b\n\n\\[1]: https://example.com\n\na | b\n\\--- | ---\n1 | 2\n"
+        );
+    }
+
+    #[test]
+    fn ex_2_a_heading_keeps_a_trailing_hash() {
+        assert_eq!(
+            doc(&[
+                (0, Heading(2), "Issue #"),
+                (0, Heading(2), "C#"),
+                (0, Heading(1), "##")
+            ]),
+            "## Issue \\#\n\n## C#\n\n# \\##\n"
+        );
+    }
+
+    #[test]
+    fn ex_4_a_bang_before_a_link_never_makes_an_embed() {
+        assert_eq!(
+            doc(&[(0, Bullet, "Done![[Page]] and !#[[Two Words]] and wow!")]),
+            "Done\\![[Page]] and \\![[Two Words]] and wow!\n"
+        );
+    }
+
+    #[test]
+    fn ex_5_a_tag_glued_to_tag_characters_becomes_a_link() {
+        assert_eq!(
+            doc(&[(0, Bullet, "#[[beta]]s #[[beta]]-2 #beta/x #[[beta]] #beta.")]),
+            "[[beta]]s [[beta]]-2 [[beta]]/x #beta #beta.\n"
+        );
+    }
+
+    #[test]
+    fn ex_6_code_is_never_rewritten() {
+        let mut f = Fake::default();
+        f.files.insert("the board".into(), "Atlas".into());
+        f.files
+            .insert("November 30th, 2026".into(), "2026-11-30".into());
+        f.blocks.insert(
+            "LIVE".into(),
+            BlockTarget {
+                file: "Ana".into(),
+                anchor: "LIVE".into(),
+                label: "x".into(),
+            },
+        );
+        let st = page(&[
+            (
+                0,
+                Code,
+                "md\n[[the board]] ((LIVE)) [[November 30th, 2026]] ^^hi^^ #[[a b]]",
+            ),
+            (
+                0,
+                Bullet,
+                "`[[the board]] ((LIVE))` but [[the board]] and ((LIVE))",
+            ),
+        ]);
+        assert_eq!(
+            page_document(&st, &[], &f),
+            "```md\n[[the board]] ((LIVE)) [[November 30th, 2026]] ^^hi^^ #[[a b]]\n```\n\n`[[the board]] ((LIVE))` but [[Atlas|the board]] and [[Ana#^LIVE|x]]\n"
+        );
     }
 }
