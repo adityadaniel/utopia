@@ -3,7 +3,8 @@
 //! themselves are unit-tested without a window in `src/pane_stack.rs`; these scripts prove
 //! the workspace routes real clicks into them and draws the result.
 
-use chrono::NaiveDate;
+mod support;
+
 use gpui::{
     point, px, size, AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext,
 };
@@ -16,9 +17,7 @@ use utopia_ui::rich::LinkTarget;
 use utopia_ui::theme::{Theme, PANE_SPINE, PANE_WIDTH};
 use utopia_ui::workspace::Workspace;
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
-}
+use support::{click, input, keys, open, today};
 
 const NAMES: [&str; 9] = [
     "Home", "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta",
@@ -126,14 +125,6 @@ fn tail(ws: &Entity<Workspace>, chain: &Chain, cx: &mut VisualTestContext) -> Ve
         .collect()
 }
 
-fn open(ws: &Entity<Workspace>, page: &PageId, cx: &mut VisualTestContext) {
-    let page = page.clone();
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
-}
-
 // ---------------------------------------------------------------- Panes mode
 
 /// SP-2: a plain click in pane i keeps 0…i, drops the rest and adds the target at i + 1.
@@ -187,23 +178,17 @@ fn sp_4_close_button_and_cmd_w(cx: &mut TestAppContext) {
         open(&ws, p, cx);
     }
     assert_eq!(tail(&ws, &c, cx), vec![0, 1, 2]);
-    let close = cx
-        .debug_bounds("stack-close-2")
-        .expect("pane 2 has a close button");
-    cx.simulate_click(close.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "stack-close-2");
     assert_eq!(
         tail(&ws, &c, cx),
         vec![0, 2],
         "only Alpha went; Beta slid left"
     );
     ws.update_in(cx, |w, window, cx| w.focus_pane(1, window, cx));
-    cx.simulate_keystrokes("cmd-w");
-    cx.run_until_parked();
+    keys(cx, "cmd-w");
     assert_eq!(tail(&ws, &c, cx), vec![2]);
     ws.update_in(cx, |w, window, cx| w.focus_pane(0, window, cx));
-    cx.simulate_keystrokes("cmd-w");
-    cx.run_until_parked();
+    keys(cx, "cmd-w");
     assert_eq!(tail(&ws, &c, cx), vec![2], "⌘W never closes Daily Notes");
 }
 
@@ -215,9 +200,7 @@ fn sp_5_back_trail_and_close_others(cx: &mut TestAppContext) {
     for p in &c.pages[..4] {
         open(&ws, p, cx);
     }
-    let back = cx.debug_bounds("back").unwrap();
-    cx.simulate_click(back.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "back");
     assert_eq!(tail(&ws, &c, cx), vec![0, 1, 2]);
     let trail = cx.debug_bounds("trail-1").expect("the trail names pane 1");
     cx.simulate_click(trail.center(), Modifiers::default());
@@ -229,9 +212,7 @@ fn sp_5_back_trail_and_close_others(cx: &mut TestAppContext) {
     );
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 1);
     ws.update_in(cx, |w, window, cx| w.focus_pane(2, window, cx));
-    let others = cx.debug_bounds("close-others").unwrap();
-    cx.simulate_click(others.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "close-others");
     assert_eq!(tail(&ws, &c, cx), vec![1]);
 }
 
@@ -283,8 +264,7 @@ fn sp_9_alt_arrows_move_focus_between_panes(cx: &mut TestAppContext) {
         open(&ws, p, cx);
     }
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 5);
-    cx.simulate_keystrokes("alt-left alt-left");
-    cx.run_until_parked();
+    keys(cx, "alt-left alt-left");
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 3);
     cx.debug_bounds("stack-focus-3")
         .expect("the focused pane shows its ring");
@@ -295,8 +275,7 @@ fn sp_9_alt_arrows_move_focus_between_panes(cx: &mut TestAppContext) {
         next.origin.x >= pane.origin.x + px(PANE_WIDTH - 1.),
         "pane 3 is fully in view at scroll {scroll}: {pane:?} {next:?}"
     );
-    cx.simulate_keystrokes("alt-right");
-    cx.run_until_parked();
+    keys(cx, "alt-right");
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 4);
     // Editing: the same keys are the editor's (word left), focus stays.
     click_link(cx, &c.blocks[3], Modifiers::default()); // Gamma → Delta: open, scroll
@@ -311,8 +290,7 @@ fn sp_9_alt_arrows_move_focus_between_panes(cx: &mut TestAppContext) {
     let editing = ws.update(cx, |w, cx| w.editor().read(cx).target().is_some());
     assert!(editing, "the click put the caret in the block");
     let before = ws.update(cx, |w, _| w.focused_pane());
-    cx.simulate_keystrokes("alt-left");
-    cx.run_until_parked();
+    keys(cx, "alt-left");
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), before);
     let _ = app;
 }
@@ -335,10 +313,8 @@ fn editing_works_inside_a_pane(cx: &mut TestAppContext) {
     cx.simulate_input("!");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("child");
-    cx.simulate_keystrokes("tab alt-enter");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("up cmd-.");
-    cx.run_until_parked();
+    keys(cx, "tab alt-enter");
+    keys(cx, "up cmd-.");
     let (texts, child_kind, folded) = app.update(cx, |app, _| {
         let st = app.store.page_state(&c.pages[1]).unwrap();
         let rows: Vec<String> = st
@@ -388,9 +364,7 @@ fn spines_and_a_deep_stack_in_a_narrow_window(cx: &mut TestAppContext) {
         "the oldest pane is folded at the edge, not pushed off it"
     );
     // Click the spine of pane 7: one press, one target, though five spines lie under it.
-    let s7 = cx.debug_bounds("stack-spine-7").expect("pane 7 is a spine");
-    cx.simulate_click(s7.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "stack-spine-7");
     let (scroll, _) = ws.update(cx, |w, _| w.pane_scroll());
     // Pane 7 sticks at 7 × 40 less the 224 px fold (9 × 40 + 560 − 696): 56.
     assert_eq!(scroll, 7. * PANE_WIDTH - 56.);
@@ -520,9 +494,7 @@ fn sp_6_single_mode_rules_and_the_toggle(cx: &mut TestAppContext) {
     cx.debug_bounds("close-others")
         .expect("Panes has Close other panes");
     // The toggle: the list stays, the setting follows.
-    let single = cx.debug_bounds("mode-single").expect("the Single side");
-    cx.simulate_click(single.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "mode-single");
     assert_eq!(ws.update(cx, |w, _| w.view_mode()), ViewMode::Single);
     assert_eq!(
         tail(&ws, &c, cx),
@@ -533,9 +505,7 @@ fn sp_6_single_mode_rules_and_the_toggle(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.main_page(cx)),
         Some(c.pages[1].clone())
     );
-    let panes = cx.debug_bounds("mode-panes").unwrap();
-    cx.simulate_click(panes.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "mode-panes");
     assert_eq!(
         ws.update(cx, |_, cx| utopia_ui::appearance::view_mode(cx)),
         ViewMode::Panes
@@ -546,9 +516,7 @@ fn sp_6_single_mode_rules_and_the_toggle(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.debug_bounds("topbar-title")
         .expect("Single names the current page alone");
-    let back = cx.debug_bounds("back").unwrap();
-    cx.simulate_click(back.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "back");
     assert_eq!(tail(&ws, &c, cx), vec![0]);
 }
 
@@ -559,8 +527,7 @@ fn sp_7_daily_notes_resets_the_stack(cx: &mut TestAppContext) {
     for p in &c.pages[..3] {
         open(&ws, p, cx);
     }
-    cx.simulate_keystrokes("cmd-shift-d");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-d");
     assert!(tail(&ws, &c, cx).is_empty());
     assert!(ws.update(cx, |w, cx| w.main_view().read(cx).is_journal()));
 }
@@ -624,8 +591,7 @@ fn a_rename_survives_its_pane_becoming_a_spine(cx: &mut TestAppContext) {
     assert!(alpha.update(cx, |v, _| v.is_renaming()));
     cx.simulate_keystrokes("end");
     cx.simulate_input(" Prime");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     let title = app.update(cx, |a, _| {
         a.store.page_state(&c.pages[1]).unwrap().meta.title.clone()
     });
@@ -658,16 +624,14 @@ fn moving_pane_focus_ends_the_edit_it_leaves(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.editor().read(cx).target().is_none()),
         "the edit in pane 1 ended with the focus"
     );
-    cx.simulate_input("zz");
-    cx.run_until_parked();
+    input(cx, "zz");
     let home = app.update(cx, |a, _| {
         let st = a.store.page_state(&c.pages[0]).unwrap();
         st.block(&c.blocks[0]).unwrap().text.clone()
     });
     assert_eq!(home, "[[Alpha]] comes next", "no keys went to pane 1");
     // ⌘W closes the focused pane, the one the top bar names.
-    cx.simulate_keystrokes("cmd-w");
-    cx.run_until_parked();
+    keys(cx, "cmd-w");
     assert_eq!(tail(&ws, &c, cx), vec![0]);
 }
 
@@ -677,8 +641,7 @@ fn moving_pane_focus_ends_the_edit_it_leaves(cx: &mut TestAppContext) {
 fn panes_fit_a_scroller_narrower_than_a_pane(cx: &mut TestAppContext) {
     let (_app, ws, cx, c) = setup(cx, ViewMode::Panes);
     cx.simulate_resize(size(px(960.), px(800.)));
-    cx.simulate_keystrokes("cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-\\");
     assert!(cx.debug_bounds("right-sidebar").is_some());
     for p in &c.pages[..3] {
         open(&ws, p, cx);
@@ -738,8 +701,7 @@ fn a_merge_onto_an_open_page_leaves_one_entry(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("cmd-a");
     cx.simulate_input("Alpha");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(tail(&ws, &c, cx), vec![1], "one Alpha, not two");
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 1);
 }
@@ -752,18 +714,14 @@ fn the_graph_panel_follows_pane_focus(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1800.), px(900.)));
     open(&ws, &c.pages[0], cx);
     open(&ws, &c.pages[1], cx);
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
-    let local = cx.debug_bounds("graph-local").expect("Around this page");
-    cx.simulate_click(local.center(), Modifiers::default());
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-g");
+    click(cx, "graph-local");
     let panel = ws.update(cx, |w, _| w.graph_panel()).expect("panel open");
     assert_eq!(
         panel.update(cx, |g, _| g.origin()),
         Some(c.pages[1].clone())
     );
-    cx.simulate_keystrokes("alt-left");
-    cx.run_until_parked();
+    keys(cx, "alt-left");
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 1);
     assert_eq!(
         panel.update(cx, |g, _| g.origin()),

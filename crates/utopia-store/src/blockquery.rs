@@ -132,9 +132,7 @@ fn fetch(conn: &Connection, ids: &[String]) -> Result<HashMap<String, Row>> {
 }
 
 fn strings(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Set> {
-    let mut stmt = conn.prepare_cached(sql)?;
-    let rows = stmt.query_map(p, |r| r.get::<_, String>(0))?;
-    Ok(rows.collect::<rusqlite::Result<Set>>()?)
+    crate::collect_rows(&mut *conn.prepare_cached(sql)?, p, |r| r.get(0))
 }
 
 /// Blocks referencing any of `pages` (by id or unresolved title key), on those pages,

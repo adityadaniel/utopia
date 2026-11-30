@@ -11,91 +11,27 @@
 //! Every child names its graph with `--graph` (or `UTOPIA_GRAPH` for `capture`), so nothing
 //! can fall back to the user's own graph or config directory.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+mod support;
+
+use std::path::Path;
+use std::process::Output;
 
 use serde_json::Value;
 use utopia_store::{OwnerLock, Store};
 use utopia_sync::setup::{Mode, Preferences};
+
+use support::{hits, RelayScratch};
 
 const TOKEN: &str = "headless-relay-token-314159";
 const PASSPHRASE: &str = "headless-e2e-passphrase-271828";
 const GRAPH_ID: &str = "headless-graph";
 const ALREADY_OPEN: &str = "This graph is already open in Utopia";
 
-struct Scratch {
-    /// Served before the graphs so it stops before the temp directory is removed.
-    _relay: utopia_syncd::lan::LanRelay,
-    url: String,
-    root: PathBuf,
-    _dir: tempfile::TempDir,
-}
+type Scratch = RelayScratch;
 
-impl Scratch {
+impl RelayScratch {
     fn new() -> Self {
-        // Inside `target/`, like every scratch process in this repository, and unique per
-        // test so two tests can run at once.
-        let dir = tempfile::Builder::new()
-            .prefix("utopia-headless-sync-")
-            .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-            .unwrap();
-        let root = dir.path().to_path_buf();
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        let relay = utopia_syncd::lan::serve_lan(
-            &root.join("relay.db"),
-            "127.0.0.1:0",
-            GRAPH_ID,
-            utopia_syncd::Config {
-                tokens: vec![TOKEN.into()],
-                ..Default::default()
-            },
-            false,
-        )
-        .unwrap();
-        let url = format!("http://{}", relay.addr);
-        Self {
-            _relay: relay,
-            url,
-            root,
-            _dir: dir,
-        }
-    }
-
-    fn config(&self) -> PathBuf {
-        self.root.join("config")
-    }
-
-    fn graph(&self, name: &str) -> PathBuf {
-        self.root.join(format!("{name}.utopia"))
-    }
-
-    /// The per-graph settings file (`<config>/sync/<graph key>.json`).
-    fn settings_file(&self, graph: &Path) -> PathBuf {
-        self.config()
-            .join("sync")
-            .join(format!("{}.json", utopia_store::graph_key(graph)))
-    }
-
-    /// The binary, confined to this scratch directory, with credentials from the
-    /// environment (so no Keychain item is read or written).
-    fn utopia(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_utopia"));
-        cmd.env("UTOPIA_CONFIG_DIR", self.config())
-            .env("HOME", self.root.join("home"))
-            .env("UTOPIA_SYNC_TOKEN", TOKEN)
-            .env("UTOPIA_SYNC_PASSPHRASE", PASSPHRASE)
-            .env_remove("UTOPIA_GRAPH")
-            .env_remove("UTOPIA_API")
-            .env_remove("UTOPIA_DB_PASSPHRASE")
-            .env_remove("UTOPIA_SHOT_SCRIPT")
-            .env_remove("UTOPIA_SYNC_URL")
-            .env_remove("UTOPIA_SYNC_FOLDER")
-            .env_remove("UTOPIA_SYNC_GRAPH")
-            .env_remove("UTOPIA_LAN_SERVE")
-            .env_remove("UTOPIA_SYNC_KEYCHAIN_PREFIX")
-            .stdin(std::process::Stdio::null());
-        cmd
+        Self::start("utopia-headless-sync-", GRAPH_ID, TOKEN, Some(PASSPHRASE))
     }
 
     fn setup(&self, graph: &Path, extra: &[&str]) -> Output {
@@ -115,71 +51,35 @@ impl Scratch {
             .unwrap()
     }
 
-    fn sync(&self, graph: &Path) -> Output {
-        self.utopia()
-            .args(["sync", "--graph"])
+    fn json_of(&self, args: &[&str], graph: &Path, what: &str) -> (Output, Value) {
+        let out = self
+            .utopia()
+            .args(args)
             .arg(graph)
+            .arg("--json")
             .output()
-            .unwrap()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        let value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+            panic!(
+                "{what} --json must print one object (stderr: {}): {stdout} ({e})",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        (out, value)
     }
 
     fn sync_json(&self, graph: &Path) -> (Output, Value) {
-        let out = self
-            .utopia()
-            .args(["sync", "--graph"])
-            .arg(graph)
-            .arg("--json")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-        let value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
-            panic!(
-                "sync --json must print one object (stderr: {}): {stdout} ({e})",
-                String::from_utf8_lossy(&out.stderr)
-            )
-        });
-        (out, value)
+        self.json_of(&["sync", "--graph"], graph, "sync")
     }
 
     fn status_json(&self, graph: &Path) -> (Output, Value) {
-        let out = self
-            .utopia()
-            .args(["sync", "status", "--graph"])
-            .arg(graph)
-            .arg("--json")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-        let value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
-            panic!(
-                "sync status --json must print one object (stderr: {}): {stdout} ({e})",
-                String::from_utf8_lossy(&out.stderr)
-            )
-        });
-        (out, value)
+        self.json_of(&["sync", "status", "--graph"], graph, "sync status")
     }
 
-    /// The settings the app's loader reads back.
     fn preferences(&self, graph: &Path) -> (Preferences, Option<String>) {
         Preferences::load(&self.settings_file(graph))
     }
-
-    /// Seed a page with one block, the way a user's edit (or `utopia capture`) would.
-    fn seed(&self, graph: &Path, page: &str, text: &str) {
-        let mut store = Store::open(graph).unwrap();
-        let id = store.create_page(page).unwrap();
-        let block = store.ensure_first_block(&id).unwrap();
-        store.set_block_text(&id, &block, text, None, None).unwrap();
-        store.commit_block(&id, &block).unwrap();
-    }
-}
-
-fn hits(graph: &Path, word: &str) -> usize {
-    Store::open(graph)
-        .unwrap()
-        .search_blocks(word, 10)
-        .unwrap()
-        .len()
 }
 
 fn stderr(out: &Output) -> String {

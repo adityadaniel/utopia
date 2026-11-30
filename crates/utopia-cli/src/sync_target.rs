@@ -6,10 +6,16 @@ use std::path::Path;
 
 use utopia_store::Destination;
 use utopia_sync::runner::{BoxTransport, SyncConfig, SyncTarget};
+use utopia_sync::setup::probe::{probe, Probe};
+use utopia_sync::setup::verified_target::{VerifiedTarget, UNREADABLE};
 use utopia_sync::setup::{Environment, Mode, Preferences};
 
 /// How a Nearby client finds its host (§12.7): mDNS on the local network.
 pub type Discover = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+pub fn lan_discovery(graph: &str) -> Option<String> {
+    utopia_syncd::lan::discover(graph, std::time::Duration::from_secs(5))
+}
 
 /// The one failure a continuous run retries instead of exiting: a Nearby client whose host
 /// is asleep or off the network. It is a plain sentence because that is what the window
@@ -114,6 +120,18 @@ pub fn resolve(
 pub fn transport(cfg: &SyncConfig, client_id: &str) -> Result<BoxTransport, String> {
     utopia_sync::runner::build_transport(cfg, client_id)
         .map_err(|_| "Could not open the sync transport.".into())
+}
+
+pub fn connect(
+    cfg: &SyncConfig,
+    client_id: &str,
+) -> Result<(VerifiedTarget<BoxTransport>, Probe), String> {
+    let mut transport = VerifiedTarget::new(transport(cfg, client_id)?);
+    let connected = probe(&mut transport);
+    if transport.unreadable {
+        return Err(UNREADABLE.into());
+    }
+    Ok((transport, connected))
 }
 
 /// The destination this run publishes to (§12.7): the transport's stable address plus the

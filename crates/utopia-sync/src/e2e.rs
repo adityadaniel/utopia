@@ -96,10 +96,6 @@ impl<T: Transport> Encrypted<T> {
             graph: graph.into(),
         }
     }
-
-    pub fn inner_mut(&mut self) -> &mut T {
-        &mut self.inner
-    }
 }
 
 impl<T: Transport> Transport for Encrypted<T> {

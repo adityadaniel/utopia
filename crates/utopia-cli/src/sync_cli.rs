@@ -15,15 +15,15 @@
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 use utopia_core::PageId;
 use utopia_store::{OwnerLock, Store};
 use utopia_sync::runner::{exchange_owned, BoxTransport, SyncRunner as SyncRound};
-use utopia_sync::setup::probe::{probe, Connection};
-use utopia_sync::setup::verified_target::{VerifiedTarget, UNREADABLE};
+use utopia_sync::setup::probe::Connection;
+use utopia_sync::setup::verified_target::VerifiedTarget;
 use utopia_sync::setup::{
     may_freeze_key, save_secrets, verify_passphrase, Environment, Keychain, Mode, Preferences,
     Secrets, PASSPHRASE_SERVICE, TOKEN_SERVICE,
@@ -190,6 +190,21 @@ pub fn run(args: &[String]) -> Result<i32> {
     }
 }
 
+const FLAGS: [&str; 12] = [
+    "--graph",
+    "--json",
+    "--mode",
+    "--url",
+    "--folder",
+    "--graph-id",
+    "--token-stdin",
+    "--passphrase-stdin",
+    "--off",
+    "--continuous",
+    "--page",
+    "--deep",
+];
+
 /// Every option the four forms take; a form rejects the ones it does not use rather than
 /// silently ignoring them.
 #[derive(Default)]
@@ -236,44 +251,25 @@ impl Options {
     /// The flags this invocation supplied. `ensure_only` compares them with the ones a form
     /// takes, so a flag cannot be parsed and then silently ignored.
     fn given(&self) -> Vec<&'static str> {
-        let mut given = Vec::new();
-        if self.graph.is_some() {
-            given.push("--graph");
-        }
-        if self.json {
-            given.push("--json");
-        }
-        if self.mode.is_some() {
-            given.push("--mode");
-        }
-        if self.url.is_some() {
-            given.push("--url");
-        }
-        if self.folder.is_some() {
-            given.push("--folder");
-        }
-        if self.graph_id.is_some() {
-            given.push("--graph-id");
-        }
-        if self.token_stdin {
-            given.push("--token-stdin");
-        }
-        if self.passphrase_stdin {
-            given.push("--passphrase-stdin");
-        }
-        if self.off {
-            given.push("--off");
-        }
-        if self.continuous {
-            given.push("--continuous");
-        }
-        if self.page.is_some() {
-            given.push("--page");
-        }
-        if self.deep {
-            given.push("--deep");
-        }
-        given
+        let set = [
+            self.graph.is_some(),
+            self.json,
+            self.mode.is_some(),
+            self.url.is_some(),
+            self.folder.is_some(),
+            self.graph_id.is_some(),
+            self.token_stdin,
+            self.passphrase_stdin,
+            self.off,
+            self.continuous,
+            self.page.is_some(),
+            self.deep,
+        ];
+        FLAGS
+            .into_iter()
+            .zip(set)
+            .filter_map(|(flag, given)| given.then_some(flag))
+            .collect()
     }
 
     /// Refuse an option the selected form does not take. Runs before the graph is opened:
@@ -558,10 +554,6 @@ fn owner_or_exit(graph: &Path, json: bool) -> Result<std::result::Result<OwnerLo
     }
 }
 
-fn lan_discovery() -> impl Fn(&str) -> Option<String> {
-    |graph| utopia_syncd::lan::discover(graph, Duration::from_secs(5))
-}
-
 /// `utopia sync setup` and `utopia sync config`: resolve the target once, apply the same
 /// E2E rules as the app, and write the destination, the frozen id and the settings in the
 /// app's order (destination first, settings last).
@@ -615,7 +607,6 @@ fn apply_command(options: &Options, config_dir: &Path, setup: bool) -> Result<i3
         format!("Sync is Off for {}.", graph.display())
     } else {
         let secrets = keychain();
-        let discover = lan_discovery();
         save_and_apply(
             &graph,
             config_dir,
@@ -626,7 +617,7 @@ fn apply_command(options: &Options, config_dir: &Path, setup: bool) -> Result<i3
                 typed: &typed,
                 secrets: &secrets,
                 env: &env,
-                discover: &discover,
+                discover: &sync_target::lan_discovery,
             },
         )?
     };
@@ -692,16 +683,11 @@ fn save_and_apply(graph: &Path, config_dir: &Path, run: Save<'_>) -> Result<Stri
     };
     let sync_target::Target { config, lan } = target;
     let engine = SyncEngine::new(&store)?;
-    let mut transport = VerifiedTarget::new(
-        sync_target::transport(&config, engine.client_id()).map_err(anyhow::Error::msg)?,
-    );
     // Learn the relay's identity and whether it holds payloads before choosing a
     // destination; an unreachable target still lets setup save (offline-first), except for
     // a first E2E passphrase, which needs a target that was read (§12.6).
-    let connected = probe(&mut transport);
-    if transport.unreadable {
-        bail!("{UNREADABLE}");
-    }
+    let (transport, connected) =
+        sync_target::connect(&config, engine.client_id()).map_err(anyhow::Error::msg)?;
     if config.passphrase.is_some()
         && marker.is_none()
         && connected.connection() != Connection::Reachable
@@ -748,6 +734,48 @@ struct Prepared {
     engine: SyncEngine,
 }
 
+struct Resolved {
+    id: String,
+    marker: Option<String>,
+    key_check: Option<String>,
+    target: sync_target::Target,
+}
+
+fn resolve_run(
+    store: &Store,
+    graph: &Path,
+    config_dir: &Path,
+    env: &Environment,
+    preferences: &Preferences,
+) -> Result<Resolved> {
+    let file = crate::paths::sync_config(config_dir, graph);
+    let id = graph_id(store, graph, env)?;
+    let secrets = keychain();
+    let (token, passphrase) = credentials(env, &secrets, &id).map_err(anyhow::Error::msg)?;
+    let marker = store.sync_get("setup_e2e_check")?;
+    let key_check = verify_passphrase(passphrase.as_deref(), &id, marker.as_deref())
+        .map_err(anyhow::Error::msg)?;
+    let Some(target) = sync_target::resolve(
+        preferences,
+        env,
+        &id,
+        sync_target::Credentials { token, passphrase },
+        &file,
+        None,
+        &sync_target::lan_discovery,
+    )
+    .map_err(anyhow::Error::msg)?
+    else {
+        bail!("Sync is Off: choose a transport with `utopia sync setup`.");
+    };
+    Ok(Resolved {
+        id,
+        marker,
+        key_check,
+        target,
+    })
+}
+
 /// Resolve this run's target exactly as the app launches sync: credentials from the
 /// environment or the Keychain, the frozen graph id, the E2E marker, a target that was read
 /// before anything is pushed, and the destination record. One-shot `utopia sync` and the
@@ -760,36 +788,15 @@ fn prepare_transport(
     env: &Environment,
     preferences: &Preferences,
 ) -> Result<Prepared> {
-    let file = crate::paths::sync_config(config_dir, graph);
-    let id = graph_id(store, graph, env)?;
-    let secrets = keychain();
-    let (token, passphrase) = credentials(env, &secrets, &id).map_err(anyhow::Error::msg)?;
-    let marker = store.sync_get("setup_e2e_check")?;
-    let key_check = verify_passphrase(passphrase.as_deref(), &id, marker.as_deref())
-        .map_err(anyhow::Error::msg)?;
-    let discover = lan_discovery();
-    let Some(target) = sync_target::resolve(
-        preferences,
-        env,
-        &id,
-        sync_target::Credentials { token, passphrase },
-        &file,
-        None,
-        &discover,
-    )
-    .map_err(anyhow::Error::msg)?
-    else {
-        bail!("Sync is Off: choose a transport with `utopia sync setup`.");
-    };
-    let sync_target::Target { config, lan } = target;
+    let Resolved {
+        id,
+        marker,
+        key_check,
+        target: sync_target::Target { config, lan },
+    } = resolve_run(store, graph, config_dir, env, preferences)?;
     let engine = SyncEngine::new(store)?;
-    let mut transport = VerifiedTarget::new(
-        sync_target::transport(&config, engine.client_id()).map_err(anyhow::Error::msg)?,
-    );
-    let connected = probe(&mut transport);
-    if transport.unreadable {
-        bail!("{UNREADABLE}");
-    }
+    let (transport, connected) =
+        sync_target::connect(&config, engine.client_id()).map_err(anyhow::Error::msg)?;
     // A launch that reached the target freezes what now names synced data: the id and,
     // once a payload proved the key, the E2E marker. Both are the app's launch rules.
     store.sync_set("setup_graph", &id)?;
@@ -809,6 +816,27 @@ fn prepare_transport(
     })
 }
 
+fn run_preferences(
+    config_dir: &Path,
+    graph: &Path,
+    env: &Environment,
+) -> Result<(Preferences, Option<String>)> {
+    let (saved, notice) = Preferences::load(&crate::paths::sync_config(config_dir, graph));
+    let preferences = env.apply(&saved);
+    preferences.validate().map_err(anyhow::Error::msg)?;
+    Ok((preferences, notice))
+}
+
+fn off_message(notice: Option<String>, graph: &Path) -> String {
+    notice.unwrap_or_else(|| {
+        format!(
+            "Sync is Off for {}; run `utopia sync setup --graph {} …` first.",
+            graph.display(),
+            graph.display()
+        )
+    })
+}
+
 /// `utopia sync`: one run to completion, then exit.
 fn one_shot(options: &Options, config_dir: &Path) -> Result<i32> {
     let graph = options.graph()?.to_path_buf();
@@ -825,21 +853,12 @@ fn one_shot(options: &Options, config_dir: &Path) -> Result<i32> {
     };
     let mut store = crate::cli::open_store(&graph)?;
     let env = Environment::read(|key| std::env::var(key).ok());
-    let file = crate::paths::sync_config(config_dir, &graph);
-    let (saved, notice) = Preferences::load(&file);
-    let preferences = env.apply(&saved);
     // §15.6: an environment override is a target too. Validate it exactly like a saved one
     // before it can be printed, used for a transport, or written into the graph's
     // destination record, so a URL with credentials never gets that far.
-    preferences.validate().map_err(anyhow::Error::msg)?;
+    let (preferences, notice) = run_preferences(config_dir, &graph, &env)?;
     if preferences.mode == Mode::Off {
-        let message = notice.unwrap_or_else(|| {
-            format!(
-                "Sync is Off for {}; run `utopia sync setup --graph {} …` first.",
-                graph.display(),
-                graph.display()
-            )
-        });
+        let message = off_message(notice, &graph);
         if options.json {
             emit(&json!({
                 "version": 1,
@@ -967,10 +986,7 @@ fn inspect_command(options: &Options, config_dir: &Path) -> Result<i32> {
     }
     let mut store = crate::cli::open_store(&graph)?;
     let env = Environment::read(|key| std::env::var(key).ok());
-    let file = crate::paths::sync_config(config_dir, &graph);
-    let (saved, _) = Preferences::load(&file);
-    let preferences = env.apply(&saved);
-    preferences.validate().map_err(anyhow::Error::msg)?;
+    let (preferences, _) = run_preferences(config_dir, &graph, &env)?;
     if preferences.mode == Mode::Off {
         eprintln!(
             "Sync is Off for {}: there is no destination to compare with.",
@@ -978,26 +994,11 @@ fn inspect_command(options: &Options, config_dir: &Path) -> Result<i32> {
         );
         return Ok(EXIT_OFF);
     }
-    let id = graph_id(&store, &graph, &env)?;
-    let secrets = keychain();
-    let (token, passphrase) = credentials(&env, &secrets, &id).map_err(anyhow::Error::msg)?;
-    let marker = store.sync_get("setup_e2e_check")?;
-    verify_passphrase(passphrase.as_deref(), &id, marker.as_deref()).map_err(anyhow::Error::msg)?;
-    let discover = lan_discovery();
-    let Some(target) = sync_target::resolve(
-        &preferences,
-        &env,
-        &id,
-        sync_target::Credentials { token, passphrase },
-        &file,
-        None,
-        &discover,
-    )
-    .map_err(anyhow::Error::msg)?
-    else {
-        bail!("Sync is Off: choose a transport with `utopia sync setup`.");
-    };
-    let sync_target::Target { config, lan } = target;
+    let Resolved {
+        id,
+        target: sync_target::Target { config, lan },
+        ..
+    } = resolve_run(&store, &graph, config_dir, &env, &preferences)?;
     let client = store
         .sync_get("client_id")?
         .unwrap_or_else(|| "inspect".into());
@@ -1223,7 +1224,7 @@ fn status(options: &Options, config_dir: &Path) -> Result<i32> {
         println!(
             "last sync: {}",
             match last {
-                Some(at) => ago(at, now_ms()),
+                Some(at) => ago(at, utopia_core::now_ms()),
                 None => "never".into(),
             }
         );
@@ -1324,12 +1325,6 @@ fn blocked_json(pages: &[utopia_store::WaitingPage]) -> serde_json::Value {
 fn emit(value: &serde_json::Value) -> Result<()> {
     println!("{}", serde_json::to_string(value)?);
     Ok(())
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 fn ago(at_ms: i64, now_ms: i64) -> String {
@@ -1521,19 +1516,9 @@ pub fn continuous(graph: &Path, config_dir: &Path, addr: &str) -> Result<i32> {
     };
     let mut store = crate::cli::open_store(graph)?;
     let env = Environment::read(|key| std::env::var(key).ok());
-    let file = crate::paths::sync_config(config_dir, graph);
-    let (saved, notice) = Preferences::load(&file);
-    let preferences = env.apply(&saved);
-    preferences.validate().map_err(anyhow::Error::msg)?;
+    let (preferences, notice) = run_preferences(config_dir, graph, &env)?;
     if preferences.mode == Mode::Off {
-        let message = notice.unwrap_or_else(|| {
-            format!(
-                "Sync is Off for {}; run `utopia sync setup --graph {} …` first.",
-                graph.display(),
-                graph.display()
-            )
-        });
-        eprintln!("{message}");
+        eprintln!("{}", off_message(notice, graph));
         return Ok(EXIT_OFF);
     }
     let level = crate::api_launch::load_access(config_dir, graph).level;

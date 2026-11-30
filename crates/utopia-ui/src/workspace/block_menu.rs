@@ -5,7 +5,6 @@ use gpui::{
 use utopia_core::{BlockId, BlockKind, PageId};
 use utopia_store::Store;
 
-use crate::app_state::Changed;
 use crate::editor::write_block_reference;
 use crate::icons::{icon, Icon, ICON_SIZE};
 use crate::theme::{menu_divider, page_menu_surface, quiet_control, Theme, MENU_OFFSET};
@@ -14,12 +13,12 @@ use super::{MainContent, ViewMode, Workspace};
 
 #[derive(Clone, PartialEq)]
 pub(super) struct BlockMenu {
-    source: EntityId,
-    page: PageId,
+    pub(super) source: EntityId,
+    pub(super) page: PageId,
     block: BlockId,
     kind: BlockKind,
     position: Point<Pixels>,
-    opened_version: u64,
+    pub(super) opened_version: u64,
 }
 
 impl Workspace {
@@ -66,35 +65,16 @@ impl Workspace {
         }
     }
 
-    pub(super) fn close_block_menu_for_view(&mut self, source: EntityId, cx: &mut Context<Self>) {
-        if self
-            .block_menu
-            .as_ref()
-            .is_some_and(|menu| menu.source == source)
-        {
-            self.close_block_menu(cx);
-        }
-    }
-
-    pub(super) fn close_block_menu_for_replacement(
+    pub(super) fn close_block_menu_if(
         &mut self,
-        page: &PageId,
+        close: impl FnOnce(&Self, &BlockMenu) -> bool,
         cx: &mut Context<Self>,
     ) {
         if self
             .block_menu
             .as_ref()
-            .is_some_and(|menu| &menu.page == page)
+            .is_some_and(|menu| close(self, menu))
         {
-            self.close_block_menu(cx);
-        }
-    }
-
-    pub(super) fn close_block_menu_on_change(&mut self, change: &Changed, cx: &mut Context<Self>) {
-        if self.block_menu.as_ref().is_some_and(|menu| {
-            change.version > menu.opened_version
-                && (change.pages.is_empty() || change.pages.contains(&menu.page))
-        }) {
             self.close_block_menu(cx);
         }
     }
@@ -131,13 +111,10 @@ impl Workspace {
     }
 
     pub(super) fn close_hidden_block_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self
-            .block_menu
-            .as_ref()
-            .is_some_and(|menu| !self.block_menu_source_visible(menu.source, window))
-        {
-            self.close_block_menu(cx);
-        }
+        self.close_block_menu_if(
+            |this, menu| !this.block_menu_source_visible(menu.source, window),
+            cx,
+        );
     }
 
     fn take_block_menu(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<BlockMenu> {

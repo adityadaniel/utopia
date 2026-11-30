@@ -75,6 +75,14 @@ impl Rendered {
         }
     }
 
+    pub fn link_text(&self, tag_bg: Hsla) -> (LinkText, TextLayout) {
+        let styled = StyledText::new(self.text.clone()).with_highlights(self.highlights.clone());
+        let layout = styled.layout().clone();
+        let links = self.links.iter().map(|(r, _)| r.clone()).collect();
+        let text = LinkText::new(styled, links).with_chips(self.chips.clone(), tag_bg);
+        (text, layout)
+    }
+
     pub fn link_at(&self, ix: usize) -> Option<&LinkTarget> {
         self.links
             .iter()
@@ -233,19 +241,19 @@ impl Builder<'_> {
                     self.span_atom(r, source);
                 }
                 Inline::PageRef { title, .. } => {
-                    if self.is_self(title) {
-                        // DESIGN.md §3.7: the current page's name inside one of its own
-                        // references is bold ink text, not a link to where you already are.
-                        let mut st = self.style(m);
+                    // DESIGN.md §3.7: the current page's name inside one of its own
+                    // references is bold ink text, not a link to where you already are.
+                    let own = self.is_self(title);
+                    let mut st = self.style(m);
+                    if own {
                         st.color = Some(self.theme.ink);
                         st.font_weight = Some(FontWeight::BOLD);
-                        let r = self.push(title, st);
-                        self.span_atom(r, source);
                     } else {
-                        let mut st = self.style(m);
                         st.color = Some(self.theme.link);
-                        let r = self.push(title, st);
-                        self.span_atom(r.clone(), source);
+                    }
+                    let r = self.push(title, st);
+                    self.span_atom(r.clone(), source);
+                    if !own {
                         self.links.push((r, LinkTarget::Page(title.clone())));
                     }
                 }
@@ -737,25 +745,13 @@ fn chip_padding(
 }
 
 fn prev_char_boundary(text: &str, i: usize) -> Option<usize> {
-    if i == 0 {
-        return None;
-    }
-    let mut p = i - 1;
-    while p > 0 && !text.is_char_boundary(p) {
-        p -= 1;
-    }
-    Some(p)
+    let c = text.get(..i)?.chars().next_back()?;
+    Some(i - c.len_utf8())
 }
 
 fn next_char_boundary(text: &str, i: usize) -> Option<usize> {
-    if i >= text.len() {
-        return None;
-    }
-    let mut p = i + 1;
-    while p < text.len() && !text.is_char_boundary(p) {
-        p += 1;
-    }
-    Some(p)
+    let c = text.get(i..)?.chars().next()?;
+    Some(i + c.len_utf8())
 }
 
 /// The boxes a run of text covers: one per visual line it touches.

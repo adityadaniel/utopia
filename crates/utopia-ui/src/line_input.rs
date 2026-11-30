@@ -54,9 +54,29 @@ impl FieldHost for LineInput {
     fn focus_handle_ref(&self) -> &FocusHandle {
         &self.focus
     }
+
+    fn after_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.field.composing() {
+            return;
+        }
+        // The composition ended on the text it started from, so it was cancelled and the
+        // committed text is unchanged. Cancelling must preserve the previous dirty state:
+        // a secret submitted before it is still the submitted value, not a new edit.
+        let cancelled = self.field.composition_base() == Some(self.field.text.as_str());
+        if let Some(text) = self.pending_fill.take() {
+            if cancelled && !self.user_edited {
+                self.write_fill(&text, cx);
+                return;
+            }
+        }
+        if !cancelled {
+            self.user_edited = true;
+        }
+        cx.emit(LineInputEvent::Changed(self.field.text.clone()));
+    }
 }
 
-crate::impl_field_input_handler!(LineInput, LineInput::after_edit);
+crate::impl_field_input_handler!(LineInput);
 
 impl LineInput {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
@@ -138,26 +158,6 @@ impl LineInput {
         window.focus(&self.focus);
     }
 
-    fn after_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.field.composing() {
-            return;
-        }
-        // The composition ended on the text it started from, so it was cancelled and the
-        // committed text is unchanged. Cancelling must preserve the previous dirty state:
-        // a secret submitted before it is still the submitted value, not a new edit.
-        let cancelled = self.field.composition_base() == Some(self.field.text.as_str());
-        if let Some(text) = self.pending_fill.take() {
-            if cancelled && !self.user_edited {
-                self.write_fill(&text, cx);
-                return;
-            }
-        }
-        if !cancelled {
-            self.user_edited = true;
-        }
-        cx.emit(LineInputEvent::Changed(self.field.text.clone()));
-    }
-
     fn edit(
         &mut self,
         range: std::ops::Range<usize>,
@@ -170,7 +170,7 @@ impl LineInput {
         cx.notify();
     }
 
-    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+    fn backspace<A>(&mut self, _: &A, window: &mut Window, cx: &mut Context<Self>) {
         // §13.5: the input method owns the buffer while it composes.
         if self.field.composing() {
             return;
@@ -183,7 +183,7 @@ impl LineInput {
         self.edit(sel, "", window, cx);
     }
 
-    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete<A>(&mut self, _: &A, window: &mut Window, cx: &mut Context<Self>) {
         // §13.5: see `backspace`.
         if self.field.composing() {
             return;
@@ -196,22 +196,14 @@ impl LineInput {
         self.edit(sel, "", window, cx);
     }
 
-    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
-        let to = if self.field.sel.is_empty() {
-            self.field.prev_boundary()
-        } else {
-            self.field.sel.start
-        };
+    fn left<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
+        let to = self.field.step_target(true);
         self.field.move_to(to);
         cx.notify();
     }
 
-    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
-        let to = if self.field.sel.is_empty() {
-            self.field.next_boundary()
-        } else {
-            self.field.sel.end
-        };
+    fn right<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
+        let to = self.field.step_target(false);
         self.field.move_to(to);
         cx.notify();
     }
@@ -235,50 +227,27 @@ impl LineInput {
         cx.notify();
     }
 
-    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+    fn home<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         self.field.move_to(0);
         cx.notify();
     }
 
-    fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        let len = self.field.text.len();
-        self.field.move_to(len);
-        cx.notify();
-    }
-
-    fn line_start(&mut self, _: &LineStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.field.move_to(0);
-        cx.notify();
-    }
-
-    fn line_end(&mut self, _: &LineEnd, _: &mut Window, cx: &mut Context<Self>) {
+    fn end<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         let len = self.field.text.len();
         self.field.move_to(len);
         cx.notify();
     }
 
     fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        let to = utopia_core::text::prev_word_start(&self.field.text, self.move_origin(true));
+        let to = utopia_core::text::prev_word_start(&self.field.text, self.field.move_origin(true));
         self.field.move_to(to);
         cx.notify();
     }
 
     fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        let to = utopia_core::text::next_word_end(&self.field.text, self.move_origin(false));
+        let to = utopia_core::text::next_word_end(&self.field.text, self.field.move_origin(false));
         self.field.move_to(to);
         cx.notify();
-    }
-
-    /// Where a plain move starts from, macOS style: with a selection it collapses to the
-    /// edge the move heads towards instead of travelling from the far end (§9.1).
-    fn move_origin(&self, leftward: bool) -> usize {
-        if self.field.sel.is_empty() {
-            self.field.cursor()
-        } else if leftward {
-            self.field.sel.start
-        } else {
-            self.field.sel.end
-        }
     }
 
     fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
@@ -295,19 +264,11 @@ impl LineInput {
 
     /// The whole text is one line here, so Cmd+Shift+Left / Shift+Home extend the
     /// selection to the start of the field and Cmd+Shift+Right / Shift+End to its end.
-    fn select_line_start(&mut self, _: &SelectLineStart, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_line_start<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         self.select_to_edge(false, cx);
     }
 
-    fn select_line_end(&mut self, _: &SelectLineEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to_edge(true, cx);
-    }
-
-    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to_edge(false, cx);
-    }
-
-    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_line_end<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         self.select_to_edge(true, cx);
     }
 
@@ -345,13 +306,10 @@ impl LineInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sel = self.field.sel.clone();
-        let range = if sel.is_empty() {
-            let c = self.field.cursor();
-            utopia_core::text::prev_word_start(&self.field.text, c)..c
-        } else {
-            sel
-        };
+        let text = &self.field.text;
+        let range = self
+            .field
+            .sel_or(|c| utopia_core::text::prev_word_start(text, c)..c);
         self.delete_range(range, window, cx);
     }
 
@@ -362,13 +320,10 @@ impl LineInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sel = self.field.sel.clone();
-        let range = if sel.is_empty() {
-            let c = self.field.cursor();
-            c..utopia_core::text::next_word_end(&self.field.text, c)
-        } else {
-            sel
-        };
+        let text = &self.field.text;
+        let range = self
+            .field
+            .sel_or(|c| c..utopia_core::text::next_word_end(text, c));
         self.delete_range(range, window, cx);
     }
 
@@ -380,59 +335,8 @@ impl LineInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sel = self.field.sel.clone();
-        let range = if sel.is_empty() {
-            0..self.field.cursor()
-        } else {
-            sel
-        };
+        let range = self.field.sel_or(|c| 0..c);
         self.delete_range(range, window, cx);
-    }
-
-    fn emacs_start_of_line(
-        &mut self,
-        _: &EmacsStartOfLine,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.field.move_to(0);
-        cx.notify();
-    }
-
-    fn emacs_end_of_line(&mut self, _: &EmacsEndOfLine, _: &mut Window, cx: &mut Context<Self>) {
-        let len = self.field.text.len();
-        self.field.move_to(len);
-        cx.notify();
-    }
-
-    fn emacs_back_char(&mut self, _: &EmacsBackChar, _: &mut Window, cx: &mut Context<Self>) {
-        let to = if self.field.sel.is_empty() {
-            self.field.prev_boundary()
-        } else {
-            self.field.sel.start
-        };
-        self.field.move_to(to);
-        cx.notify();
-    }
-
-    fn emacs_forward_char(&mut self, _: &EmacsForwardChar, _: &mut Window, cx: &mut Context<Self>) {
-        let to = if self.field.sel.is_empty() {
-            self.field.next_boundary()
-        } else {
-            self.field.sel.end
-        };
-        self.field.move_to(to);
-        cx.notify();
-    }
-
-    /// Ctrl+P / Ctrl+N: the input's own up and down, which in the palette and the
-    /// reference menus move through the list.
-    fn emacs_prev_line(&mut self, _: &EmacsPrevLine, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(LineInputEvent::Up);
-    }
-
-    fn emacs_next_line(&mut self, _: &EmacsNextLine, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(LineInputEvent::Down);
     }
 
     /// Ctrl+K: kill from the caret to the end of the text and remember it for Ctrl+Y.
@@ -440,12 +344,8 @@ impl LineInput {
         if self.field.composing() {
             return;
         }
-        let sel = self.field.sel.clone();
-        let range = if sel.is_empty() {
-            self.field.cursor()..self.field.text.len()
-        } else {
-            sel
-        };
+        let len = self.field.text.len();
+        let range = self.field.sel_or(|c| c..len);
         if range.is_empty() {
             return;
         }
@@ -472,19 +372,6 @@ impl LineInput {
         }
         let sel = self.field.sel.clone();
         self.edit(sel, &text.replace('\n', " "), window, cx);
-    }
-
-    fn emacs_delete_char(
-        &mut self,
-        _: &EmacsDeleteChar,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.delete(&Delete, window, cx);
-    }
-
-    fn emacs_backspace(&mut self, _: &EmacsBackspace, window: &mut Window, cx: &mut Context<Self>) {
-        self.backspace(&Backspace, window, cx);
     }
 
     /// Ctrl+T: swap the graphemes around the caret (see [`utopia_core::text::transpose`]).
@@ -530,11 +417,7 @@ impl LineInput {
         cx.emit(LineInputEvent::Submit { alt: false });
     }
 
-    fn submit_alt(&mut self, _: &InsertAbove, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(LineInputEvent::Submit { alt: true });
-    }
-
-    fn submit_shift(&mut self, _: &SoftBreak, _: &mut Window, cx: &mut Context<Self>) {
+    fn submit_alt<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(LineInputEvent::Submit { alt: true });
     }
 
@@ -542,11 +425,11 @@ impl LineInput {
         cx.emit(LineInputEvent::Cancel);
     }
 
-    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+    fn up<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(LineInputEvent::Up);
     }
 
-    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+    fn down<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(LineInputEvent::Down);
     }
 
@@ -616,48 +499,48 @@ impl Render for LineInput {
             .min_h(px(crate::appearance::density(cx).line_height()))
             .overflow_hidden()
             .cursor_text()
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::backspace::<Backspace>))
+            .on_action(cx.listener(Self::delete::<Delete>))
+            .on_action(cx.listener(Self::left::<Left>))
+            .on_action(cx.listener(Self::right::<Right>))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end))
-            .on_action(cx.listener(Self::line_start))
-            .on_action(cx.listener(Self::line_end))
+            .on_action(cx.listener(Self::home::<Home>))
+            .on_action(cx.listener(Self::end::<End>))
+            .on_action(cx.listener(Self::home::<LineStart>))
+            .on_action(cx.listener(Self::end::<LineEnd>))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_word_left))
             .on_action(cx.listener(Self::select_word_right))
-            .on_action(cx.listener(Self::select_line_start))
-            .on_action(cx.listener(Self::select_line_end))
-            .on_action(cx.listener(Self::select_home))
-            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::select_line_start::<SelectLineStart>))
+            .on_action(cx.listener(Self::select_line_end::<SelectLineEnd>))
+            .on_action(cx.listener(Self::select_line_start::<SelectHome>))
+            .on_action(cx.listener(Self::select_line_end::<SelectEnd>))
             .on_action(cx.listener(Self::delete_word_backward))
             .on_action(cx.listener(Self::delete_word_forward))
             .on_action(cx.listener(Self::delete_to_line_start))
-            .on_action(cx.listener(Self::emacs_start_of_line))
-            .on_action(cx.listener(Self::emacs_end_of_line))
-            .on_action(cx.listener(Self::emacs_back_char))
-            .on_action(cx.listener(Self::emacs_forward_char))
-            .on_action(cx.listener(Self::emacs_prev_line))
-            .on_action(cx.listener(Self::emacs_next_line))
+            .on_action(cx.listener(Self::home::<EmacsStartOfLine>))
+            .on_action(cx.listener(Self::end::<EmacsEndOfLine>))
+            .on_action(cx.listener(Self::left::<EmacsBackChar>))
+            .on_action(cx.listener(Self::right::<EmacsForwardChar>))
+            .on_action(cx.listener(Self::up::<EmacsPrevLine>))
+            .on_action(cx.listener(Self::down::<EmacsNextLine>))
             .on_action(cx.listener(Self::emacs_kill_line))
             .on_action(cx.listener(Self::emacs_yank))
-            .on_action(cx.listener(Self::emacs_delete_char))
-            .on_action(cx.listener(Self::emacs_backspace))
+            .on_action(cx.listener(Self::delete::<EmacsDeleteChar>))
+            .on_action(cx.listener(Self::backspace::<EmacsBackspace>))
             .on_action(cx.listener(Self::emacs_transpose))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::submit))
-            .on_action(cx.listener(Self::submit_alt))
-            .on_action(cx.listener(Self::submit_shift))
+            .on_action(cx.listener(Self::submit_alt::<InsertAbove>))
+            .on_action(cx.listener(Self::submit_alt::<SoftBreak>))
             .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(Self::up))
-            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::up::<Up>))
+            .on_action(cx.listener(Self::down::<Down>))
             .on_action(cx.listener(Self::show_character_palette))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))

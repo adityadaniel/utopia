@@ -4,12 +4,11 @@
 //! main area and draws its top bar (the filter lives there).
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 use chrono::NaiveDate;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, MouseButton, StyledText,
-    Subscription, Window,
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, MouseButton, Subscription,
+    Window,
 };
 use utopia_core::{BlockId, BlockKind, PageId};
 use utopia_store::{Task, TaskGroup};
@@ -18,9 +17,9 @@ use crate::app_state::{AppState, IndexUpdated};
 use crate::icons::{icon, Icon};
 use crate::rich::{self, ChipState, LinkTarget};
 use crate::theme::{
-    code_mono, count_chip, label_mono, theme, Theme, CARET_SIZE, CONTENT_MAX_WIDTH, COUNT,
-    PAGE_TITLE, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_PANEL, REF_LABEL, REF_TYPE_PADDING_X, SECTION,
-    SMALL, TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE,
+    count_chip, label_mono, theme, Theme, CARET_SIZE, CONTENT_MAX_WIDTH, COUNT, PAGE_TITLE,
+    RADIUS_CONTROL, RADIUS_PANEL, REF_LABEL, REF_TYPE_PADDING_X, SECTION, SMALL, TODO_GAP,
+    TODO_SIZE,
 };
 
 /// Column padding (DESIGN.md §4.5): tighter than a page, so the list reads as one sheet.
@@ -169,11 +168,6 @@ impl TasksView {
         }
     }
 
-    /// The groups as loaded, for tests.
-    pub fn groups(&self) -> &[TaskGroup] {
-        &self.groups
-    }
-
     fn shows(&self, t: &Task) -> bool {
         match self.filter {
             TaskFilter::Open => !t.checked || self.kept.contains(&t.block),
@@ -203,8 +197,7 @@ impl TasksView {
             let res = app
                 .store
                 .set_block_kind(&page, &block, BlockKind::Todo, checked);
-            app.report(res);
-            app.changed(vec![page.clone()], true, cx);
+            app.commit(res, vec![page.clone()], true, cx);
         });
         cx.notify();
     }
@@ -389,32 +382,16 @@ impl TasksView {
                 chips.get(uid).cloned().unwrap_or(ChipState::Missing)
             }
         });
-        let styled =
-            StyledText::new(rendered.text.clone()).with_highlights(rendered.highlights.clone());
-        let layout = styled.layout().clone();
-        let links: Vec<Range<usize>> = rendered.links.iter().map(|(r, _)| r.clone()).collect();
-        let text_chips = rendered.chips.clone();
+        let (link_text, layout) = rendered.link_text(th.tag_bg);
 
         let (page, block) = (t.page.clone(), t.block.clone());
         let (cpage, cblock) = (t.page.clone(), t.block.clone());
         let checked = t.checked;
         let check_id = id.clone();
-        let checkbox = div()
+        let checkbox = crate::page_view::todo_box(checked, lh, th)
             .id(gpui::ElementId::Name(format!("task-check-{id}").into()))
             .debug_selector(move || format!("task-check-{check_id}"))
             .flex_none()
-            .size(px(TODO_SIZE))
-            .mt(px((lh - TODO_SIZE) / 2.))
-            .rounded(px(RADIUS_CHIP))
-            .border_1()
-            .border_color(if checked { th.link } else { th.line_strong })
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .font_family(code_mono())
-            .text_size(px(TODO_CHECK_SIZE))
-            .when(checked, |d| d.bg(th.link).text_color(th.paper).child("✓"))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&cpage, &cblock, cx)));
 
         let text_id = id.clone();
@@ -423,7 +400,7 @@ impl TasksView {
             .min_w_0()
             .cursor_pointer()
             .when(checked, |d| d.text_color(th.muted).line_through())
-            .child(rich::LinkText::new(styled, links).with_chips(text_chips, th.tag_bg))
+            .child(link_text)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, e: &gpui::MouseDownEvent, _, cx| {

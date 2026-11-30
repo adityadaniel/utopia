@@ -337,14 +337,14 @@ impl Store {
     /// row refreshes ([`Store::refresh_lost_at`]): without that, a lost set larger than the
     /// slots would retry the same head forever and never reach the rest.
     fn revive_lost(&self, slots: usize, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
-        let lost: Vec<String> = {
-            let mut stmt = self.conn.prepare_cached(
+        let lost: Vec<String> = crate::collect_rows(
+            &mut *self.conn.prepare_cached(
                 "SELECT hash FROM attachment WHERE state = 'lost'
                  ORDER BY lost_at, hash LIMIT ?1",
-            )?;
-            let rows = stmt.query_map([slots as i64], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
+            )?,
+            [slots as i64],
+            |r| r.get(0),
+        )?;
         for hash in lost {
             match self.blob(&hash)? {
                 Some(bytes) => {
@@ -508,7 +508,6 @@ impl Store {
         } else {
             format!("{quote} {}", highlight_markup(hash, pdf_page, rects))
         };
-        self.seal_undo();
         let plan = outline::append_block(self.page_state(&page)?, parent.as_ref());
         let block = self
             .execute_plan(&page, plan, None)?

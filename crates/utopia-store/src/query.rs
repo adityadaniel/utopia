@@ -489,64 +489,54 @@ impl Store {
     /// not rows, so a day that was only visited never appears.
     pub fn recent_pages(&self, limit: usize) -> Result<Vec<PageRow>> {
         self.read_barrier()?;
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {PAGE_COLS} FROM page WHERE deleted_at IS NULL
-             ORDER BY updated_at DESC LIMIT ?1"
-        ))?;
-        let rows = stmt
-            .query_map([limit as i64], page_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        crate::collect_rows(
+            &mut self.conn.prepare(&format!(
+                "SELECT {PAGE_COLS} FROM page WHERE deleted_at IS NULL
+                 ORDER BY updated_at DESC LIMIT ?1"
+            ))?,
+            [limit as i64],
+            page_row,
+        )
     }
 
     /// When each live block of a page was made: the day log's time column (ios-prd §4.4).
     pub fn block_times(&self, page: &PageId) -> Result<HashMap<BlockId, i64>> {
         self.read_barrier()?;
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT id, created_at FROM block WHERE page_id=?1")?;
-        let rows = stmt
-            .query_map([page.as_str()], |r| {
-                Ok((BlockId(r.get(0)?), r.get::<_, i64>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows.into_iter().collect())
+        crate::collect_rows(
+            &mut *self
+                .conn
+                .prepare_cached("SELECT id, created_at FROM block WHERE page_id=?1")?,
+            [page.as_str()],
+            |r| Ok((BlockId(r.get(0)?), r.get(1)?)),
+        )
     }
 
     /// The stored resolutions of one block's references, in text order (rule 3): the edges
     /// the projection already made, so a caller draws links without parsing the text.
     pub fn block_ref_spans(&self, block: &BlockId) -> Result<Vec<BlockRefSpan>> {
         self.read_barrier()?;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT dst_kind, dst_page_id, dst_block_id, anchor_start, anchor_end
-               FROM ref WHERE src_block_id=?1 ORDER BY anchor_start",
-        )?;
-        let rows = stmt
-            .query_map([block.as_str()], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, i64>(4)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows
-            .into_iter()
-            .map(|(kind, page, target, start, end)| BlockRefSpan {
-                kind: if kind == "block" {
-                    RefKind::Block
-                } else if kind == "tag" {
-                    RefKind::Tag
-                } else {
-                    RefKind::Page
-                },
-                page: page.map(PageId),
-                block: target.map(BlockId),
-                range: start as usize..end as usize,
-            })
-            .collect())
+        crate::collect_rows(
+            &mut *self.conn.prepare_cached(
+                "SELECT dst_kind, dst_page_id, dst_block_id, anchor_start, anchor_end
+                   FROM ref WHERE src_block_id=?1 ORDER BY anchor_start",
+            )?,
+            [block.as_str()],
+            |r| {
+                let kind: String = r.get(0)?;
+                Ok(BlockRefSpan {
+                    kind: if kind == "block" {
+                        RefKind::Block
+                    } else if kind == "tag" {
+                        RefKind::Tag
+                    } else {
+                        RefKind::Page
+                    },
+                    page: r.get::<_, Option<String>>(1)?.map(PageId),
+                    block: r.get::<_, Option<String>>(2)?.map(BlockId),
+                    range: r.get::<_, i64>(3)? as usize..r.get::<_, i64>(4)? as usize,
+                })
+            },
+        )
     }
 
     pub fn page_row(&self, id: &PageId) -> Result<Option<PageRow>> {
@@ -596,7 +586,6 @@ impl Store {
     }
 
     pub fn block_page(&self, id: &BlockId) -> Result<PageId> {
-        self.read_barrier()?;
         self.block_row(id)?
             .map(|b| b.page_id)
             .ok_or_else(|| StoreError::NotFound(format!("block {id}")))
@@ -605,14 +594,15 @@ impl Store {
     /// Live pages. Normal pages by title; daily pages newest first (FR-1.8).
     pub fn list_pages(&self, include_daily: bool) -> Result<Vec<PageRow>> {
         self.read_barrier()?;
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {PAGE_COLS} FROM page WHERE deleted_at IS NULL
-             ORDER BY kind='daily', CASE WHEN kind='daily' THEN '' ELSE title_key END,
-                      daily_date DESC"
-        ))?;
-        let rows = stmt
-            .query_map([], page_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let rows: Vec<PageRow> = crate::collect_rows(
+            &mut self.conn.prepare(&format!(
+                "SELECT {PAGE_COLS} FROM page WHERE deleted_at IS NULL
+                 ORDER BY kind='daily', CASE WHEN kind='daily' THEN '' ELSE title_key END,
+                          daily_date DESC"
+            ))?,
+            [],
+            page_row,
+        )?;
         Ok(rows
             .into_iter()
             .filter(|p| include_daily || !p.is_daily())
@@ -622,14 +612,14 @@ impl Store {
     /// First `n` live top-level blocks of a page as plain text (previews, peek cards).
     pub fn page_preview(&self, page: &PageId, n: usize) -> Result<Vec<String>> {
         self.read_barrier()?;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT text FROM block WHERE page_id=?1 AND parent_id IS NULL AND deleted_at IS NULL
-             ORDER BY position LIMIT ?2",
-        )?;
-        let rows = stmt
-            .query_map(params![page.as_str(), n as i64], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows.iter().map(|t| plain_text(t)).collect())
+        crate::collect_rows(
+            &mut *self.conn.prepare_cached(
+                "SELECT text FROM block WHERE page_id=?1 AND parent_id IS NULL AND deleted_at IS NULL
+                 ORDER BY position LIMIT ?2",
+            )?,
+            params![page.as_str(), n as i64],
+            |r| Ok(plain_text(&r.get::<_, String>(0)?)),
+        )
     }
 
     /// Pages that exist only because of a `#tag` (SB-2, FR-2.15): no blocks of their own,
@@ -683,19 +673,19 @@ impl Store {
     pub fn journal_pages(&self, limit: usize) -> Result<Vec<PageRow>> {
         self.read_barrier()?;
         let today = utopia_core::date::iso(self.today());
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {PAGE_COLS} FROM page WHERE kind='daily' AND deleted_at IS NULL
-               AND daily_date <= ?1
-               AND (EXISTS(SELECT 1 FROM block b WHERE b.page_id=page.id
-                             AND b.deleted_at IS NULL AND trim(b.text) <> '')
-                    OR EXISTS(SELECT 1 FROM ref r JOIN block b ON b.id=r.src_block_id
-                               WHERE r.dst_page_id=page.id AND b.deleted_at IS NULL))
-             ORDER BY daily_date DESC LIMIT ?2"
-        ))?;
-        let pages = stmt
-            .query_map(params![today, limit as i64], page_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(pages)
+        crate::collect_rows(
+            &mut *self.conn.prepare_cached(&format!(
+                "SELECT {PAGE_COLS} FROM page WHERE kind='daily' AND deleted_at IS NULL
+                   AND daily_date <= ?1
+                   AND (EXISTS(SELECT 1 FROM block b WHERE b.page_id=page.id
+                                 AND b.deleted_at IS NULL AND trim(b.text) <> '')
+                        OR EXISTS(SELECT 1 FROM ref r JOIN block b ON b.id=r.src_block_id
+                                   WHERE r.dst_page_id=page.id AND b.deleted_at IS NULL))
+                 ORDER BY daily_date DESC LIMIT ?2"
+            ))?,
+            params![today, limit as i64],
+            page_row,
+        )
     }
 
     /// Quick jump (Cmd+K): fuzzy match over live titles and aliases (v1: no bodies).
@@ -859,18 +849,15 @@ impl Store {
                    AND {} {window} ORDER BY b.updated_at DESC LIMIT :limit",
                 scope.condition()
             );
-            let mut stmt = self.conn.prepare(&sql)?;
-            let rows = stmt
-                .query_map(
-                    rusqlite::named_params! {
-                        ":since": since,
-                        ":until": until,
-                        ":limit": fetch,
-                    },
-                    map,
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
+            crate::collect_rows(
+                &mut self.conn.prepare(&sql)?,
+                rusqlite::named_params! {
+                    ":since": since,
+                    ":until": until,
+                    ":limit": fetch,
+                },
+                map,
+            )?
         } else {
             // Newest matches first, straight off the FTS doclist (no scoring of every
             // match, which is what made common terms slow); then prefer blocks containing
@@ -883,18 +870,16 @@ impl Store {
                    AND {} {window} ORDER BY f.rowid DESC LIMIT :limit",
                 scope.condition()
             );
-            let mut stmt = self.conn.prepare_cached(&sql)?;
-            let mut rows = stmt
-                .query_map(
-                    rusqlite::named_params! {
-                        ":q": terms.join(" "),
-                        ":since": since,
-                        ":until": until,
-                        ":limit": fetch,
-                    },
-                    map,
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut rows: Vec<SearchRow> = crate::collect_rows(
+                &mut *self.conn.prepare_cached(&sql)?,
+                rusqlite::named_params! {
+                    ":q": terms.join(" "),
+                    ":since": since,
+                    ":until": until,
+                    ":limit": fetch,
+                },
+                map,
+            )?;
             let needle = query.trim().to_lowercase();
             rows.sort_by_key(|h| !h.hit.text.to_lowercase().contains(&needle));
             rows
@@ -969,13 +954,14 @@ impl Store {
                 checked: r.get(4)?,
             })
         };
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id, text, block_type, heading_level, checked FROM block
-             WHERE parent_id=?1 AND deleted_at IS NULL ORDER BY position LIMIT ?2",
+        let children = crate::collect_rows(
+            &mut *self.conn.prepare_cached(
+                "SELECT id, text, block_type, heading_level, checked FROM block
+                 WHERE parent_id=?1 AND deleted_at IS NULL ORDER BY position LIMIT ?2",
+            )?,
+            params![block.as_str(), PREVIEW_CHILDREN as i64],
+            map_child,
         )?;
-        let children = stmt
-            .query_map(params![block.as_str(), PREVIEW_CHILDREN as i64], map_child)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
         let child_count: i64 = self.conn.query_row(
             "SELECT count(*) FROM block WHERE parent_id=?1 AND deleted_at IS NULL",
             [block.as_str()],
@@ -1039,17 +1025,18 @@ impl Store {
         if let Some(v) = cache.get(parent) {
             return Ok(v.clone());
         }
-        let mut stmt = self.conn.prepare_cached(
-            "WITH RECURSIVE anc(id, parent_id, text, position, lvl) AS (
-               SELECT id, parent_id, text, position, 0 FROM block WHERE id=?1
-               UNION ALL
-               SELECT b.id, b.parent_id, b.text, b.position, anc.lvl + 1
-               FROM block b JOIN anc ON b.id = anc.parent_id WHERE anc.lvl < 256
-             ) SELECT id, text, position FROM anc ORDER BY lvl DESC",
+        let rows: Vec<(String, String, String)> = crate::collect_rows(
+            &mut *self.conn.prepare_cached(
+                "WITH RECURSIVE anc(id, parent_id, text, position, lvl) AS (
+                   SELECT id, parent_id, text, position, 0 FROM block WHERE id=?1
+                   UNION ALL
+                   SELECT b.id, b.parent_id, b.text, b.position, anc.lvl + 1
+                   FROM block b JOIN anc ON b.id = anc.parent_id WHERE anc.lvl < 256
+                 ) SELECT id, text, position FROM anc ORDER BY lvl DESC",
+            )?,
+            [parent],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let rows = stmt
-            .query_map([parent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
         cache.insert(parent.to_string(), rows.clone());
         Ok(rows)
     }
@@ -1094,29 +1081,28 @@ impl Store {
     /// Linked References for a page (§7, FR-3.1–3.4, FR-3.10). Includes self-references.
     pub fn linked_references(&self, page: &PageId, q: &RefQuery) -> Result<LinkedRefs> {
         self.read_barrier()?;
-        let rows: Vec<HitRow> = {
-            let mut stmt = self.conn.prepare_cached(
+        let rows: Vec<HitRow> = crate::collect_rows(
+            &mut *self.conn.prepare_cached(
                 "SELECT r.src_block_id, r.src_page_id, r.anchor_start, r.anchor_end, b.text, b.updated_at,
                         b.parent_id, b.position
                  FROM ref r JOIN block b ON b.id=r.src_block_id
                  WHERE r.dst_page_id=?1 AND r.dst_kind='page' AND b.deleted_at IS NULL
                  ORDER BY r.src_block_id, r.anchor_start",
-            )?;
-            let rows = stmt
-                .query_map([page.as_str()], hit_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
+            )?,
+            [page.as_str()],
+            hit_row,
+        )?;
         let hits = self.hits_from(rows)?;
         let total = hits.len();
         let mut filters: Vec<(PageId, HashSet<String>)> = Vec::new();
         for f in &q.also {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT src_block_id FROM ref WHERE dst_page_id=?1 AND dst_kind='page'",
+            let set: HashSet<String> = crate::collect_rows(
+                &mut *self.conn.prepare_cached(
+                    "SELECT src_block_id FROM ref WHERE dst_page_id=?1 AND dst_kind='page'",
+                )?,
+                [f.as_str()],
+                |r| r.get(0),
             )?;
-            let set = stmt
-                .query_map([f.as_str()], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<HashSet<_>>>()?;
             filters.push((f.clone(), set));
         }
         let needle = q
@@ -1221,10 +1207,11 @@ impl Store {
             let shown: Vec<(BlockId, String)> = if limit == 0 {
                 Vec::new()
             } else {
-                rows.query_map(rusqlite::params![parent.as_str(), sql_limit], |r| {
-                    Ok((BlockId(r.get(0)?), r.get(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
+                crate::collect_rows(
+                    &mut rows,
+                    rusqlite::params![parent.as_str(), sql_limit],
+                    |r| Ok((BlockId(r.get(0)?), r.get(1)?)),
+                )?
             };
             out.insert(
                 parent.clone(),
@@ -1274,9 +1261,8 @@ impl Store {
             if candidate == *page || applied.contains(&candidate) {
                 continue;
             }
-            let set: HashSet<String> = filter
-                .query_map([candidate.as_str()], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<_>>()?;
+            let set: HashSet<String> =
+                crate::collect_rows(&mut filter, [candidate.as_str()], |r| r.get(0))?;
             // The `RefQuery::also` predicate: the hit's block, an ancestor, or its page.
             let kept = hits
                 .iter()
@@ -1349,19 +1335,17 @@ impl Store {
     /// "Referenced by (N)" for a block (FR-3.5).
     pub fn block_backlinks(&self, block: &BlockId) -> Result<Vec<RefHit>> {
         self.read_barrier()?;
-        let rows: Vec<HitRow> = {
-            let mut stmt = self.conn.prepare_cached(
+        let rows: Vec<HitRow> = crate::collect_rows(
+            &mut *self.conn.prepare_cached(
                 "SELECT r.src_block_id, r.src_page_id, r.anchor_start, r.anchor_end, b.text, b.updated_at,
                         b.parent_id, b.position
                  FROM ref r JOIN block b ON b.id=r.src_block_id
                  WHERE r.dst_block_id=?1 AND r.dst_kind='block' AND b.deleted_at IS NULL
                  ORDER BY r.src_page_id, r.src_block_id, r.anchor_start",
-            )?;
-            let rows = stmt
-                .query_map([block.as_str()], hit_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
+            )?,
+            [block.as_str()],
+            hit_row,
+        )?;
         self.hits_from(rows)
     }
 
@@ -1386,13 +1370,9 @@ impl Store {
                     page.as_str(),
                 ),
             };
-            let mut stmt = self.conn.prepare(sql)?;
-            let rows = stmt
-                .query_map([arg], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
+            crate::collect_rows(&mut self.conn.prepare(sql)?, [arg], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
         };
         let mut out: Vec<OutgoingRef> = Vec::new();
         for (src, kind, dst_page, dst_block, key) in rows {
@@ -1454,13 +1434,13 @@ impl Store {
     /// Aliases of a page with their display text (AC-3.3 tooltips).
     pub fn aliases(&self, page: &PageId) -> Result<Vec<String>> {
         self.read_barrier()?;
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT alias FROM alias WHERE page_id=?1 ORDER BY alias_key")?;
-        let rows = stmt
-            .query_map([page.as_str()], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        Ok(rows)
+        crate::collect_rows(
+            &mut *self
+                .conn
+                .prepare_cached("SELECT alias FROM alias WHERE page_id=?1 ORDER BY alias_key")?,
+            [page.as_str()],
+            |r| r.get(0),
+        )
     }
 }
 
@@ -1508,17 +1488,16 @@ pub(crate) fn classify_tag_page(conn: &Connection, page: &PageId) -> Result<Opti
 /// commit, so the UI thread never runs it (SB-2, §15.1). The body re-reads reference spans
 /// from the source blocks because `ref` stores the resolved edge only.
 pub(crate) fn hashtag_only_pages(conn: &Connection) -> Result<HashSet<PageId>> {
-    let mut stmt = conn.prepare(
-        "SELECT p.id, p.title_key FROM page p
-         WHERE p.deleted_at IS NULL AND p.kind = 'page'
-           AND NOT EXISTS (SELECT 1 FROM block b WHERE b.page_id = p.id
-                             AND b.deleted_at IS NULL AND trim(b.text) <> '')",
+    let candidates: Vec<(PageId, String)> = crate::collect_rows(
+        &mut conn.prepare(
+            "SELECT p.id, p.title_key FROM page p
+             WHERE p.deleted_at IS NULL AND p.kind = 'page'
+               AND NOT EXISTS (SELECT 1 FROM block b WHERE b.page_id = p.id
+                                 AND b.deleted_at IS NULL AND trim(b.text) <> '')",
+        )?,
+        [],
+        |r| Ok((PageId(r.get(0)?), r.get(1)?)),
     )?;
-    let candidates = stmt
-        .query_map([], |r| {
-            Ok((PageId(r.get::<_, String>(0)?), r.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
     if candidates.is_empty() {
         return Ok(HashSet::new());
     }

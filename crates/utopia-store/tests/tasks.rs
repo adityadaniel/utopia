@@ -1,28 +1,13 @@
 //! Tasks view reads (PRD §9.2.2): every live to-do, grouped by page.
 
+mod support;
+
 use chrono::NaiveDate;
 use utopia_core::outline;
 use utopia_core::{BlockId, BlockKind, PageId};
 use utopia_store::{Store, TaskGroup};
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
-}
-
-fn store() -> (Store, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut s = Store::open(dir.path().join("g.utopia")).unwrap();
-    s.set_today(Some(today()));
-    (s, dir)
-}
-
-fn write_under(s: &mut Store, page: &PageId, parent: Option<&BlockId>, text: &str) -> BlockId {
-    let plan = outline::append_block(s.page_state(page).unwrap(), parent);
-    let id = s.execute_plan(page, plan, None).unwrap().unwrap().block;
-    s.set_block_text(page, &id, text, None, None).unwrap();
-    s.commit_block(page, &id).unwrap();
-    id
-}
+use support::{store_in_dir as store, today, write_under};
 
 fn todo(s: &mut Store, page: &PageId, parent: Option<&BlockId>, text: &str) -> BlockId {
     let id = write_under(s, page, parent, text);

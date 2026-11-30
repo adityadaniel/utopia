@@ -423,46 +423,14 @@ fn parse_kind(kind: &str, current: BlockKind) -> Result<BlockKind, ApiError> {
 
 fn page_json(store: &mut Store, page: &PageId) -> Result<Value, ApiError> {
     let fmt = store.date_format().clone();
-    let st = store.page_state(page)?.clone();
+    let st = store.page_state(page)?;
     if st.meta.deleted_at.is_some() {
         return Err(ApiError::new(404, "page is in the trash"));
     }
-    // Rebuild the tree from the preorder walk: each row's parent is the nearest earlier
-    // row one level up.
-    fn node(st: &utopia_core::tree::PageState, id: &BlockId) -> Value {
-        let b = st.block(id).expect("live row exists");
-        json!({
-            "id": id.as_str(),
-            "text": b.text,
-            "kind": b.kind.type_str(),
-            "heading": b.kind.heading_level(),
-            "checked": b.checked,
-            "children": [],
-        })
-    }
-    let mut stack: Vec<Value> = Vec::new();
-    let mut roots = Vec::new();
-    let rows = st.live_preorder();
-    let close = |stack: &mut Vec<Value>, roots: &mut Vec<Value>, depth: usize| {
-        while stack.len() > depth {
-            let done = stack.pop().expect("non-empty");
-            match stack.last_mut() {
-                Some(parent) => parent["children"]
-                    .as_array_mut()
-                    .expect("children array")
-                    .push(done),
-                None => roots.push(done),
-            }
-        }
-    };
-    for (id, depth) in rows {
-        close(&mut stack, &mut roots, depth);
-        stack.push(node(&st, &id));
-    }
-    close(&mut stack, &mut roots, 0);
+    let roots: Vec<Value> = st.live_roots().iter().map(|c| block_node(st, c)).collect();
     Ok(json!({
         "id": page.as_str(),
-        "title": utopia_store::display_title(&st, &fmt),
+        "title": utopia_store::display_title(st, &fmt),
         "kind": if st.meta.daily_date.is_some() { "daily" } else { "page" },
         "date": st.meta.daily_date.map(|d| d.to_string()),
         "aliases": st.meta.aliases,

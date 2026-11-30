@@ -1,6 +1,8 @@
 //! End-to-end UI scripts (§4.3 workflows) driving the real workspace through GPUI's
 //! headless test platform: keystrokes in, store state out.
 
+mod support;
+
 use chrono::NaiveDate;
 use gpui::{
     point, px, size, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext,
@@ -14,28 +16,10 @@ use utopia_ui::pane_stack::{Click, Origin};
 use utopia_ui::theme::Theme;
 use utopia_ui::workspace::Workspace;
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
-}
+use support::{click, input, keys, launch, open, open_date, rows, today, today_page, Seed};
 
 fn setup(cx: &mut TestAppContext) -> (Entity<AppState>, Entity<Workspace>, &mut VisualTestContext) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(today()));
-    let app = cx.new(|_| AppState::new(store));
-    let app2 = app.clone();
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app2, window, cx));
-    ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
-    cx.run_until_parked();
-    (app, ws, cx)
-}
-
-/// Today's page as shown: live once written, a draft before that (FR-1.2).
-fn today_page(app: &Entity<AppState>, cx: &mut VisualTestContext) -> PageId {
-    app.update(cx, |app, _| app.store.draft_daily(today()).unwrap())
+    launch(cx, false, None, |_| {})
 }
 
 fn daily_count(app: &Entity<AppState>, cx: &mut VisualTestContext) -> usize {
@@ -50,15 +34,11 @@ fn daily_count(app: &Entity<AppState>, cx: &mut VisualTestContext) -> usize {
     })
 }
 
-/// Live rows of a page as `(text, depth)`.
-fn rows(app: &Entity<AppState>, page: &PageId, cx: &mut VisualTestContext) -> Vec<(String, usize)> {
-    app.update(cx, |app, _| {
-        let st = app.store.page_state(page).unwrap();
-        st.live_preorder()
-            .into_iter()
-            .map(|(id, d)| (st.block(&id).unwrap().text.clone(), d))
-            .collect()
-    })
+fn show_graph(cx: &mut VisualTestContext) {
+    cx.simulate_input("[[Alpha]] meets [[Beta]]");
+    keys(cx, "escape");
+    cx.simulate_resize(size(px(1280.), px(820.)));
+    keys(cx, "cmd-shift-g");
 }
 
 fn rows_str(r: &[(String, usize)]) -> Vec<(&str, usize)> {
@@ -72,8 +52,7 @@ fn w1_capture_into_the_day(cx: &mut TestAppContext) {
     // AC-1.1: the caret is already in today's first block.
     cx.simulate_input("Met [[Dana]] about #project");
     // No page matches "project" yet, so no suggestion is open and Enter splits.
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(rows(&app, &page, cx).len(), 2);
     app.update(cx, |app, _| {
         assert!(
@@ -93,33 +72,27 @@ fn outliner_keyboard_ergonomics(cx: &mut TestAppContext) {
     cx.simulate_input("a");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("b");
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("a", 0), ("b", 1)]);
-    cx.simulate_keystrokes("shift-tab");
-    cx.run_until_parked();
+    keys(cx, "shift-tab");
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("a", 0), ("b", 0)]);
     // Enter mid-block splits; Backspace at offset 0 merges back (FR-2.5).
     cx.simulate_keystrokes("left");
     cx.simulate_input("c");
-    cx.simulate_keystrokes("left enter");
-    cx.run_until_parked();
+    keys(cx, "left enter");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("a", 0), ("", 0), ("cb", 0)]
     );
-    cx.simulate_keystrokes("backspace");
-    cx.run_until_parked();
+    keys(cx, "backspace");
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("a", 0), ("cb", 0)]);
     // Up moves to the previous block; typing lands there.
     cx.simulate_keystrokes("up");
-    cx.simulate_input("!");
-    cx.run_until_parked();
+    input(cx, "!");
     let r = rows(&app, &page, cx);
     assert!(r[0].0.contains('!'), "{r:?}");
     // Cmd+Shift+Up/Down reorders.
-    cx.simulate_keystrokes("cmd-shift-down");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-down");
     assert_eq!(rows(&app, &page, cx)[1].0, r[0].0);
 }
 
@@ -129,21 +102,16 @@ fn undo_redo_from_the_editor(cx: &mut TestAppContext) {
     let page = today_page(&app, cx);
     cx.simulate_input("one");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("two");
-    cx.run_until_parked();
+    input(cx, "two");
     assert_eq!(rows(&app, &page, cx).len(), 2);
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("one", 0), ("", 0)]);
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("one", 0)]);
-    cx.simulate_keystrokes("cmd-shift-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-z");
     assert_eq!(rows(&app, &page, cx).len(), 2);
     // The caret came back after the undos: typing still lands in the page.
-    cx.simulate_input("x");
-    cx.run_until_parked();
+    input(cx, "x");
     let r = rows(&app, &page, cx);
     assert!(r.iter().any(|(t, _)| t.contains('x')), "{r:?}");
 }
@@ -195,8 +163,7 @@ fn agent_call(
 fn mc_10_a_write_to_the_caret_block_keeps_the_caret(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("owner typed this: ");
-    cx.run_until_parked();
+    input(cx, "owner typed this: ");
     let block = first_block(&app, &page, cx);
 
     let changed = agent_call(
@@ -230,8 +197,7 @@ fn mc_10_a_write_to_the_caret_block_keeps_the_caret(cx: &mut TestAppContext) {
     );
 
     // A character typed now is not lost: it lands after the agent's line, in the same block.
-    cx.simulate_input("!");
-    cx.run_until_parked();
+    input(cx, "!");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("The assistant wrote this.!", 0)]
@@ -252,8 +218,7 @@ fn mc_10_a_stale_if_rev_keeps_the_typed_text_while_the_caret_is_in_the_block(
 ) {
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("owner typed this: ");
-    cx.run_until_parked();
+    input(cx, "owner typed this: ");
     let block = first_block(&app, &page, cx);
 
     let refusal = agent_call(
@@ -280,8 +245,7 @@ fn mc_10_a_stale_if_rev_keeps_the_typed_text_while_the_caret_is_in_the_block(
         editor.read_with(cx, |e, _| e.field_text().to_string()),
         "owner typed this: "
     );
-    cx.simulate_input("!");
-    cx.run_until_parked();
+    input(cx, "!");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("owner typed this: !", 0)]
@@ -296,14 +260,12 @@ fn tag_suggestion_accepts_then_enter_splits(cx: &mut TestAppContext) {
         app.store.create_page("mindfulness").unwrap();
     });
     cx.simulate_input("practice #mind");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("practice #mindfulness", 0)]
     );
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(
         rows(&app, &page, cx).len(),
         2,
@@ -319,20 +281,15 @@ fn autocomplete_inserts_canonical_links(cx: &mut TestAppContext) {
         app.store.create_page("Alpha Prime").unwrap();
         app.store.create_page("Modern Religion").unwrap();
     });
-    cx.simulate_input("see [[alp");
-    cx.run_until_parked();
+    input(cx, "see [[alp");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input(" and #mod");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, " and #mod");
+    keys(cx, "enter");
     let text = rows(&app, &page, cx)[0].0.clone();
     assert_eq!(text, "see [[Alpha Prime]] and #[[Modern Religion]]");
     // Escape dismisses and leaves the typed text intact (FR-2.17), auto-closed `]]` too.
-    cx.simulate_input(" [[Nov");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    input(cx, " [[Nov");
+    keys(cx, "escape");
     assert!(rows(&app, &page, cx)[0].0.ends_with("[[Nov]]"));
 }
 
@@ -340,10 +297,8 @@ fn autocomplete_inserts_canonical_links(cx: &mut TestAppContext) {
 fn cmd_enter_creates_page_from_query(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("[[Brand New");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-enter");
-    cx.run_until_parked();
+    input(cx, "[[Brand New");
+    keys(cx, "cmd-enter");
     assert_eq!(rows(&app, &page, cx)[0].0, "[[Brand New]]");
     app.update(cx, |app, _| {
         assert!(app.store.find_page("Brand New").unwrap().is_some())
@@ -353,20 +308,16 @@ fn cmd_enter_creates_page_from_query(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quick_jump_creates_and_opens(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input("Reading log");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
+    input(cx, "Reading log");
+    keys(cx, "enter");
     let created = app.update(cx, |app, _| app.store.find_page("Reading log").unwrap());
     assert!(created.is_some());
     let shown = ws.update(cx, |w, cx| w.main_page(cx));
     assert_eq!(shown, created);
     // The caret waits in the new page's first block (found by screenshot: typing was lost).
     cx.simulate_input("first thought");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let page = created.unwrap();
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("first thought", 0)]);
 }
@@ -376,8 +327,7 @@ fn quick_jump_creates_and_opens(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quick_jump_empty_state_lists_days_and_recent_pages(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
     assert!(
         cx.debug_bounds("qj-icon-0-day").is_some(),
         "today is the first row"
@@ -391,10 +341,8 @@ fn quick_jump_empty_state_lists_days_and_recent_pages(cx: &mut TestAppContext) {
         "nothing has been opened yet"
     );
     // Create a page through the palette, then leave it: it becomes the first recent page.
-    cx.simulate_input("Reading log");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, "Reading log");
+    keys(cx, "enter");
     cx.simulate_keystrokes("escape");
     let reading = app
         .update(cx, |app, _| app.store.find_page("Reading log").unwrap())
@@ -412,16 +360,13 @@ fn quick_jump_empty_state_lists_days_and_recent_pages(cx: &mut TestAppContext) {
         );
     });
     // Go elsewhere, then reopen the palette: the page is offered by name, not by query.
-    cx.simulate_keystrokes("cmd-shift-t");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-t");
+    keys(cx, "cmd-k");
     assert!(
         cx.debug_bounds("qj-icon-2-page").is_some(),
         "the recent page follows today and yesterday"
     );
-    cx.simulate_keystrokes("down down enter");
-    cx.run_until_parked();
+    keys(cx, "down down enter");
     assert_eq!(
         ws.update(cx, |w, cx| w.main_page(cx)),
         Some(reading),
@@ -434,16 +379,13 @@ fn quick_jump_empty_state_lists_days_and_recent_pages(cx: &mut TestAppContext) {
 fn quick_jump_marks_tag_pages(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     cx.simulate_input("reading #atlas");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     cx.simulate_keystrokes("escape");
     assert!(app
         .update(cx, |app, _| app.store.find_page("atlas").unwrap())
         .is_some());
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input("atlas");
-    cx.run_until_parked();
+    keys(cx, "cmd-k");
+    input(cx, "atlas");
     assert!(
         cx.debug_bounds("qj-icon-0-tag").is_some(),
         "a page reached only through #atlas is a tag page"
@@ -452,10 +394,8 @@ fn quick_jump_marks_tag_pages(cx: &mut TestAppContext) {
     app.update(cx, |app, _| {
         app.store.create_page("Atlas launch").unwrap();
     });
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input("atlas launch");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
+    input(cx, "atlas launch");
     assert!(
         cx.debug_bounds("qj-icon-0-page").is_some(),
         "a page nobody tagged is a plain page"
@@ -467,28 +407,22 @@ fn quick_jump_marks_tag_pages(cx: &mut TestAppContext) {
 fn quick_jump_runs_commands(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     // Somewhere to come back from: today's own page, then the feed behind the palette.
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input("Reading log");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
+    input(cx, "Reading log");
+    keys(cx, "enter");
     cx.simulate_keystrokes("escape");
     let reading = app
         .update(cx, |app, _| app.store.find_page("Reading log").unwrap())
         .unwrap();
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(reading));
     // " > " lists commands instead of pages; "Today" runs GoToday.
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input(">Today");
-    cx.run_until_parked();
+    keys(cx, "cmd-k");
+    input(cx, ">Today");
     assert!(
         cx.debug_bounds("qj-icon-0-command").is_some(),
         "the first match is a command row"
     );
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     let shown = ws.update(cx, |w, cx| w.main_page(cx)).unwrap();
     let date = app.update(cx, |app, _| {
         app.store.page_state(&shown).unwrap().meta.daily_date
@@ -496,8 +430,7 @@ fn quick_jump_runs_commands(cx: &mut TestAppContext) {
     assert_eq!(date, Some(today()), "GoToday ran from the palette");
     // The palette is gone and focus is back on the page: typing lands in today's block.
     cx.simulate_input("ran from the palette");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let page = today_page(&app, cx);
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
@@ -514,12 +447,9 @@ fn quick_jump_runs_editor_commands(cx: &mut TestAppContext) {
     cx.simulate_input("a");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("b");
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input(">Indent");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "cmd-k");
+    input(cx, ">Indent");
+    keys(cx, "enter");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("a", 0), ("b", 1)],
@@ -532,18 +462,15 @@ fn quick_jump_runs_editor_commands(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quick_jump_marks_editor_commands_unavailable(cx: &mut TestAppContext) {
     let (_app, _ws, cx) = setup(cx);
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input(">Indent");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
+    input(cx, ">Indent");
     assert!(
         cx.debug_bounds("qj-command-0-Indent-off").is_some(),
         "Indent needs a block in edit, and none is"
     );
     // A command that works anywhere stays available.
     cx.simulate_keystrokes("cmd-a");
-    cx.simulate_input(">Today");
-    cx.run_until_parked();
+    input(cx, ">Today");
     assert!(
         cx.debug_bounds("qj-command-0-GoToday").is_some(),
         "GoToday is a window action"
@@ -572,8 +499,7 @@ fn quick_jump_skips_deleted_recent_pages(cx: &mut TestAppContext) {
     app.update(cx, |app, _| app.store.delete_page(&reading).unwrap());
     // The UI store is debounced; let the writer catch up so the index is current.
     app.update(cx, |app, _| app.store.sync_index().unwrap());
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
     assert!(
         cx.debug_bounds("qj-row-2").is_some(),
         "the live page is offered"
@@ -582,8 +508,7 @@ fn quick_jump_skips_deleted_recent_pages(cx: &mut TestAppContext) {
         cx.debug_bounds("qj-row-3").is_none(),
         "the deleted page is not offered"
     );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
 
     // Eight live pages behind a tombstoned one: none of the eight may be displaced, so
     // nine downs from the top land on the oldest of them.
@@ -600,10 +525,8 @@ fn quick_jump_skips_deleted_recent_pages(cx: &mut TestAppContext) {
     cx.run_until_parked();
     app.update(cx, |app, _| app.store.delete_page(&doomed).unwrap());
     app.update(cx, |app, _| app.store.sync_index().unwrap());
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("down down down down down down down down down enter");
-    cx.run_until_parked();
+    keys(cx, "cmd-k");
+    keys(cx, "down down down down down down down down down enter");
     assert_eq!(
         ws.update(cx, |w, cx| w.main_page(cx)),
         Some(live[0].clone()),
@@ -621,10 +544,8 @@ fn quick_jump_finds_commands_by_the_keys_in_force(cx: &mut TestAppContext) {
         o.set("GoToday", "alt-cmd-t");
         utopia_ui::actions::reinstall(cx, &o);
     });
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input(">alt-cmd-t");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
+    input(cx, ">alt-cmd-t");
     assert!(
         cx.debug_bounds("qj-command-0-GoToday").is_some(),
         "the rebound chord finds Today"
@@ -641,10 +562,8 @@ fn quick_jump_drops_a_replaced_default_key(cx: &mut TestAppContext) {
         o.set("GoToday", "alt-cmd-t");
         utopia_ui::actions::reinstall(cx, &o);
     });
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
-    cx.simulate_input(">cmd-shift-t");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
+    input(cx, ">cmd-shift-t");
     assert!(
         cx.debug_bounds("qj-command-0-GoToday").is_none(),
         "no command answers to the replaced default any more"
@@ -691,8 +610,7 @@ fn query_blocks_list_results(cx: &mut TestAppContext) {
     cx.simulate_input("Watch [[Dune]]");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("{{query: {and: [[Dune]] #book}}}");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert!(
         cx.debug_bounds("query-header").is_some(),
         "results header drawn"
@@ -725,16 +643,14 @@ fn query_blocks_list_results(cx: &mut TestAppContext) {
 fn day_navigation(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     // From the feed, with the caret still in today's block.
-    cx.simulate_keystrokes("cmd-[");
-    cx.run_until_parked();
+    keys(cx, "cmd-[");
     let shown = ws.update(cx, |w, cx| w.main_page(cx)).unwrap();
     // A draft until written (FR-1.2), so read the shard, not the index.
     let date = app.update(cx, |app, _| {
         app.store.page_state(&shown).unwrap().meta.daily_date
     });
     assert_eq!(date, NaiveDate::from_ymd_opt(2026, 11, 1));
-    cx.simulate_keystrokes("cmd-shift-d");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-d");
     let shown = ws.update(cx, |w, cx| w.main_page(cx)).unwrap();
     assert_eq!(shown, today_page(&app, cx));
 }
@@ -757,16 +673,14 @@ fn date_shortcuts(cx: &mut TestAppContext) {
     assert!(in_feed(&ws, cx), "the launch view is the feed (FR-1.1)");
 
     // Today leaves the feed for the single day.
-    cx.simulate_keystrokes("cmd-shift-t");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-t");
     assert!(!in_feed(&ws, cx), "Today opens one day, not the feed");
     assert_eq!(
         ws.update(cx, |w, cx| w.main_page(cx)).unwrap(),
         today_page(&app, cx)
     );
 
-    cx.simulate_keystrokes("cmd-shift-y");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-y");
     assert!(!in_feed(&ws, cx), "Yesterday opens one day");
     assert_eq!(
         shown_date(&app, &ws, cx),
@@ -775,8 +689,7 @@ fn date_shortcuts(cx: &mut TestAppContext) {
     );
 
     // Daily Note brings the feed back.
-    cx.simulate_keystrokes("cmd-shift-d");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-d");
     assert!(in_feed(&ws, cx), "Daily Note returns to the feed");
     assert_eq!(
         ws.update(cx, |w, cx| w.main_page(cx)).unwrap(),
@@ -794,8 +707,7 @@ fn marks_and_soft_breaks(cx: &mut TestAppContext) {
     cx.simulate_input("**bold");
     cx.simulate_keystrokes("cmd-b");
     cx.simulate_keystrokes("shift-enter");
-    cx.simulate_input("line two");
-    cx.run_until_parked();
+    input(cx, "line two");
     assert_eq!(rows(&app, &page, cx)[0].0, "**bold**\nline two");
 }
 
@@ -806,34 +718,27 @@ fn zoom_collapse_and_delete(cx: &mut TestAppContext) {
     cx.simulate_input("parent");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("child");
-    cx.simulate_keystrokes("tab up");
-    cx.run_until_parked();
+    keys(cx, "tab up");
     // Cmd+. collapses locally; nothing changes in the page's content.
-    cx.simulate_keystrokes("cmd-.");
-    cx.run_until_parked();
+    keys(cx, "cmd-.");
     let parent = app.update(cx, |app, _| {
         app.store.page_state(&page).unwrap().live_roots()[0].clone()
     });
     assert!(app.read_with(cx, |app, _| app.store.is_collapsed(&parent)));
-    cx.simulate_keystrokes("cmd-.");
-    cx.run_until_parked();
+    keys(cx, "cmd-.");
     // Cmd+Alt+Down zooms into the block; typing lands in its children.
-    cx.simulate_keystrokes("cmd-alt-down");
-    cx.run_until_parked();
+    keys(cx, "cmd-alt-down");
     let zoom = ws.update(cx, |w, cx| w.main_zoom(cx));
     assert_eq!(zoom, Some(parent.clone()));
-    cx.simulate_input("!");
-    cx.run_until_parked();
+    input(cx, "!");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("parent", 0), ("!child", 1)]
     );
     // Cmd+Shift+Backspace tombstones the block (recoverable with undo).
-    cx.simulate_keystrokes("cmd-shift-backspace");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-backspace");
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("parent", 0)]);
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("parent", 0), ("!child", 1)]
@@ -846,10 +751,8 @@ fn block_reference_autocomplete(cx: &mut TestAppContext) {
     let page = today_page(&app, cx);
     cx.simulate_input("a central thesis");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("see ((thes");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, "see ((thes");
+    keys(cx, "enter");
     let (target, text) = app.update(cx, |app, _| {
         let st = app.store.page_state(&page).unwrap();
         let roots = st.live_roots();
@@ -898,39 +801,29 @@ fn sidebar_stacks_pages(cx: &mut TestAppContext) {
 fn a_reference_row_in_the_sidebar_opens_its_block(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     let (target, source, block, fold) = app.update(cx, |app, _| {
-        use utopia_core::{BlockId, BlockKind, Command};
+        use utopia_core::{BlockId, BlockKind};
         let target = app.store.create_page("Target").unwrap();
         let source = app.store.create_page("Source").unwrap();
         // The referencing block sits under a folded parent, so opening it has to unfold that
         // parent first.
         let fold = BlockId::new();
-        app.store
-            .execute(
-                &source,
-                vec![Command::InsertBlock {
-                    id: fold.clone(),
-                    parent: None,
-                    after: None,
-                    text: "Fold".into(),
-                    kind: BlockKind::Bullet,
-                }],
-                Default::default(),
-            )
-            .unwrap();
+        app.store.insert_block(
+            &source,
+            fold.clone(),
+            None,
+            None,
+            "Fold".into(),
+            BlockKind::Bullet,
+        );
         let b = BlockId::new();
-        app.store
-            .execute(
-                &source,
-                vec![Command::InsertBlock {
-                    id: b.clone(),
-                    parent: Some(fold.clone()),
-                    after: None,
-                    text: "the note that references [[Target]]".into(),
-                    kind: BlockKind::Bullet,
-                }],
-                Default::default(),
-            )
-            .unwrap();
+        app.store.insert_block(
+            &source,
+            b.clone(),
+            Some(fold.clone()),
+            None,
+            "the note that references [[Target]]".into(),
+            BlockKind::Bullet,
+        );
         app.store.set_collapsed(&fold, true).unwrap();
         app.store.sync_index().unwrap();
         (target, source, b, fold)
@@ -938,8 +831,7 @@ fn a_reference_row_in_the_sidebar_opens_its_block(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(target, None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-\\");
     let row = (0..20)
         .find_map(|ix| {
             let sel: &'static str = Box::leak(format!("ref-block-{ix}").into_boxed_str());
@@ -990,8 +882,7 @@ fn unresolved_references_can_be_created_from_the_sidebar(cx: &mut TestAppContext
     ws.update_in(cx, |w, window, cx| {
         w.open(page.clone(), None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-\\");
     let unresolved = cx.debug_bounds("tab-un").expect("the Unresolved tab");
     cx.simulate_click(unresolved.center(), gpui::Modifiers::default());
     cx.run_until_parked();
@@ -999,11 +890,7 @@ fn unresolved_references_can_be_created_from_the_sidebar(cx: &mut TestAppContext
         cx.debug_bounds("unresolved-empty").is_none(),
         "there is one unresolved reference, so the tab lists it"
     );
-    let create = cx
-        .debug_bounds("unresolved-create-0")
-        .expect("the row offers Create page");
-    cx.simulate_click(create.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "unresolved-create-0");
     app.update(cx, |app, _| {
         assert!(
             app.store.unresolved_refs(&page).unwrap().is_empty(),
@@ -1013,10 +900,7 @@ fn unresolved_references_can_be_created_from_the_sidebar(cx: &mut TestAppContext
 
     // A page with nothing dangling says so instead of showing an empty panel.
     let other = app.update(cx, |app, _| app.store.create_page("Clean").unwrap());
-    ws.update_in(cx, |w, window, cx| {
-        w.open(other, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &other, cx);
     assert!(
         cx.debug_bounds("unresolved-empty").is_some(),
         "the empty state is drawn for a page with no unresolved references"
@@ -1057,8 +941,7 @@ fn the_outline_lists_headings_and_jumps_to_them(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(page, None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-\\");
     let outline = cx.debug_bounds("panel-outline").expect("the Outline tab");
     cx.simulate_click(outline.center(), gpui::Modifiers::default());
     cx.run_until_parked();
@@ -1102,11 +985,8 @@ fn pinned_pages_can_be_added_and_removed(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(page, None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-shift-\\");
-    cx.run_until_parked();
-    let pinned_tab = cx.debug_bounds("panel-pinned").expect("the Pinned tab");
-    cx.simulate_click(pinned_tab.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-\\");
+    click(cx, "panel-pinned");
     assert!(
         cx.debug_bounds("pinned-empty").is_some(),
         "nothing is pinned at first"
@@ -1122,9 +1002,7 @@ fn pinned_pages_can_be_added_and_removed(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.pinned_pages(cx)).len() == 1,
         "the workspace remembers the pin"
     );
-    let unpin = cx.debug_bounds("unpin-0").expect("the unpin control");
-    cx.simulate_click(unpin.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "unpin-0");
     assert!(
         ws.update(cx, |w, cx| w.pinned_pages(cx)).is_empty(),
         "unpinning removed it"
@@ -1146,8 +1024,7 @@ fn sidebar_cards_collapse_and_close(cx: &mut TestAppContext) {
         w.open(beta.clone(), None, None, true, window, cx);
     });
     // Opening a page in the sidebar is what shows it, so no toggle here.
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         ws.update(cx, |w, cx| w.sidebar_pages(cx)),
         vec![beta.clone(), alpha.clone()],
@@ -1157,9 +1034,7 @@ fn sidebar_cards_collapse_and_close(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("pane-title-0").is_some());
     assert!(cx.debug_bounds("pane-title-1").is_some());
     let expanded = cx.debug_bounds("pane-0").expect("the top card");
-    let fold = cx.debug_bounds("pane-collapse-0").expect("the fold arrow");
-    cx.simulate_click(fold.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "pane-collapse-0");
     let folded = cx.debug_bounds("pane-0").expect("the folded card");
     assert!(
         folded.size.height < expanded.size.height && folded.size.height < gpui::px(40.),
@@ -1172,9 +1047,7 @@ fn sidebar_cards_collapse_and_close(cx: &mut TestAppContext) {
 
     // The × closes a card; the rest of the stack stays.
     assert_eq!(ws.update(cx, |w, cx| w.sidebar_pages(cx)).len(), 2);
-    let close = cx.debug_bounds("pane-close-1").expect("the close ×");
-    cx.simulate_click(close.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "pane-close-1");
     assert_eq!(
         ws.update(cx, |w, cx| w.sidebar_pages(cx)),
         vec![beta.clone()],
@@ -1222,22 +1095,15 @@ fn folding_an_edited_card_gives_the_keyboard_back(cx: &mut TestAppContext) {
         w.open(blank, None, None, false, window, cx);
         w.open(card, None, None, true, window, cx);
     });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
 
-    let row = cx
-        .debug_bounds("content-3")
-        .expect("the card's third block");
-    cx.simulate_click(row.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "content-3");
     assert!(
         ws.update(cx, |w, cx| w.editor().read(cx).target().is_some()),
         "clicking a block in the card started an edit there"
     );
 
-    let fold = cx.debug_bounds("pane-collapse-0").expect("the fold arrow");
-    cx.simulate_click(fold.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "pane-collapse-0");
     assert!(
         ws.update(cx, |w, cx| w.editor().read(cx).target().is_none()),
         "folding the card ended the edit it hosted"
@@ -1250,8 +1116,7 @@ fn folding_an_edited_card_gives_the_keyboard_back(cx: &mut TestAppContext) {
         .expect("the main pane")
         .size
         .width;
-    cx.simulate_keystrokes("cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-\\");
     let after = cx
         .debug_bounds("main-pane")
         .expect("the main pane")
@@ -1319,8 +1184,7 @@ fn outline_reaches_headings_that_are_folded_away(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(page.clone(), None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-\\");
     let outline = cx.debug_bounds("panel-outline").expect("the Outline tab");
     cx.simulate_click(outline.center(), gpui::Modifiers::default());
     cx.run_until_parked();
@@ -1347,11 +1211,8 @@ fn outline_reaches_headings_that_are_folded_away(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(page, Some(shown), None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    let first = cx.debug_bounds("outline-0").expect("the first heading");
-    cx.simulate_click(first.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    keys(cx, "escape");
+    click(cx, "outline-0");
     assert_eq!(
         ws.update(cx, |w, cx| w
             .editor()
@@ -1428,11 +1289,7 @@ fn fr_3_9_leaving_a_zoom_to_reveal_a_block_counts_unlinked_mentions(cx: &mut Tes
         scans,
         "DESIGN.md §3.7: a collapsed Unlinked references row is not searched"
     );
-    let header = cx
-        .debug_bounds("unlinked-header")
-        .expect("the whole page is back, with its Unlinked references row");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "unlinked-header");
     assert!(
         app.read_with(cx, |app, _| app.store.unlinked_scans()) > scans,
         "expanding the row runs the search in the click handler, not in a frame"
@@ -1458,10 +1315,7 @@ fn fr_2_7_zooming_within_a_page_closes_the_rename_input(cx: &mut TestAppContext)
         app.store.sync_index().unwrap();
         (p, b)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &page, cx);
     let title = cx.debug_bounds("page-title").expect("the page title");
     cx.simulate_click(title.center(), gpui::Modifiers::default());
     cx.run_until_parked();
@@ -1516,10 +1370,7 @@ fn fr_1_4_leaving_a_zoom_closes_the_date_calendar(cx: &mut TestAppContext) {
     );
 
     // The breadcrumb's page link, and any other navigation out of the zoom.
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &page, cx);
     assert!(
         ws.update(cx, |w, cx| w.main_zoom(cx)).is_none(),
         "the view left the zoom"
@@ -1551,11 +1402,8 @@ fn a_renamed_pinned_page_shows_its_new_title(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(page.clone(), None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-shift-\\");
-    cx.run_until_parked();
-    let tab = cx.debug_bounds("panel-pinned").expect("the Pinned tab");
-    cx.simulate_click(tab.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-\\");
+    click(cx, "panel-pinned");
     assert_eq!(
         ws.update(cx, |w, _| w.pinned_titles()),
         vec!["Old Name".to_string()]
@@ -1581,7 +1429,7 @@ fn a_renamed_pinned_page_shows_its_new_title(cx: &mut TestAppContext) {
 /// through to the row's handler and opened the referencing block instead.
 #[gpui::test]
 fn a_link_inside_an_inline_reference_child_is_followed(cx: &mut TestAppContext) {
-    use utopia_core::{BlockId, BlockKind, Command};
+    use utopia_core::{BlockId, BlockKind};
     let (app, ws, cx) = setup(cx);
     let (target, source, other) = app.update(cx, |app, _| {
         let target = app.store.create_page("Target").unwrap();
@@ -1593,19 +1441,14 @@ fn a_link_inside_an_inline_reference_child_is_followed(cx: &mut TestAppContext) 
             .unwrap();
         // A child whose whole body is a page link: its first characters are the link.
         let child = BlockId::new();
-        app.store
-            .execute(
-                &source,
-                vec![Command::InsertBlock {
-                    id: child,
-                    parent: Some(parent.clone()),
-                    after: None,
-                    text: "[[Other Page]]".into(),
-                    kind: BlockKind::Bullet,
-                }],
-                Default::default(),
-            )
-            .unwrap();
+        app.store.insert_block(
+            &source,
+            child,
+            Some(parent.clone()),
+            None,
+            "[[Other Page]]".into(),
+            BlockKind::Bullet,
+        );
         app.store.commit_block(&source, &parent).unwrap();
         app.store.sync_index().unwrap();
         (target, source, other)
@@ -1613,8 +1456,7 @@ fn a_link_inside_an_inline_reference_child_is_followed(cx: &mut TestAppContext) 
     ws.update_in(cx, |w, window, cx| {
         w.open(target, None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let child = (0..40)
         .find_map(|ix| {
             let sel: &'static str = Box::leak(format!("hit-child-{ix}-0").into_boxed_str());
@@ -1695,12 +1537,10 @@ fn caret_survives_remote_edits(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     let page = today_page(&app, cx);
     cx.simulate_input("hello world");
-    cx.simulate_keystrokes("left left left left left");
-    cx.run_until_parked();
+    keys(cx, "left left left left left");
     remote_edit(&app, &page, ">> hello world", cx);
     // The caret stayed before "world", not at the old byte offset.
-    cx.simulate_input("big ");
-    cx.run_until_parked();
+    input(cx, "big ");
     assert_eq!(rows(&app, &page, cx)[0].0, ">> hello big world");
 }
 
@@ -1712,8 +1552,7 @@ fn caret_survives_remote_edits_after_a_selection(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
     cx.simulate_input("hello world");
-    cx.simulate_keystrokes("shift-left shift-left shift-left shift-left shift-left");
-    cx.run_until_parked();
+    keys(cx, "shift-left shift-left shift-left shift-left shift-left");
     assert_eq!(text_and_caret(&ws, cx), ("hello world".into(), 6));
     remote_edit(&app, &page, ">> hello world", cx);
     assert_eq!(
@@ -1721,8 +1560,7 @@ fn caret_survives_remote_edits_after_a_selection(cx: &mut TestAppContext) {
         (">> hello world".into(), 9),
         "the caret is still before `world`"
     );
-    cx.simulate_input("big ");
-    cx.run_until_parked();
+    input(cx, "big ");
     assert_eq!(rows(&app, &page, cx)[0].0, ">> hello big world");
 }
 
@@ -1784,8 +1622,7 @@ fn background_sync_imports_and_pushes(cx: &mut TestAppContext) {
     oc.sync_once(&mut other).unwrap();
     // Local typing, then one sync tick.
     cx.simulate_input("local words");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(6));
     cx.run_until_parked();
@@ -2027,6 +1864,25 @@ fn live_opener() -> (
     (opened, stopped, opener)
 }
 
+fn go_live(
+    ws: &Entity<Workspace>,
+    opener: utopia_ui::sync_runner::LiveOpener,
+    cx: &mut VisualTestContext,
+) {
+    use utopia_sync::relay::{Relay, RelayTransport};
+    ws.update(cx, |w, cx| {
+        w.set_live_opener(opener);
+        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
+        w.set_live_target(Some(live_target()), cx);
+    });
+}
+
+fn while_active(dir: &std::path::Path, cx: &mut VisualTestContext) {
+    use utopia_ui::appearance::{set_sync_realtime, RealtimeMode};
+    cx.update(|_, cx| set_sync_realtime(cx, RealtimeMode::WhileActive, dir).unwrap());
+    cx.run_until_parked();
+}
+
 fn live_target() -> utopia_ui::sync_runner::LiveTarget {
     utopia_ui::sync_runner::LiveTarget {
         url: "ws://127.0.0.1:1".into(),
@@ -2042,14 +1898,9 @@ fn live_target() -> utopia_ui::sync_runner::LiveTarget {
 fn always_keeps_the_realtime_socket_open(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
-    use utopia_sync::relay::{Relay, RelayTransport};
     let (_app, ws, cx) = setup(cx);
     let (opened, stopped, opener) = live_opener();
-    ws.update(cx, |w, cx| {
-        w.set_live_opener(opener);
-        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
-        w.set_live_target(Some(live_target()), cx);
-    });
+    go_live(&ws, opener, cx);
     cx.run_until_parked();
     assert!(
         ws.read_with(cx, |w, _| w.live_socket_open()),
@@ -2083,20 +1934,11 @@ fn always_keeps_the_realtime_socket_open(cx: &mut TestAppContext) {
 #[gpui::test]
 fn while_active_closes_and_reopens_the_realtime_socket_with_focus(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
-    use utopia_sync::relay::{Relay, RelayTransport};
-    use utopia_ui::appearance::{self, RealtimeMode};
     let (_app, ws, cx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
     let (opened, stopped, opener) = live_opener();
-    cx.update(|_, cx| {
-        appearance::set_sync_realtime(cx, RealtimeMode::WhileActive, dir.path()).unwrap()
-    });
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| {
-        w.set_live_opener(opener);
-        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
-        w.set_live_target(Some(live_target()), cx);
-    });
+    while_active(dir.path(), cx);
+    go_live(&ws, opener, cx);
     cx.run_until_parked();
     assert!(
         !ws.read_with(cx, |w, _| w.live_socket_open()),
@@ -2146,21 +1988,12 @@ fn while_active_closes_and_reopens_the_realtime_socket_with_focus(cx: &mut TestA
 #[gpui::test]
 fn while_active_closes_the_socket_when_the_app_leaves_from_settings(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
-    use utopia_sync::relay::{Relay, RelayTransport};
-    use utopia_ui::appearance::{self, RealtimeMode};
 
     let (_app, ws, cx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
     let (_opened, stopped, opener) = live_opener();
-    cx.update(|_, cx| {
-        appearance::set_sync_realtime(cx, RealtimeMode::WhileActive, dir.path()).unwrap()
-    });
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| {
-        w.set_live_opener(opener);
-        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
-        w.set_live_target(Some(live_target()), cx);
-    });
+    while_active(dir.path(), cx);
+    go_live(&ws, opener, cx);
     let mut settings = settings_window(cx, dir.path());
     cx.run_until_parked();
 
@@ -2192,21 +2025,12 @@ fn while_active_closes_the_socket_when_the_app_leaves_from_settings(cx: &mut Tes
 #[gpui::test]
 fn while_active_reopens_the_socket_from_the_settings_window_alone(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
-    use utopia_sync::relay::{Relay, RelayTransport};
-    use utopia_ui::appearance::{self, RealtimeMode};
 
     let (_app, ws, cx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
     let (opened, stopped, opener) = live_opener();
-    cx.update(|_, cx| {
-        appearance::set_sync_realtime(cx, RealtimeMode::WhileActive, dir.path()).unwrap()
-    });
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| {
-        w.set_live_opener(opener);
-        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
-        w.set_live_target(Some(live_target()), cx);
-    });
+    while_active(dir.path(), cx);
+    go_live(&ws, opener, cx);
     // Settings gets the keyboard while the workspace window never does: no edit, no
     // workspace activation, only a window of this app coming to the front.
     let mut settings = settings_window(cx, dir.path());
@@ -2248,20 +2072,11 @@ fn settings_window(cx: &mut VisualTestContext, dir: &std::path::Path) -> VisualT
 fn while_active_closes_the_realtime_socket_after_two_quiet_minutes(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
-    use utopia_sync::relay::{Relay, RelayTransport};
-    use utopia_ui::appearance::{self, RealtimeMode};
     let (_app, ws, cx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
     let (opened, stopped, opener) = live_opener();
-    cx.update(|_, cx| {
-        appearance::set_sync_realtime(cx, RealtimeMode::WhileActive, dir.path()).unwrap()
-    });
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| {
-        w.set_live_opener(opener);
-        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
-        w.set_live_target(Some(live_target()), cx);
-    });
+    while_active(dir.path(), cx);
+    go_live(&ws, opener, cx);
     ws.update_in(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     assert!(ws.read_with(cx, |w, _| w.live_socket_open()));
@@ -2316,20 +2131,11 @@ struct WhileActive<'a> {
 }
 
 fn while_active_workspace(cx: &mut TestAppContext) -> WhileActive<'_> {
-    use utopia_sync::relay::{Relay, RelayTransport};
-    use utopia_ui::appearance::{self, RealtimeMode};
     let (app, ws, cx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
     let (opened, stopped, opener) = live_opener();
-    cx.update(|_, cx| {
-        appearance::set_sync_realtime(cx, RealtimeMode::WhileActive, dir.path()).unwrap()
-    });
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| {
-        w.set_live_opener(opener);
-        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
-        w.set_live_target(Some(live_target()), cx);
-    });
+    while_active(dir.path(), cx);
+    go_live(&ws, opener, cx);
     ws.update_in(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     assert!(ws.read_with(cx, |w, _| w.live_socket_open()));
@@ -2359,8 +2165,7 @@ fn while_active_keystrokes_without_an_edit_keep_the_socket_open(cx: &mut TestApp
         stopped,
         ..
     } = while_active_workspace(cx);
-    cx.simulate_input("some words to move through");
-    cx.run_until_parked();
+    input(cx, "some words to move through");
     // Let the debounced text edit land (250 ms idle), so nothing after this is an edit.
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
@@ -2422,15 +2227,13 @@ fn while_active_a_keystroke_reopens_the_socket_after_the_quiet_minutes(cx: &mut 
         stopped,
         ..
     } = while_active_workspace(cx);
-    cx.simulate_input("words");
-    cx.run_until_parked();
+    input(cx, "words");
     cx.executor().advance_clock(Duration::from_secs(121));
     cx.run_until_parked();
     assert!(!ws.read_with(cx, |w, _| w.live_socket_open()));
     let version = app.read_with(cx, |a, _| a.version);
 
-    cx.simulate_keystrokes("left");
-    cx.run_until_parked();
+    keys(cx, "left");
     assert!(
         ws.read_with(cx, |w, _| w.live_socket_open()),
         "a key opens the socket back up"
@@ -2509,8 +2312,7 @@ fn while_active_a_keystroke_with_no_window_active_does_not_reopen(cx: &mut TestA
     assert!(!ws.read_with(cx, |w, _| w.live_socket_open()));
 
     cx.simulate_keystrokes("left");
-    cx.simulate_input("x");
-    cx.run_until_parked();
+    input(cx, "x");
     assert!(
         !ws.read_with(cx, |w, _| w.live_socket_open()),
         "neither a key nor an edit reopens it in the background"
@@ -2529,21 +2331,15 @@ fn while_active_a_keystroke_with_no_window_active_does_not_reopen(cx: &mut TestA
 #[gpui::test]
 fn always_ignores_keystrokes(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering;
-    use utopia_sync::relay::{Relay, RelayTransport};
     let (_app, ws, cx) = setup(cx);
     let (opened, stopped, opener) = live_opener();
-    ws.update(cx, |w, cx| {
-        w.set_live_opener(opener);
-        w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx);
-        w.set_live_target(Some(live_target()), cx);
-    });
+    go_live(&ws, opener, cx);
     ws.update_in(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     for _ in 0..10 {
         cx.simulate_keystrokes("left");
     }
-    cx.simulate_input("typed");
-    cx.run_until_parked();
+    input(cx, "typed");
     assert!(ws.read_with(cx, |w, _| w.live_socket_open()));
     assert_eq!(ws.read_with(cx, |w, _| w.live_idle_arms()), 0);
     assert_eq!(
@@ -2565,15 +2361,11 @@ fn polling_continues_while_the_realtime_socket_is_closed(cx: &mut TestAppContext
     };
     use std::time::Duration;
     use utopia_sync::relay::{Relay, RelayTransport};
-    use utopia_ui::appearance::{self, RealtimeMode};
     let (_app, ws, cx) = setup(cx);
     let dir = tempfile::tempdir().unwrap();
     let (opened, _stopped, opener) = live_opener();
     let calls = Arc::new(AtomicUsize::new(0));
-    cx.update(|_, cx| {
-        appearance::set_sync_realtime(cx, RealtimeMode::WhileActive, dir.path()).unwrap()
-    });
-    cx.run_until_parked();
+    while_active(dir.path(), cx);
     ws.update(cx, |w, cx| {
         w.set_live_opener(opener);
         w.enable_sync_with(
@@ -2609,8 +2401,7 @@ fn a_local_store_error_is_not_reported_as_offline(cx: &mut TestAppContext) {
         w.enable_sync_with(Box::new(RelayTransport::new(Relay::new(), "g")), None, cx)
     });
     cx.simulate_input("local words");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     cx.executor().advance_clock(Duration::from_secs(6));
     cx.run_until_parked();
     // `prepare` reads `sync_state`; without it the round dies before the network.
@@ -2646,8 +2437,7 @@ fn a_failed_round_backs_off(cx: &mut TestAppContext) {
     });
     // A round with work keeps the fast 5 s cadence.
     cx.simulate_input("queued words");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     cx.executor().advance_clock(Duration::from_secs(6));
     cx.run_until_parked();
     app.update(cx, |app, _| {
@@ -3053,10 +2843,8 @@ fn slash_menu_sets_block_types(cx: &mut TestAppContext) {
     use utopia_core::BlockKind;
     let (app, _ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("Plan /head");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, "Plan /head");
+    keys(cx, "enter");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "Plan ",
@@ -3064,15 +2852,12 @@ fn slash_menu_sets_block_types(cx: &mut TestAppContext) {
     );
     assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Heading(1));
     cx.simulate_input("/quote");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Quote);
     // Alt+Enter cycles bullet → to-do → done.
-    cx.simulate_keystrokes("alt-enter");
-    cx.run_until_parked();
+    keys(cx, "alt-enter");
     assert_eq!(kind_of(&app, &page, 0, cx), (BlockKind::Todo, false));
-    cx.simulate_keystrokes("alt-enter");
-    cx.run_until_parked();
+    keys(cx, "alt-enter");
     assert_eq!(kind_of(&app, &page, 0, cx), (BlockKind::Todo, true));
 }
 
@@ -3112,10 +2897,7 @@ fn open_project_block_menu(
             .remove(0);
         (page, block)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(ws, &page, cx);
     right_click(bullet_center(&block, cx), cx);
     assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
     (page, block)
@@ -3127,8 +2909,7 @@ fn fr_2_20_block_menu_closes_with_its_pane(cx: &mut TestAppContext) {
     let (page, _) = open_project_block_menu(&app, &ws, cx);
     assert_eq!(ws.read_with(cx, |w, cx| w.main_page(cx)), Some(page));
 
-    cx.simulate_keystrokes("cmd-w");
-    cx.run_until_parked();
+    keys(cx, "cmd-w");
     assert_eq!(ws.read_with(cx, |w, cx| w.stack_entries(cx).len()), 1);
     assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
 }
@@ -3144,8 +2925,7 @@ fn fr_2_20_block_menu_closes_when_undo_changes_its_block(cx: &mut TestAppContext
     right_click(bullet_center(&block, cx), cx);
     assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
 
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Bullet);
     assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
 }
@@ -3199,8 +2979,7 @@ fn fr_2_20_block_menu_on_the_bullet(cx: &mut TestAppContext) {
     use utopia_core::BlockKind;
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("Plan");
-    cx.run_until_parked();
+    input(cx, "Plan");
     let block_id = app.update(cx, |app, _| {
         app.store.page_state(&page).unwrap().live_roots()[0].clone()
     });
@@ -3220,8 +2999,7 @@ fn fr_2_20_block_menu_on_the_bullet(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("block-menu-heading-1-check").is_some());
     click_menu_item("block-menu-heading-1", cx);
     assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(kind_of(&app, &page, 0, cx).0, BlockKind::Bullet);
     assert_eq!(rows(&app, &page, cx), vec![("Plan".into(), 0)]);
 
@@ -3241,8 +3019,7 @@ fn fr_2_20_block_menu_on_the_bullet(cx: &mut TestAppContext) {
 
     right_click(at, cx);
     assert!(ws.read_with(cx, |w, _| w.block_menu_open()));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert!(!ws.read_with(cx, |w, _| w.block_menu_open()));
 
     right_click(at, cx);
@@ -3270,8 +3047,7 @@ fn fr_2_20_block_menu_cancels_an_active_drag(cx: &mut TestAppContext) {
     cx.simulate_input("First");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("Second");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let blocks = app.update(cx, |app, _| {
         app.store.page_state(&page).unwrap().live_roots()
     });
@@ -3324,8 +3100,7 @@ fn fr_2_20_block_menu_retargets_across_stacked_panes(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1550.), px(820.)));
     let today = today_page(&app, cx);
     cx.simulate_input("Journal block");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let journal_block = app.update(cx, |app, _| {
         app.store.page_state(&today).unwrap().live_roots()[0].clone()
     });
@@ -3383,17 +3158,14 @@ fn slash_template_and_today(cx: &mut TestAppContext) {
             .set_block_text(&t, &b, "Attendees::", None, None)
             .unwrap();
     });
-    cx.simulate_input("standup /meet");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, "standup /meet");
+    keys(cx, "enter");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("standup ", 0), ("Attendees::", 0)]
     );
     cx.simulate_input(" on /today");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(
         rows(&app, &page, cx)[1].0,
         "Attendees:: on [[November 2nd, 2026]]"
@@ -3404,13 +3176,10 @@ fn slash_template_and_today(cx: &mut TestAppContext) {
 fn slash_extract_block_to_page(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("a big idea /extr");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, "a big idea /extr");
+    keys(cx, "enter");
     cx.simulate_input("Big Idea");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(rows(&app, &page, cx)[0].0, "[[Big Idea]]");
     let dst = app.update(cx, |app, _| {
         app.store.find_page("Big Idea").unwrap().unwrap()
@@ -3452,14 +3221,12 @@ fn search_groups_results_under_their_page(cx: &mut TestAppContext) {
             app.store.sync_index().unwrap();
         }
     });
-    cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-f");
     assert!(
         cx.debug_bounds("jump-palette").is_some(),
         "the search palette opened"
     );
-    cx.simulate_input("atlas");
-    cx.run_until_parked();
+    input(cx, "atlas");
     let atlas_header = cx
         .debug_bounds("search-group-0")
         .expect("a header per page");
@@ -3536,8 +3303,7 @@ fn search_scope_and_age_filter_the_results(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
     });
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
+    input(cx, "zebra");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("the palette is open");
@@ -3547,11 +3313,7 @@ fn search_scope_and_age_filter_the_results(cx: &mut TestAppContext) {
         "three pages, grouped"
     );
 
-    let journal = cx
-        .debug_bounds("search-scope-journal")
-        .expect("the Journal chip");
-    cx.simulate_click(journal.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "search-scope-journal");
     assert_eq!(
         jump.read_with(cx, |j, _| j.scope()),
         utopia_store::SearchScope::Journal
@@ -3561,19 +3323,11 @@ fn search_scope_and_age_filter_the_results(cx: &mut TestAppContext) {
     assert!(groups[0].daily, "only the day is left: {groups:?}");
 
     // Pages + Today keeps the current page and drops last month's note.
-    let pages = cx
-        .debug_bounds("search-scope-pages")
-        .expect("the Pages chip");
-    cx.simulate_click(pages.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "search-scope-pages");
     let age = cx.debug_bounds("search-age").expect("the age control");
     cx.simulate_click(age.center(), gpui::Modifiers::default());
     cx.run_until_parked();
-    let today_item = cx
-        .debug_bounds("search-age-today")
-        .expect("Today in the age menu");
-    cx.simulate_click(today_item.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "search-age-today");
     assert!(
         ws.read_with(cx, |w, _| w.jump_palette().is_some()),
         "the palette is still open (the scrim did not swallow the menu click)"
@@ -3619,15 +3373,13 @@ fn search_preview_follows_the_selection(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
     });
     // A page row selected in quick jump has no block to preview.
-    cx.simulate_keystrokes("escape cmd-k");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-k");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("quick jump is open");
     assert!(jump.read_with(cx, |j, _| j.preview().is_none()));
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
+    input(cx, "zebra");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("search is open");
@@ -3662,8 +3414,7 @@ fn search_preview_follows_the_selection(cx: &mut TestAppContext) {
     );
 
     // Down moves to the other hit and the preview follows it.
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    keys(cx, "down");
     let second = jump
         .read_with(cx, |j, _| j.preview().cloned())
         .expect("the second hit is a block too");
@@ -3692,8 +3443,7 @@ fn one_palette_opens_on_pages_or_blocks(cx: &mut TestAppContext) {
 
     // Cmd+K: pages first, and the selection starts on the page (no block to preview).
     cx.simulate_keystrokes("escape cmd-k");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
+    input(cx, "zebra");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("quick jump is open");
@@ -3712,8 +3462,7 @@ fn one_palette_opens_on_pages_or_blocks(cx: &mut TestAppContext) {
 
     // Down steps over the group header to the block. Cmd+K is a jump list, so it does
     // not open the search preview (SR-4 belongs to the search dialog).
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    keys(cx, "down");
     assert!(
         jump.read_with(cx, |j, _| j.preview().is_none()),
         "quick jump opens blocks without a preview pane"
@@ -3721,8 +3470,7 @@ fn one_palette_opens_on_pages_or_blocks(cx: &mut TestAppContext) {
 
     // Cmd+Shift+F is the same palette, opened on the first block.
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
+    input(cx, "zebra");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("search is open");
@@ -3753,8 +3501,7 @@ fn group_icon_stays_on_the_top_line_when_a_name_wraps(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
     });
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
+    input(cx, "zebra");
     let icon = cx
         .debug_bounds("search-group-icon-0")
         .expect("the group icon");
@@ -3794,8 +3541,7 @@ fn search_scope_filters_page_titles(cx: &mut TestAppContext) {
     });
 
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("november");
-    cx.run_until_parked();
+    input(cx, "november");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("search is open");
@@ -3831,11 +3577,7 @@ fn search_scope_filters_page_titles(cx: &mut TestAppContext) {
         "the palette is open after the Pages click"
     );
 
-    let todos = cx
-        .debug_bounds("search-scope-to-dos")
-        .expect("the To-dos chip");
-    cx.simulate_click(todos.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "search-scope-to-dos");
     assert!(
         jump.read_with(cx, |j, _| j.page_titles()).is_empty(),
         "a page title is not a to-do"
@@ -3844,8 +3586,7 @@ fn search_scope_filters_page_titles(cx: &mut TestAppContext) {
     // The parser also inserts a date hit that fuzzy titles never matched; it obeys the
     // same scope.
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("2026-11-02");
-    cx.run_until_parked();
+    input(cx, "2026-11-02");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("search reopened");
@@ -3854,11 +3595,7 @@ fn search_scope_filters_page_titles(cx: &mut TestAppContext) {
             .contains(&day_title),
         "the ISO date resolves to the day in All"
     );
-    let pages = cx
-        .debug_bounds("search-scope-pages")
-        .expect("the Pages chip");
-    cx.simulate_click(pages.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "search-scope-pages");
     assert!(
         jump.read_with(cx, |j, _| j.page_titles()).is_empty(),
         "Pages must not keep the inserted daily date"
@@ -3866,16 +3603,11 @@ fn search_scope_filters_page_titles(cx: &mut TestAppContext) {
 
     // With no eligible row, Enter must not create a page outside the chosen scope.
     cx.simulate_keystrokes("escape cmd-k");
-    cx.simulate_input("novelpage");
-    cx.run_until_parked();
+    input(cx, "novelpage");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("quick jump reopened");
-    let journal = cx
-        .debug_bounds("search-scope-journal")
-        .expect("the Journal chip");
-    cx.simulate_click(journal.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "search-scope-journal");
     assert_eq!(
         jump.read_with(cx, |j, _| j.scope()),
         utopia_store::SearchScope::Journal
@@ -3884,8 +3616,7 @@ fn search_scope_filters_page_titles(cx: &mut TestAppContext) {
         jump.read_with(cx, |j, _| j.page_titles()).is_empty(),
         "Journal has no title row for a novel ordinary page"
     );
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert!(
         app.update(cx, |app, _| app
             .store
@@ -3911,8 +3642,7 @@ fn search_pages_scope_applies_before_the_title_limit(cx: &mut TestAppContext) {
     });
 
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("november");
-    cx.run_until_parked();
+    input(cx, "november");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("search is open");
@@ -3928,11 +3658,7 @@ fn search_pages_scope_applies_before_the_title_limit(cx: &mut TestAppContext) {
         "the ordinary page is beyond the unfiltered limit"
     );
 
-    let pages = cx
-        .debug_bounds("search-scope-pages")
-        .expect("the Pages chip");
-    cx.simulate_click(pages.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "search-scope-pages");
     assert_eq!(
         jump.read_with(cx, |j, _| j.page_titles()),
         vec!["Plans for November".to_string()],
@@ -3960,8 +3686,7 @@ fn search_scrolls_the_selected_block_into_view(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
     });
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
+    input(cx, "zebra");
     let jump = ws
         .read_with(cx, |w, _| w.jump_palette())
         .expect("search is open");
@@ -4020,8 +3745,7 @@ fn typing_does_not_requery_reference_children(cx: &mut TestAppContext) {
     assert!(before > 0, "the first build reads the children it shows");
     let version = app.read_with(cx, |a, _| a.refs_version);
 
-    cx.simulate_input("x");
-    cx.run_until_parked();
+    input(cx, "x");
     assert_eq!(
         app.read_with(cx, |a, _| a.refs_version),
         version,
@@ -4142,8 +3866,7 @@ fn a_query_block_answers_other_pages_changes_outside_the_frame(cx: &mut TestAppC
     cx.simulate_input("Read [[Dune]] #book");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("{{query: {and: [[Dune]] #book}}}");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let view = ws.read_with(cx, |w, _| w.main_view());
     assert!(
         view.read_with(cx, |v, _| v.interested_in_all_pages()),
@@ -4191,10 +3914,7 @@ fn leaving_a_page_drops_its_open_transclusions(cx: &mut TestAppContext) {
         let other = app.store.create_page("Other").unwrap();
         (target, home, other)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(home, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &home, cx);
     let content = cx
         .debug_bounds("content-1")
         .expect("the reference row is drawn");
@@ -4212,10 +3932,7 @@ fn leaving_a_page_drops_its_open_transclusions(cx: &mut TestAppContext) {
 
     // SP-1: opening another page stacks a new entry; Home's view stays, out of sight in
     // Single mode, and an entry out of sight does no work when other pages change.
-    ws.update_in(cx, |w, window, cx| {
-        w.open(other.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &other, cx);
     assert!(!view.read_with(cx, |v, _| v.is_active()));
     let hidden = view.read_with(cx, |v, _| v.rebuilds());
     app.update(cx, |app, cx| app.changed(vec![target.clone()], false, cx));
@@ -4299,10 +4016,7 @@ fn an_appearance_change_rebuilds_in_the_observer(cx: &mut TestAppContext) {
         app.store.commit_block(&page, &b).unwrap();
         page
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &page, cx);
     let view = ws.read_with(cx, |w, _| w.main_view());
     let (before, frames_before) = view.read_with(cx, |v, _| (v.rebuilds(), v.frame_rebuilds()));
 
@@ -4343,13 +4057,10 @@ fn full_search_and_quick_capture(cx: &mut TestAppContext) {
         p
     });
     cx.simulate_keystrokes("escape cmd-shift-f");
-    cx.simulate_input("zebra");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, "zebra");
+    keys(cx, "enter");
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(target.clone()));
-    cx.simulate_input("!");
-    cx.run_until_parked();
+    input(cx, "!");
     assert_eq!(
         rows(&app, &target, cx)[0].0,
         "the zebra crossing story!",
@@ -4358,8 +4069,7 @@ fn full_search_and_quick_capture(cx: &mut TestAppContext) {
     // Quick capture appends to today without leaving the page.
     cx.simulate_keystrokes("escape cmd-shift-space");
     cx.simulate_input("remember the milk");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     let today = today_page(&app, cx);
     assert!(rows(&app, &today, cx)
         .iter()
@@ -4380,15 +4090,8 @@ fn unlinked_references_link_button(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
         (m, src)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(m.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
-    let header = cx
-        .debug_bounds("unlinked-header")
-        .expect("section rendered");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    open(&ws, &m, cx);
+    click(cx, "unlinked-header");
     let link = (0..32)
         .find_map(|i| {
             let name: &'static str = Box::leak(format!("link-{i}").into_boxed_str());
@@ -4513,25 +4216,16 @@ fn unlinked_references_count_and_link_all(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
         (m, src)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(m.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &m, cx);
     // A closed row cannot know a count without searching; expanding searches.
     assert!(
         cx.debug_bounds("unlinked-count-2").is_none(),
         "a collapsed row is not searched for a count"
     );
-    let header = cx.debug_bounds("unlinked-header").expect("header");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "unlinked-header");
     cx.debug_bounds("unlinked-count-2")
         .expect("the expanded row shows how many unlinked mentions there are");
-    let link_all = cx
-        .debug_bounds("link-all")
-        .expect("Link all is offered while the section is open");
-    cx.simulate_click(link_all.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "link-all");
     assert_eq!(
         rows(&app, &src, cx)[0].0,
         "practising [[Mindfulness]] daily, then [[Mindfulness]] again",
@@ -4562,8 +4256,7 @@ fn embeds_render_and_open_as_a_pane(cx: &mut TestAppContext) {
         (p, b)
     });
     cx.simulate_input(&format!("{{{{embed: (({target}))}}}}"));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     // The embed renders the source block as an extra (editable) row.
     assert!(
         cx.debug_bounds("content-2").is_some(),
@@ -4611,8 +4304,7 @@ fn encrypted_folder_sync_from_config(cx: &mut TestAppContext) {
         )
     });
     cx.simulate_input("synced privately");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(6));
     cx.run_until_parked();
@@ -4653,12 +4345,7 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[gpui::test]
 fn graph_view_lays_out_and_opens_pages(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    show_graph(cx);
     let graph = ws.update(cx, |w, _| w.graph_view()).expect("graph shown");
     assert!(cx.debug_bounds("graph-view").is_some());
     // Alpha, Beta and today's page, linked through the journal page.
@@ -4683,10 +4370,8 @@ fn graph_view_lays_out_and_opens_pages(cx: &mut TestAppContext) {
     );
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(alpha));
     // Escape closes it too.
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-g");
+    keys(cx, "escape");
     assert!(ws.update(cx, |w, _| w.graph_view()).is_none());
 }
 
@@ -4702,17 +4387,13 @@ fn opening_a_page_closes_the_graph(cx: &mut TestAppContext) {
         a.store.ensure_first_block(&p).unwrap();
         p
     });
-    cx.simulate_keystrokes("escape cmd-shift-g");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-g");
     assert!(
         ws.update(cx, |w, _| w.graph_view()).is_some(),
         "the graph is up"
     );
     // Every one of those paths calls `Workspace::open` for the main pane.
-    ws.update_in(cx, |w, window, cx| {
-        w.open(alpha.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &alpha, cx);
     assert!(
         ws.update(cx, |w, _| w.graph_view()).is_none(),
         "the graph gives way to the page it was hiding"
@@ -4725,11 +4406,9 @@ fn opening_a_page_closes_the_graph(cx: &mut TestAppContext) {
 fn graph_sizes_nodes_by_links(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     cx.simulate_input("[[Alpha]] [[Alpha]] [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-g");
     let graph = ws.update(cx, |w, _| w.graph_view()).expect("graph shown");
     let alpha = app.update(cx, |a, _| a.store.find_page("Alpha").unwrap().unwrap());
     let today = today_page(&app, cx);
@@ -4759,12 +4438,7 @@ fn graph_sizes_nodes_by_links(cx: &mut TestAppContext) {
 #[gpui::test]
 fn graph_hover_shows_a_floating_card(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    show_graph(cx);
     let graph = ws.update(cx, |w, _| w.graph_view()).expect("graph shown");
     let alpha = app.update(cx, |a, _| a.store.find_page("Alpha").unwrap().unwrap());
     let nodes = graph.update(cx, |g, _| g.node_count());
@@ -4802,12 +4476,7 @@ fn graph_hover_shows_a_floating_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn graph_cmd_click_opens_a_pane(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    show_graph(cx);
     let graph = ws.update(cx, |w, _| w.graph_view()).expect("graph shown");
     let main = ws.update(cx, |w, cx| w.main_page(cx)).unwrap();
     let alpha = app.update(cx, |a, _| a.store.find_page("Alpha").unwrap().unwrap());
@@ -4838,19 +4507,9 @@ fn graph_cmd_click_opens_a_pane(cx: &mut TestAppContext) {
 #[gpui::test]
 fn graph_panel_sits_beside_the_page(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    show_graph(cx);
     let main = ws.update(cx, |w, cx| w.main_page(cx)).unwrap();
-    let local = cx
-        .debug_bounds("graph-local")
-        .expect("Around this page filter")
-        .center();
-    cx.simulate_click(local, Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "graph-local");
     assert!(
         ws.update(cx, |w, _| w.graph_view()).is_none(),
         "the full-screen graph gives way to the panel"
@@ -4880,9 +4539,7 @@ fn graph_panel_sits_beside_the_page(cx: &mut TestAppContext) {
     assert_eq!(panel.update(cx, |g, _| g.origin()), Some(alpha));
 
     // "All pages" returns to the full-screen mode.
-    let expand = cx.debug_bounds("graph-expand").unwrap().center();
-    cx.simulate_click(expand, Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "graph-expand");
     assert!(ws.update(cx, |w, _| w.graph_panel()).is_none());
     assert!(ws.update(cx, |w, _| w.graph_view()).is_some());
 }
@@ -4900,10 +4557,7 @@ fn graph_panel_keeps_the_sidebar_pages_origin(cx: &mut TestAppContext) {
         app.store.ensure_first_block(&b).unwrap();
         (a, b)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(a.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &a, cx);
     cx.simulate_resize(size(px(1280.), px(820.)));
     // Beta beside Alpha, so its own page menu is the one we use.
     ws.update_in(cx, |w, window, cx| {
@@ -4915,17 +4569,10 @@ fn graph_panel_keeps_the_sidebar_pages_origin(cx: &mut TestAppContext) {
         .expect("the sidebar card's page menu");
     cx.simulate_click(menu.center(), Modifiers::default());
     cx.run_until_parked();
-    let item = cx.debug_bounds("page-menu-graph").expect("Open in graph");
-    cx.simulate_click(item.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "page-menu-graph");
     let graph = ws.update(cx, |w, _| w.graph_view()).expect("graph shown");
     assert_eq!(graph.update(cx, |g, _| g.origin()), Some(b.clone()));
-    let local = cx
-        .debug_bounds("graph-local")
-        .expect("Around this page filter")
-        .center();
-    cx.simulate_click(local, Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "graph-local");
     let panel = ws.update(cx, |w, _| w.graph_panel()).expect("panel open");
     assert_eq!(
         panel.update(cx, |g, _| g.origin()),
@@ -4948,10 +4595,7 @@ fn reopening_the_sidebar_keeps_the_graph_panels_origin(cx: &mut TestAppContext) 
         app.store.ensure_first_block(&b).unwrap();
         (a, b)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(a.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &a, cx);
     cx.simulate_resize(size(px(1280.), px(820.)));
     // Beta beside Alpha, then its menu's "Open in graph" and the sidebar panel, so the
     // panel's origin is Beta while the main pane still shows Alpha.
@@ -4964,15 +4608,8 @@ fn reopening_the_sidebar_keeps_the_graph_panels_origin(cx: &mut TestAppContext) 
         .expect("the sidebar card's page menu");
     cx.simulate_click(menu.center(), Modifiers::default());
     cx.run_until_parked();
-    let item = cx.debug_bounds("page-menu-graph").expect("Open in graph");
-    cx.simulate_click(item.center(), Modifiers::default());
-    cx.run_until_parked();
-    let local = cx
-        .debug_bounds("graph-local")
-        .expect("Around this page filter")
-        .center();
-    cx.simulate_click(local, Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "page-menu-graph");
+    click(cx, "graph-local");
     let panel = ws.update(cx, |w, _| w.graph_panel()).expect("panel open");
     assert_eq!(panel.update(cx, |g, _| g.origin()), Some(b.clone()));
     // Zoom the panel, so a view reset on reopen is visible as well as the origin move.
@@ -4987,10 +4624,8 @@ fn reopening_the_sidebar_keeps_the_graph_panels_origin(cx: &mut TestAppContext) 
     assert!(zoom != 1.0, "the wheel zoomed the panel: {zoom}");
 
     // Hiding and reopening the sidebar without opening anything is not a navigation.
-    cx.simulate_keystrokes("cmd-shift-\\");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-\\");
+    keys(cx, "cmd-shift-\\");
     let panel = ws.update(cx, |w, _| w.graph_panel()).expect("panel stays");
     assert_eq!(
         panel.update(cx, |g, _| g.origin()),
@@ -5010,18 +4645,8 @@ fn reopening_the_sidebar_keeps_the_graph_panels_origin(cx: &mut TestAppContext) 
 #[gpui::test]
 fn graph_panel_refreshes_after_new_links(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
-    let local = cx
-        .debug_bounds("graph-local")
-        .expect("Around this page filter")
-        .center();
-    cx.simulate_click(local, Modifiers::default());
-    cx.run_until_parked();
+    show_graph(cx);
+    click(cx, "graph-local");
     let panel = ws.update(cx, |w, _| w.graph_panel()).expect("panel open");
     assert_eq!(panel.update(cx, |g, _| g.node_count()), 3);
     assert_eq!(panel.update(cx, |g, _| g.edge_count()), 2);
@@ -5064,26 +4689,15 @@ fn graph_panel_refreshes_after_new_links(cx: &mut TestAppContext) {
 #[gpui::test]
 fn hidden_graph_panel_does_no_work(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
-    let local = cx
-        .debug_bounds("graph-local")
-        .expect("Around this page filter")
-        .center();
-    cx.simulate_click(local, Modifiers::default());
-    cx.run_until_parked();
+    show_graph(cx);
+    click(cx, "graph-local");
     let panel = ws.update(cx, |w, _| w.graph_panel()).expect("panel open");
     let today = ws.update(cx, |w, cx| w.main_page(cx)).expect("a page");
     assert_eq!(panel.update(cx, |g, _| g.origin()), Some(today.clone()));
     assert_eq!(panel.update(cx, |g, _| g.node_count()), 3);
 
     // Hide the sidebar: the panel stays (reopening brings it back) but is not rendered.
-    cx.simulate_keystrokes("cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-\\");
     let block = app.update(cx, |app, _| {
         app.store
             .page_state(&today)
@@ -5103,10 +4717,7 @@ fn hidden_graph_panel_does_no_work(cx: &mut TestAppContext) {
         app.changed(vec![today.clone()], true, cx);
     });
     let alpha = app.update(cx, |a, _| a.store.find_page("Alpha").unwrap().unwrap());
-    ws.update_in(cx, |w, window, cx| {
-        w.open(alpha.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &alpha, cx);
     assert_eq!(
         panel.update(cx, |g, _| g.node_count()),
         3,
@@ -5119,8 +4730,7 @@ fn hidden_graph_panel_does_no_work(cx: &mut TestAppContext) {
     );
 
     // Reopening the sidebar refreshes it once, from the index and the page now open.
-    cx.simulate_keystrokes("cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-\\");
     assert!(
         cx.debug_bounds("right-sidebar").is_some(),
         "sidebar reopened"
@@ -5135,26 +4745,14 @@ fn hidden_graph_panel_does_no_work(cx: &mut TestAppContext) {
 #[gpui::test]
 fn closing_the_graph_panel_restores_focus(cx: &mut TestAppContext) {
     let (_app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
-    let local = cx
-        .debug_bounds("graph-local")
-        .expect("Around this page filter")
-        .center();
-    cx.simulate_click(local, Modifiers::default());
-    cx.run_until_parked();
+    show_graph(cx);
+    click(cx, "graph-local");
     let canvas = cx.debug_bounds("graph-canvas").expect("panel canvas");
     cx.simulate_click(canvas.origin + point(px(6.), px(6.)), Modifiers::default());
     cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert!(ws.update(cx, |w, _| w.graph_panel()).is_none());
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
+    keys(cx, "cmd-k");
     assert!(
         cx.debug_bounds("jump-palette").is_some(),
         "workspace shortcuts work after closing the panel"
@@ -5167,27 +4765,15 @@ fn closing_the_graph_panel_restores_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn hiding_the_sidebar_restores_focus_from_the_graph_panel(cx: &mut TestAppContext) {
     let (_app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
-    let local = cx
-        .debug_bounds("graph-local")
-        .expect("Around this page filter")
-        .center();
-    cx.simulate_click(local, Modifiers::default());
-    cx.run_until_parked();
+    show_graph(cx);
+    click(cx, "graph-local");
     let canvas = cx.debug_bounds("graph-canvas").expect("panel canvas");
     cx.simulate_click(canvas.origin + point(px(6.), px(6.)), Modifiers::default());
     cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-shift-\\");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-\\");
     // The panel is still logically open; it is just not drawn any more.
     assert!(ws.update(cx, |w, _| w.graph_panel()).is_some());
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
+    keys(cx, "cmd-k");
     assert!(
         cx.debug_bounds("jump-palette").is_some(),
         "workspace shortcuts work after hiding the sidebar"
@@ -5199,12 +4785,7 @@ fn hiding_the_sidebar_restores_focus_from_the_graph_panel(cx: &mut TestAppContex
 #[gpui::test]
 fn graph_cmd_click_split_restores_focus(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    show_graph(cx);
     let graph = ws.update(cx, |w, _| w.graph_view()).expect("graph shown");
     let alpha = app.update(cx, |a, _| a.store.find_page("Alpha").unwrap().unwrap());
     let nodes = graph.update(cx, |g, _| g.node_count());
@@ -5222,8 +4803,7 @@ fn graph_cmd_click_split_restores_focus(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.stack_pages(cx)).last(),
         Some(&Some(alpha))
     );
-    cx.simulate_keystrokes("cmd-k");
-    cx.run_until_parked();
+    keys(cx, "cmd-k");
     assert!(
         cx.debug_bounds("jump-palette").is_some(),
         "workspace shortcuts work after the split opens"
@@ -5235,12 +4815,7 @@ fn graph_cmd_click_split_restores_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn graph_zoom_control_does_not_click_through(cx: &mut TestAppContext) {
     let (_app, ws, cx) = setup(cx);
-    cx.simulate_input("[[Alpha]] meets [[Beta]]");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(1280.), px(820.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    show_graph(cx);
     let graph = ws.update(cx, |w, _| w.graph_view()).expect("graph shown");
     let plus = cx
         .debug_bounds("graph-zoom-in")
@@ -5292,8 +4867,7 @@ fn dropped_files_become_attachments(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.drop_files(std::slice::from_ref(&file), window, cx)
     });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let page = today_page(&app, cx);
     let hash = utopia_store::sha256_hex(b"meeting minutes");
     assert_eq!(
@@ -5373,8 +4947,7 @@ fn pdf_viewer(
 #[gpui::test]
 fn graph_over_a_pdf_does_not_bring_it_back(cx: &mut TestAppContext) {
     let (_dir, _app, ws, _view, cx) = pdf_viewer(cx, size(px(1280.), px(900.)));
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-g");
     assert!(
         ws.update(cx, |w, _| w.graph_view()).is_some(),
         "the graph is up"
@@ -5383,8 +4956,7 @@ fn graph_over_a_pdf_does_not_bring_it_back(cx: &mut TestAppContext) {
         ws.update(cx, |w, _| w.pdf_view()).is_none(),
         "the graph replaced the PDF; it is not hidden behind it"
     );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert!(ws.update(cx, |w, _| w.graph_view()).is_none());
     assert!(
         ws.update(cx, |w, _| w.pdf_view()).is_none(),
@@ -5659,8 +5231,7 @@ fn daily_notes_feed_scrolls_into_older_days(cx: &mut TestAppContext) {
     cx.simulate_input("hello");
     cx.simulate_keystrokes("down cmd-right");
     cx.simulate_input(" edited");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(day_texts(&app, today(), cx), ["hello"]);
     assert_eq!(
         day_texts(&app, today() - chrono::Duration::days(2), cx),
@@ -5740,14 +5311,9 @@ fn fr_1_1_feed_stops_at_the_oldest_daily_page(cx: &mut TestAppContext) {
     // the only note (2026-10-10) but inside the loaded window (down to 2026-10-04).
     let inside = NaiveDate::from_ymd_opt(2026, 10, 8).unwrap();
     assert_eq!(inside, today() - chrono::Duration::days(25));
-    let folded = cx
-        .debug_bounds("empty-day-2026-10-08")
-        .expect("a blank day inside the window");
-    cx.simulate_click(folded.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "empty-day-2026-10-08");
     cx.simulate_input("late note");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         ws.update(cx, |w, cx| w.journal_shown_through(cx)),
         Some(shown),
@@ -5783,10 +5349,7 @@ fn fr_1_2_visited_day_does_not_extend_the_feed(cx: &mut TestAppContext) {
     });
     // Visit (do not write) a day years back: a draft for the session (FR-1.2).
     let visited = NaiveDate::from_ymd_opt(2019, 1, 1).unwrap();
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(visited, false, false, window, cx)
-    });
-    cx.run_until_parked();
+    open_date(&ws, visited, false, false, cx);
     assert!(
         app.update(cx, |app, _| app.store.is_draft(&PageId::for_date(visited))),
         "opening a date only drafts it"
@@ -5820,8 +5383,7 @@ fn fr_1_2_feed_reopens_when_an_older_day_appears(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     // Today's note only: the feed ends at once.
     cx.simulate_input("today's note");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert!(
         cx.debug_bounds("feed-end").is_some(),
         "there is no older note yet"
@@ -5877,8 +5439,7 @@ fn feed_blank_day_is_written_by_typing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(daily_count(&app, cx), 0, "clicking is not writing");
     cx.simulate_input("filled in later");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let written: Vec<NaiveDate> = app.update(cx, |app, _| {
         app.store
             .list_pages(true)
@@ -5898,8 +5459,7 @@ fn feed_blank_day_is_written_by_typing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn empty_day_opens_on_a_click(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         ws.update(cx, |w, cx| w.open_journal_days(cx)),
         1,
@@ -5913,8 +5473,7 @@ fn empty_day_opens_on_a_click(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(daily_count(&app, cx), 0, "clicking is not writing");
     cx.simulate_input("picked up later");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(day_texts(&app, day, cx), ["picked up later"]);
     assert_eq!(
         ws.update(cx, |w, cx| w.open_journal_days(cx)),
@@ -5929,8 +5488,7 @@ fn empty_day_opens_on_a_click(cx: &mut TestAppContext) {
 #[gpui::test]
 fn fr_1_2_starting_a_draft_does_not_flush_the_index(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let day = today() - chrono::Duration::days(4);
     let before = app.read_with(cx, |app, _| app.refs_version);
     let selector: &'static str =
@@ -5956,8 +5514,7 @@ fn shortcuts_work_after_scrolling_the_caret_away(cx: &mut TestAppContext) {
     for _ in 0..5 {
         scroll_main(cx, -4000.);
     }
-    cx.simulate_keystrokes("cmd-[");
-    cx.run_until_parked();
+    keys(cx, "cmd-[");
     let shown = ws.update(cx, |w, cx| w.main_page(cx)).unwrap();
     assert_eq!(shown, PageId::for_date(today().pred_opt().unwrap()));
 }
@@ -5972,10 +5529,7 @@ fn fr_1_2_typing_survives_a_merged_promotion(cx: &mut TestAppContext) {
     let day = today();
     let draft = app.update(cx, |app, _| app.store.draft_daily(day).unwrap());
     // Show the day as a draft, caret in its first block, before the remote copy lands.
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(day, false, true, window, cx)
-    });
-    cx.run_until_parked();
+    open_date(&ws, day, false, true, cx);
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(draft.clone()));
     // Another device deleted the day's deterministic id and wrote it under a fresh one;
     // only that page arrives, while the draft is still open here.
@@ -5992,8 +5546,7 @@ fn fr_1_2_typing_survives_a_merged_promotion(cx: &mut TestAppContext) {
     app.update(cx, |app, cx| app.changed(Vec::new(), false, cx));
     cx.run_until_parked();
     // First keystroke: promotes the draft, merges it into the day's page and redirects.
-    cx.simulate_input("t");
-    cx.run_until_parked();
+    input(cx, "t");
     assert_eq!(
         ws.update(cx, |w, cx| w.main_page(cx)),
         Some(live.clone()),
@@ -6010,8 +5563,7 @@ fn fr_1_2_typing_survives_a_merged_promotion(cx: &mut TestAppContext) {
     );
     // The second keystroke must land on the day, not on the discarded draft.
     cx.simulate_input("y");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(rows(&app, &live, cx), [("ty".to_string(), 0)]);
 }
 
@@ -6023,10 +5575,7 @@ fn fr_1_2_opening_a_day_replaces_a_stale_draft_everywhere(cx: &mut TestAppContex
     let (app, ws, cx) = setup(cx);
     let day = today();
     let draft = app.update(cx, |app, _| app.store.draft_daily(day).unwrap());
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(day, false, true, window, cx)
-    });
-    cx.run_until_parked();
+    open_date(&ws, day, false, true, cx);
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(draft.clone()));
     // Another device wrote the day under a fresh id while this draft was open.
     let live = app.update(cx, |app, _| {
@@ -6042,10 +5591,7 @@ fn fr_1_2_opening_a_day_replaces_a_stale_draft_everywhere(cx: &mut TestAppContex
     app.update(cx, |app, cx| app.changed(Vec::new(), false, cx));
     cx.run_until_parked();
     // Opening the date in a sidebar pane retires the stale draft.
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(day, true, false, window, cx)
-    });
-    cx.run_until_parked();
+    open_date(&ws, day, true, false, cx);
     assert_eq!(
         ws.update(cx, |w, cx| w.main_page(cx)),
         Some(live.clone()),
@@ -6066,10 +5612,7 @@ fn fr_1_2_undo_after_a_merged_promotion_keeps_the_editor(cx: &mut TestAppContext
     let (app, ws, cx) = setup(cx);
     let day = today();
     let draft = app.update(cx, |app, _| app.store.draft_daily(day).unwrap());
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(day, false, true, window, cx)
-    });
-    cx.run_until_parked();
+    open_date(&ws, day, false, true, cx);
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(draft.clone()));
     // Another device wrote the day under a fresh id; only that page arrives.
     let live = app.update(cx, |app, _| {
@@ -6085,16 +5628,14 @@ fn fr_1_2_undo_after_a_merged_promotion_keeps_the_editor(cx: &mut TestAppContext
     app.update(cx, |app, cx| app.changed(Vec::new(), false, cx));
     cx.run_until_parked();
     // One keystroke promotes the draft and merges it into the day's page.
-    cx.simulate_input("t");
-    cx.run_until_parked();
+    input(cx, "t");
     let target_page = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.update(cx, |w, cx| {
             w.editor().read(cx).target().map(|t| t.page.clone())
         })
     };
     // Undo restores the caret: it must point at the page that owns the day.
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(
         target_page(&ws, cx),
         Some(live.clone()),
@@ -6102,8 +5643,7 @@ fn fr_1_2_undo_after_a_merged_promotion_keeps_the_editor(cx: &mut TestAppContext
     );
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(live.clone()));
     // So does redo.
-    cx.simulate_keystrokes("cmd-shift-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-z");
     assert_eq!(
         target_page(&ws, cx),
         Some(live.clone()),
@@ -6111,8 +5651,7 @@ fn fr_1_2_undo_after_a_merged_promotion_keeps_the_editor(cx: &mut TestAppContext
     );
     // The focused row is drawn, so the next keystroke reaches the day.
     cx.simulate_input("y");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(rows(&app, &live, cx), [("ty".to_string(), 0)]);
 }
 
@@ -6122,16 +5661,12 @@ fn fr_1_2_undo_after_a_merged_promotion_keeps_the_editor(cx: &mut TestAppContext
 #[gpui::test]
 fn fr_1_2_visiting_a_day_does_not_flush_the_index(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let before = app.read_with(cx, |app, _| app.refs_version);
 
     // Quick jump / previous day (`open_date`): a draft until written.
     let day = today() - chrono::Duration::days(6);
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(day, false, false, window, cx)
-    });
-    cx.run_until_parked();
+    open_date(&ws, day, false, false, cx);
     assert!(
         app.read_with(cx, |app, _| app.store.is_draft(&PageId::for_date(day))),
         "the day is a draft"
@@ -6143,15 +5678,9 @@ fn fr_1_2_visiting_a_day_does_not_flush_the_index(cx: &mut TestAppContext) {
     );
 
     // The day header's calendar (`pick_date` on the page view).
-    let title = cx.debug_bounds("page-title").expect("the day's header");
-    cx.simulate_click(title.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "page-title");
     // The calendar opens on the day's own month (October, for `day` above).
-    let cell = cx
-        .debug_bounds("cal-pop-2026-10-15")
-        .expect("the header calendar opens");
-    cx.simulate_click(cell.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "cal-pop-2026-10-15");
     assert_eq!(
         app.read_with(cx, |app, _| app.refs_version),
         before,
@@ -6173,25 +5702,19 @@ fn fr_1_2_a_day_becomes_a_page_when_written(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     // Launch shows today with the caret in its block (AC-1.1), but writes nothing.
     assert_eq!(daily_count(&app, cx), 0);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(daily_count(&app, cx), 0, "looking is not writing");
     // Visiting other days (calendar, previous day) writes nothing either.
     let yesterday = today().pred_opt().unwrap();
     ws.update_in(cx, |w, window, cx| {
         w.open_date(yesterday, false, true, window, cx)
     });
-    cx.simulate_keystrokes("escape cmd-[");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-[");
     assert_eq!(daily_count(&app, cx), 0);
     // The first keystroke writes the day, under its date identity (§10.3).
-    ws.update_in(cx, |w, window, cx| {
-        w.open_date(yesterday, false, true, window, cx)
-    });
-    cx.run_until_parked();
+    open_date(&ws, yesterday, false, true, cx);
     cx.simulate_input("x");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(daily_count(&app, cx), 1);
     assert_eq!(day_texts(&app, yesterday, cx), ["x"]);
     let id = app.update(cx, |app, _| app.store.find_page("2026-11-01").unwrap());
@@ -6252,13 +5775,11 @@ fn relative_date_links(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     // Autocomplete offers tomorrow's page first.
     cx.simulate_input("Pay rent [[tomorrow");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     // A closed link is replaced once the caret leaves it.
     cx.simulate_keystrokes("cmd-right enter");
     cx.simulate_input("Met Ana [[Yesterday]] and #[[next friday]] too");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         day_texts(&app, today(), cx),
         [
@@ -6301,12 +5822,10 @@ fn opening_bracket_wraps_the_selection(cx: &mut TestAppContext) {
     cx.simulate_input("Met Ana about launch");
     cx.simulate_keystrokes("shift-left shift-left shift-left shift-left shift-left shift-left");
     assert_eq!(selected_text(&ws, cx), "launch");
-    cx.simulate_input("[");
-    cx.run_until_parked();
+    input(cx, "[");
     assert_eq!(rows(&app, &page, cx)[0].0, "Met Ana about [launch]");
     assert_eq!(selected_text(&ws, cx), "launch", "still selected, inside");
-    cx.simulate_input("[");
-    cx.run_until_parked();
+    input(cx, "[");
     assert_eq!(rows(&app, &page, cx)[0].0, "Met Ana about [[launch]]");
     assert_eq!(selected_text(&ws, cx), "launch");
     assert!(
@@ -6314,8 +5833,7 @@ fn opening_bracket_wraps_the_selection(cx: &mut TestAppContext) {
         "the user made the link; no menu offers to replace it"
     );
     // Leaving the block commits it like any typed link.
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     app.update(cx, |app, _| {
         app.store.sync_index().unwrap();
         let launch = app.store.find_page("launch").unwrap().expect("linked page");
@@ -6337,27 +5855,22 @@ fn bracket_wrap_is_one_undo_step(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("left left left left shift-left shift-left shift-left shift-left");
     assert_eq!(selected_text(&ws, cx), "日本語👩‍👩‍👧");
-    cx.simulate_input("(");
-    cx.run_until_parked();
+    input(cx, "(");
     assert_eq!(rows(&app, &page, cx)[0].0, "see (日本語👩‍👩‍👧) now");
     // Commit between the two, so they are separate undo steps rather than coalescing.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
-    cx.simulate_input("{");
-    cx.run_until_parked();
+    input(cx, "{");
     assert_eq!(rows(&app, &page, cx)[0].0, "see ({日本語👩‍👩‍👧}) now");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(rows(&app, &page, cx)[0].0, "see (日本語👩‍👩‍👧) now");
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(rows(&app, &page, cx)[0].0, "see 日本語👩‍👩‍👧 now");
-    cx.simulate_keystrokes("cmd-shift-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-z");
     assert_eq!(rows(&app, &page, cx)[0].0, "see (日本語👩‍👩‍👧) now");
 }
 
@@ -6370,8 +5883,7 @@ fn only_plain_brackets_wrap(cx: &mut TestAppContext) {
     let page = today_page(&app, cx);
     cx.simulate_input("say hi");
     cx.simulate_keystrokes("shift-left shift-left");
-    cx.simulate_input("\"");
-    cx.run_until_parked();
+    input(cx, "\"");
     assert_eq!(rows(&app, &page, cx)[0].0, "say \"");
     cx.simulate_input("hi");
     cx.simulate_keystrokes("shift-left shift-left");
@@ -6413,30 +5925,24 @@ fn tab_accepts_the_highlighted_suggestion(cx: &mut TestAppContext) {
         app.store.create_page("Modern Religion").unwrap();
     });
     // `[[`: the first suggestion.
-    cx.simulate_input("Met [[ana");
-    cx.run_until_parked();
+    input(cx, "Met [[ana");
     let first = highlighted(&ws, cx);
     assert!(first.starts_with("Ana"), "{first}");
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(rows(&app, &page, cx)[0].0, format!("Met [[{first}]]"));
     // A moved highlight is what Tab takes.
-    cx.simulate_input(" and [[ana");
-    cx.run_until_parked();
+    input(cx, " and [[ana");
     cx.simulate_keystrokes("down");
     let second = highlighted(&ws, cx);
     assert_ne!(second, first);
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         format!("Met [[{first}]] and [[{second}]]")
     );
     // `#`: the canonical multi-word tag.
-    cx.simulate_input(" #mod");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    input(cx, " #mod");
+    keys(cx, "tab");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         format!("Met [[{first}]] and [[{second}]] #[[Modern Religion]]")
@@ -6447,10 +5953,8 @@ fn tab_accepts_the_highlighted_suggestion(cx: &mut TestAppContext) {
 
     // `((`: a block reference.
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("see ((Met");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    input(cx, "see ((Met");
+    keys(cx, "tab");
     let (target, text) = app.update(cx, |app, _| {
         let st = app.store.page_state(&page).unwrap();
         let roots = st.live_roots();
@@ -6460,10 +5964,8 @@ fn tab_accepts_the_highlighted_suggestion(cx: &mut TestAppContext) {
 
     // `/`: the slash menu runs the command.
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("Plan /head");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    input(cx, "Plan /head");
+    keys(cx, "tab");
     let r = rows(&app, &page, cx);
     assert_eq!(rows_str(&r)[2], ("Plan ", 0), "accepted, not indented");
     let kind = app.update(cx, |app, _| {
@@ -6473,8 +5975,7 @@ fn tab_accepts_the_highlighted_suggestion(cx: &mut TestAppContext) {
     assert_eq!(kind, BlockKind::Heading(1));
 
     // No menu: Tab indents as before.
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(
         rows(&app, &page, cx)[2].1,
         1,
@@ -6497,16 +5998,12 @@ fn accept_suggestion_can_be_rebound(cx: &mut TestAppContext) {
     });
     cx.simulate_input("first");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("[[ana");
-    cx.run_until_parked();
+    input(cx, "[[ana");
     let first = highlighted(&ws, cx);
-    cx.simulate_keystrokes("ctrl-y");
-    cx.run_until_parked();
+    keys(cx, "ctrl-y");
     assert_eq!(rows(&app, &page, cx)[1].0, format!("[[{first}]]"));
-    cx.simulate_input(" [[ana");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    input(cx, " [[ana");
+    keys(cx, "tab");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("first", 0), (format!("[[{first}]] [[ana]]").as_str(), 1)]
@@ -6531,8 +6028,7 @@ fn clicking_a_rendered_link_follows_it(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| {
         w.open(src.clone(), None, None, false, window, cx)
     });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let content = cx.debug_bounds("content-1").expect("the block is rendered");
     let line = gpui::px(utopia_ui::theme::LINE_HEIGHT);
     // Past the link: the row starts editing, the page stays.
@@ -6541,8 +6037,7 @@ fn clicking_a_rendered_link_follows_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(src.clone()));
     assert!(ws.update(cx, |w, cx| w.editor().read(cx).target().is_some()));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let on_link = gpui::point(content.left() + gpui::px(6.), content.top() + line / 2.);
     cx.simulate_click(on_link, gpui::Modifiers::default());
     cx.run_until_parked();
@@ -6576,8 +6071,7 @@ fn brackets_pair_as_you_type(cx: &mut TestAppContext) {
     cx.simulate_input("]");
     assert_eq!(text_and_caret(&ws, cx), ("call (Ana) {x} []".into(), 17));
     // Typing a whole link by hand still gives one pair of each.
-    cx.simulate_input(" [[x]] done");
-    cx.run_until_parked();
+    input(cx, " [[x]] done");
     assert_eq!(rows(&app, &page, cx)[0].0, "call (Ana) {x} [] [[x]] done");
     // Before a word character: no closer.
     cx.simulate_keystrokes("home");
@@ -6606,8 +6100,7 @@ fn backspace_removes_an_empty_pair(cx: &mut TestAppContext) {
     cx.simulate_input("{x");
     cx.simulate_keystrokes("backspace");
     assert_eq!(text_and_caret(&ws, cx), ("a {}".into(), 3));
-    cx.simulate_keystrokes("backspace");
-    cx.run_until_parked();
+    keys(cx, "backspace");
     assert_eq!(rows(&app, &page, cx)[0].0, "a ");
 }
 
@@ -6625,11 +6118,9 @@ fn bracket_pair_is_one_undo_step(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
     assert_eq!(rows(&app, &page, cx)[0].0, "note ()");
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(rows(&app, &page, cx)[0].0, "note ");
-    cx.simulate_keystrokes("cmd-shift-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-z");
     assert_eq!(rows(&app, &page, cx)[0].0, "note ()");
     let _ = ws;
 }
@@ -6645,11 +6136,9 @@ fn auto_closed_links_complete_cleanly(cx: &mut TestAppContext) {
         app.store.create_page("Ana Lovelace").unwrap();
         app.store.create_page("Modern Religion").unwrap();
     });
-    cx.simulate_input("Met [[");
-    cx.run_until_parked();
+    input(cx, "Met [[");
     assert_eq!(text_and_caret(&ws, cx), ("Met [[]]".into(), 6));
-    cx.simulate_input("An");
-    cx.run_until_parked();
+    input(cx, "An");
     assert_eq!(
         ws.update(cx, |w, cx| w.editor().read(cx).autocomplete().kind()),
         Some(AcKind::Page),
@@ -6663,15 +6152,12 @@ fn auto_closed_links_complete_cleanly(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
         assert!(app.store.find_page("An").unwrap().is_none());
     });
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     let want = "Met [[Ana Lovelace]]";
     assert_eq!(text_and_caret(&ws, cx), (want.into(), want.len()));
     // Enter, and the `#[[` form.
-    cx.simulate_input(" on #[[mod");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    input(cx, " on #[[mod");
+    keys(cx, "enter");
     let want = "Met [[Ana Lovelace]] on #[[Modern Religion]]";
     assert_eq!(text_and_caret(&ws, cx), (want.into(), want.len()));
     // Once the caret is out of the link, the idle commit runs and the edge appears.
@@ -6686,11 +6172,9 @@ fn auto_closed_links_complete_cleanly(cx: &mut TestAppContext) {
     });
     // `((`: a block reference, closers replaced too.
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("see ((Met");
-    cx.run_until_parked();
+    input(cx, "see ((Met");
     assert_eq!(text_and_caret(&ws, cx).0, "see ((Met))");
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     let (target, text) = app.update(cx, |app, _| {
         let st = app.store.page_state(&page).unwrap();
         let roots = st.live_roots();
@@ -6922,23 +6406,18 @@ fn add_block(
     text: &str,
     cx: &mut VisualTestContext,
 ) -> utopia_core::BlockId {
-    use utopia_core::{BlockKind, Command};
+    use utopia_core::BlockKind;
     let id = utopia_core::BlockId::new();
     app.update(cx, |app, _| {
         let after = app.store.page_state(page).unwrap().live_roots()[0].clone();
-        app.store
-            .execute(
-                page,
-                vec![Command::InsertBlock {
-                    id: id.clone(),
-                    parent: None,
-                    after: Some(after),
-                    text: text.to_string(),
-                    kind: BlockKind::Bullet,
-                }],
-                Default::default(),
-            )
-            .unwrap();
+        app.store.insert_block(
+            page,
+            id.clone(),
+            None,
+            Some(after),
+            text.to_string(),
+            BlockKind::Bullet,
+        );
     });
     id
 }
@@ -7367,8 +6846,7 @@ fn wrapped_relative_date_expands_on_finish(cx: &mut TestAppContext) {
         "shift-left shift-left shift-left shift-left shift-left shift-left shift-left shift-left",
     );
     cx.simulate_input("[[");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         day_texts(&app, today(), cx),
         ["Pay rent [[November 3rd, 2026]]"]
@@ -7384,8 +6862,7 @@ fn auto_closed_relative_date_expands_on_finish(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     // Escape twice: close the menu, then leave the block.
     cx.simulate_input("a [[tomorrow");
-    cx.simulate_keystrokes("escape escape");
-    cx.run_until_parked();
+    keys(cx, "escape escape");
     assert_eq!(day_texts(&app, today(), cx), ["a [[November 3rd, 2026]]"]);
     assert_tomorrow_linked(&app, cx);
 }
@@ -7394,8 +6871,7 @@ fn auto_closed_relative_date_expands_on_finish(cx: &mut TestAppContext) {
 fn auto_closed_relative_date_expands_on_enter(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     cx.simulate_input("b [[tomorrow");
-    cx.simulate_keystrokes("escape enter");
-    cx.run_until_parked();
+    keys(cx, "escape enter");
     assert_eq!(
         day_texts(&app, today(), cx),
         ["b [[November 3rd, 2026]]", ""],
@@ -7410,8 +6886,7 @@ fn auto_closed_relative_date_expands_on_moving_away(cx: &mut TestAppContext) {
     cx.simulate_input("first");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("c [[tomorrow");
-    cx.simulate_keystrokes("escape up");
-    cx.run_until_parked();
+    keys(cx, "escape up");
     assert_eq!(
         day_texts(&app, today(), cx),
         ["first", "c [[November 3rd, 2026]]"]
@@ -7427,8 +6902,7 @@ fn auto_closed_relative_date_expands_on_moving_away(cx: &mut TestAppContext) {
 fn ac_3_2_blurring_the_editor_commits_the_block(cx: &mut TestAppContext) {
     use gpui::Focusable as _;
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("f [[tomorrow");
-    cx.run_until_parked();
+    input(cx, "f [[tomorrow");
     assert_eq!(
         day_texts(&app, today(), cx),
         ["f [[tomorrow]]"],
@@ -7464,8 +6938,7 @@ fn ac_3_2_the_caret_stays_where_a_commit_moved_it(cx: &mut TestAppContext) {
     use gpui::Focusable as _;
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("f [[tomorrow");
-    cx.run_until_parked();
+    input(cx, "f [[tomorrow");
     // Blur commits with `finished = true`: the link expands and the caret goes past it.
     ws.update_in(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
@@ -7509,8 +6982,7 @@ fn ac_3_2_the_caret_stays_after_a_tag_the_commit_healed(cx: &mut TestAppContext)
         app.store.create_page("Modern Religion").unwrap();
     });
     cx.simulate_input("on #Modern Religion today");
-    cx.simulate_keystrokes("left left left left left left");
-    cx.run_until_parked();
+    keys(cx, "left left left left left left");
     assert_eq!(text_and_caret(&ws, cx).1, "on #Modern Religion".len());
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
@@ -7521,8 +6993,7 @@ fn ac_3_2_the_caret_stays_after_a_tag_the_commit_healed(cx: &mut TestAppContext)
         (healed.into(), "on #[[Modern Religion]]".len()),
         "the caret is still between the tag and ` today`"
     );
-    cx.simulate_input("!");
-    cx.run_until_parked();
+    input(cx, "!");
     assert_eq!(rows(&app, &page, cx)[0].0, "on #[[Modern Religion]]! today");
 }
 
@@ -7542,8 +7013,7 @@ fn a_click_puts_the_caret_under_the_pointer_in_a_block_with_markup(cx: &mut Test
     cx.simulate_input(plain);
     cx.simulate_keystrokes("enter");
     cx.simulate_input(linked);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     let blocks = app.update(cx, |app, _| {
         app.store.page_state(&page).unwrap().live_roots().to_vec()
     });
@@ -7598,14 +7068,11 @@ fn a_click_puts_the_caret_under_the_pointer_in_a_block_with_markup(cx: &mut Test
 #[gpui::test]
 fn auto_closed_relative_date_accepts_with_tab(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
-    cx.simulate_input("d [[tomorrow");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    input(cx, "d [[tomorrow");
+    keys(cx, "tab");
     let want = "d [[November 3rd, 2026]]";
     assert_eq!(text_and_caret(&ws, cx), (want.into(), want.len()));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(day_texts(&app, today(), cx), [want]);
     assert_tomorrow_linked(&app, cx);
 }
@@ -7733,8 +7200,7 @@ fn an_edit_does_not_classify_tag_pages_on_the_ui_thread(cx: &mut TestAppContext)
         w.open(notes.clone(), None, Some(block.clone()), false, window, cx)
     });
     cx.run_until_parked();
-    cx.simulate_input("!");
-    cx.run_until_parked();
+    input(cx, "!");
     app.update(cx, |app, cx| app.flush_now(cx));
     app.update(cx, |app, _| app.store.sync_index().unwrap());
     cx.run_until_parked();
@@ -7783,10 +7249,7 @@ fn unlinked_is_searched_only_while_expanded(cx: &mut TestAppContext) {
         app.store.sync_index().unwrap();
         (page, source)
     });
-    ws.update_in(cx, |w, window, cx| {
-        w.open(page.clone(), None, None, false, window, cx)
-    });
-    cx.run_until_parked();
+    open(&ws, &page, cx);
     assert_eq!(
         app.read_with(cx, |app, _| app.store.unlinked_scans()),
         0,
@@ -7839,9 +7302,7 @@ fn unlinked_is_searched_only_while_expanded(cx: &mut TestAppContext) {
         "a frame without an index change costs no scan"
     );
 
-    let header = cx.debug_bounds("unlinked-header").expect("header");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "unlinked-header");
     app.update(cx, |app, cx| add_mention(app, cx));
     cx.run_until_parked();
     assert_eq!(
@@ -7866,8 +7327,7 @@ fn template_backed_day_is_not_written_by_a_click(cx: &mut TestAppContext) {
         app.store.commit_block(&t, &b).unwrap();
         app.store.sync_index().unwrap();
     });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let day = today() - chrono::Duration::days(4);
     let selector: &'static str =
         Box::leak(format!("empty-day-{}", utopia_core::date::iso(day)).into_boxed_str());
@@ -7881,8 +7341,7 @@ fn template_backed_day_is_not_written_by_a_click(cx: &mut TestAppContext) {
     );
     // The template's block and the new note are written together on the first keystroke.
     cx.simulate_input("filled in later");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         day_texts(&app, day, cx),
         ["Intention for today", "filled in later"]
@@ -7899,8 +7358,7 @@ fn p2_a_failed_plugin_run_announces_the_pages_it_wrote(cx: &mut TestAppContext) 
 
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("a");
-    cx.run_until_parked();
+    input(cx, "a");
 
     // A plugin that captures through the API and then traps.
     let req = r#"{"op":"capture","text":"captured then trapped"}"#;
@@ -7977,8 +7435,7 @@ fn p2_a_plugin_rewrite_refreshes_the_editor(cx: &mut TestAppContext) {
 
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("see [[Al");
-    cx.run_until_parked();
+    input(cx, "see [[Al");
     let editor = ws.update(cx, |w, _| w.editor());
     let block = editor.read_with(cx, |e, _| e.target().cloned().expect("editing").block);
     assert!(
@@ -8037,11 +7494,9 @@ fn p2_a_plugin_rewrite_refreshes_the_editor(cx: &mut TestAppContext) {
 fn fr_2_17_escape_leaves_a_menu_with_nothing_to_show(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("/zzz");
-    cx.run_until_parked();
+    input(cx, "/zzz");
     let editor = ws.update(cx, |w, _| w.editor());
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(rows(&app, &page, cx)[0].0, "/zzz");
     assert!(
         editor.read_with(cx, |e, _| e.target().is_none()),
@@ -8055,10 +7510,8 @@ fn fr_2_17_escape_leaves_a_menu_with_nothing_to_show(cx: &mut TestAppContext) {
 fn fr_2_17_cmd_enter_is_not_swallowed_by_an_empty_menu(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     let page = today_page(&app, cx);
-    cx.simulate_input("/zzz");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-enter");
-    cx.run_until_parked();
+    input(cx, "/zzz");
+    keys(cx, "cmd-enter");
     assert_eq!(rows_str(&rows(&app, &page, cx)), [("", 0), ("/zzz", 0)]);
     app.update(cx, |app, _| {
         app.store.sync_index().unwrap();
@@ -8079,15 +7532,13 @@ fn fr_2_17_accept_replaces_the_query_the_menu_was_opened_for(cx: &mut TestAppCon
     app.update(cx, |app, _| {
         app.store.create_page("Alpha").unwrap();
     });
-    cx.simulate_input("Met [[Alp");
-    cx.run_until_parked();
+    input(cx, "Met [[Alp");
     assert!(
         ws.update(cx, |w, cx| w.editor().read(cx).autocomplete().is_open()),
         "the [[ menu is open"
     );
     cx.simulate_keystrokes("shift-left");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(rows(&app, &page, cx)[0].0, "Met [[Alpha]]");
 }
 
@@ -8102,8 +7553,7 @@ fn fr_2_17_a_menu_does_not_outlive_the_text_it_was_opened_for(cx: &mut TestAppCo
     app.update(cx, |app, _| {
         app.store.create_page("Alpha").unwrap();
     });
-    cx.simulate_input("[[Al");
-    cx.run_until_parked();
+    input(cx, "[[Al");
     let editor = ws.update(cx, |w, _| w.editor());
     let block = editor.read_with(cx, |e, _| e.target().cloned().expect("editing").block);
     assert!(
@@ -8126,8 +7576,7 @@ fn fr_2_17_a_menu_does_not_outlive_the_text_it_was_opened_for(cx: &mut TestAppCo
         "the menu was about text that is no longer there"
     );
     // Enter is the block's again: it splits rather than taking a suggestion.
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(rows_str(&rows(&app, &page, cx)), [("ab日", 0), ("", 0)]);
 }
 
@@ -8165,14 +7614,11 @@ fn fr_2_17_a_dismissed_trigger_follows_its_query(cx: &mut TestAppContext) {
     app.update(cx, |app, _| {
         app.store.create_page("random").unwrap();
     });
-    cx.simulate_input("#ran");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    input(cx, "#ran");
+    keys(cx, "escape");
     cx.simulate_keystrokes("cmd-a");
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("#rod".into()));
-    cx.simulate_keystrokes("cmd-v");
-    cx.run_until_parked();
+    keys(cx, "cmd-v");
     assert!(
         ws.update(cx, |w, cx| w.editor().read(cx).autocomplete().is_open()),
         "a different query at the same offset is a fresh menu"
@@ -8205,8 +7651,7 @@ fn fr_2_17_a_commit_that_normalizes_the_text_moves_the_menu_with_it(cx: &mut Tes
     editor.update_in(cx, |e, window, cx| {
         e.replace_text_in_range(None, "\u{301}", window, cx)
     });
-    cx.simulate_input(" ((notes");
-    cx.run_until_parked();
+    input(cx, " ((notes");
     assert!(
         editor.read_with(cx, |e, _| e.autocomplete().is_open()),
         "the (( menu is open"
@@ -8216,8 +7661,7 @@ fn fr_2_17_a_commit_that_normalizes_the_text_moves_the_menu_with_it(cx: &mut Tes
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(rows(&app, &page, cx)[0].0, format!("café (({target}))"));
 }
 
@@ -8238,8 +7682,7 @@ fn fr_2_17_an_expanded_relative_date_moves_the_open_menu_with_it(cx: &mut TestAp
         app.store.sync_index().unwrap();
         b
     });
-    cx.simulate_input("see [[tomorrow]] and ((notes");
-    cx.run_until_parked();
+    input(cx, "see [[tomorrow]] and ((notes");
     let editor = ws.update(cx, |w, _| w.editor());
     assert!(
         editor.read_with(cx, |e, _| e.autocomplete().is_open()),
@@ -8249,8 +7692,7 @@ fn fr_2_17_an_expanded_relative_date_moves_the_open_menu_with_it(cx: &mut TestAp
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         format!("see [[November 3rd, 2026]] and (({target}))")
@@ -8340,8 +7782,7 @@ fn cmd_shift_arrows_select_to_the_ends_of_the_wrapped_line(cx: &mut TestAppConte
     let (app, ws, cx) = setup(cx);
     let _page = today_page(&app, cx);
     cx.simulate_resize(size(px(620.), px(700.)));
-    cx.simulate_input(WRAPPED);
-    cx.run_until_parked();
+    input(cx, WRAPPED);
     cx.simulate_keystrokes("home cmd-shift-right");
     let first_line = selected_text(&ws, cx);
     assert!(
@@ -8381,8 +7822,7 @@ fn shift_home_and_shift_end_select_to_the_ends_of_the_block(cx: &mut TestAppCont
     let (app, ws, cx) = setup(cx);
     let _page = today_page(&app, cx);
     cx.simulate_resize(size(px(620.), px(700.)));
-    cx.simulate_input(WRAPPED);
-    cx.run_until_parked();
+    input(cx, WRAPPED);
     cx.simulate_keystrokes("home right shift-end");
     assert_eq!(selected_text(&ws, cx), &WRAPPED[1..]);
     cx.simulate_keystrokes("end left shift-home");
@@ -8405,18 +7845,15 @@ fn alt_backspace_deletes_to_the_previous_word_start(cx: &mut TestAppContext) {
     assert_eq!(text_and_caret(&ws, cx), ("日本語 ".into(), 10));
     settle_typing(cx);
     // One undo per deletion, not one per character.
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(text_and_caret(&ws, cx).0, "日本語 テスト ");
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(text_and_caret(&ws, cx).0, "日本語 テスト done");
 
     // At offset 0 of a block with one above it: nothing is deleted and nothing merges.
     cx.simulate_keystrokes("cmd-down enter");
     cx.simulate_input("second");
-    cx.simulate_keystrokes("home alt-backspace");
-    cx.run_until_parked();
+    keys(cx, "home alt-backspace");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("日本語 テスト done", 0), ("second", 0)],
@@ -8435,8 +7872,7 @@ fn alt_delete_deletes_to_the_next_word_end(cx: &mut TestAppContext) {
     assert_eq!(text_and_caret(&ws, cx), ("ハ wörld ok".into(), "ハ".len()));
     cx.simulate_keystrokes("alt-delete");
     assert_eq!(text_and_caret(&ws, cx).0, "ハ ok");
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(
         text_and_caret(&ws, cx).0,
         "ハ wörld ok",
@@ -8466,8 +7902,7 @@ fn cmd_backspace_deletes_to_the_start_of_the_wrapped_line(cx: &mut TestAppContex
     cx.simulate_keystrokes("cmd-backspace");
     assert_eq!(text_and_caret(&ws, cx), ("one two\n".into(), 8));
     settle_typing(cx);
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(text_and_caret(&ws, cx).0, "one two\nthree");
     cx.simulate_keystrokes("escape");
     assert_eq!(rows(&app, &page, cx).len(), 1, "one block, never merged");
@@ -8481,13 +7916,11 @@ fn cmd_backspace_repeated_before_a_frame_stays_on_the_wrapped_line(cx: &mut Test
     let (_app, ws, cx) = setup(cx);
     let _page = today_page(&_app, cx);
     cx.simulate_resize(size(px(620.), px(700.)));
-    cx.simulate_input(WRAPPED);
-    cx.run_until_parked();
+    input(cx, WRAPPED);
     cx.simulate_keystrokes("cmd-left");
     let last_line = caret(&ws, cx);
     assert!(last_line > 0, "the paragraph wrapped");
-    cx.simulate_keystrokes("end");
-    cx.run_until_parked();
+    keys(cx, "end");
     let editor = ws.update(cx, |w, _| w.editor());
     editor.update_in(cx, |_, window, cx| {
         window.dispatch_action(Box::new(utopia_ui::actions::DeleteToLineStart), cx);
@@ -8510,8 +7943,7 @@ fn alt_up_and_down_move_to_the_block_edges_and_cross_blocks(cx: &mut TestAppCont
     cx.simulate_keystrokes("enter");
     cx.simulate_input("beta gamma");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("delta");
-    cx.run_until_parked();
+    input(cx, "delta");
     // Caret at the end of `delta`; Option+Up goes to the start of `delta`…
     cx.simulate_keystrokes("alt-up");
     assert_eq!(
@@ -8521,8 +7953,7 @@ fn alt_up_and_down_move_to_the_block_edges_and_cross_blocks(cx: &mut TestAppCont
     );
     assert_eq!(caret(&ws, cx), 0);
     // …and once there, to the start of the block above.
-    cx.simulate_keystrokes("alt-up");
-    cx.run_until_parked();
+    keys(cx, "alt-up");
     assert_eq!(
         editing_block(&ws, cx).map(|(_, text)| text),
         Some("beta gamma".into())
@@ -8531,8 +7962,7 @@ fn alt_up_and_down_move_to_the_block_edges_and_cross_blocks(cx: &mut TestAppCont
     // Option+Down walks back out: end of this block, then end of the one below.
     cx.simulate_keystrokes("alt-down");
     assert_eq!(caret(&ws, cx), "beta gamma".len());
-    cx.simulate_keystrokes("alt-down");
-    cx.run_until_parked();
+    keys(cx, "alt-down");
     assert_eq!(
         editing_block(&ws, cx).map(|(_, text)| text),
         Some("delta".into())
@@ -8650,8 +8080,7 @@ fn cmd_arrows_stop_at_the_wrap_and_ctrl_a_e_at_the_paragraph(cx: &mut TestAppCon
     let (_app, ws, cx) = setup(cx);
     let _page = today_page(&_app, cx);
     cx.simulate_resize(size(px(620.), px(700.)));
-    cx.simulate_input(WRAPPED);
-    cx.run_until_parked();
+    input(cx, WRAPPED);
     cx.simulate_keystrokes("home cmd-right");
     let wrap = caret(&ws, cx);
     assert!(
@@ -8679,17 +8108,14 @@ fn ctrl_p_and_ctrl_n_move_a_line_and_cross_blocks(cx: &mut TestAppContext) {
     let page = today_page(&app, cx);
     cx.simulate_input("above");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("below");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-p");
-    cx.run_until_parked();
+    input(cx, "below");
+    keys(cx, "ctrl-p");
     assert_eq!(
         editing_block(&ws, cx).map(|(_, text)| text),
         Some("above".into()),
         "Ctrl+P crosses into the block above"
     );
-    cx.simulate_keystrokes("ctrl-n");
-    cx.run_until_parked();
+    keys(cx, "ctrl-n");
     assert_eq!(
         editing_block(&ws, cx).map(|(_, text)| text),
         Some("below".into())
@@ -8725,14 +8151,12 @@ fn ctrl_k_kills_to_the_end_of_the_line_and_ctrl_y_yanks_it_back(cx: &mut TestApp
     assert_eq!(text_and_caret(&ws, cx).0, "first linesecond");
     cx.simulate_keystrokes("ctrl-y");
     assert_eq!(text_and_caret(&ws, cx).0, "first linesecond\n");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(rows(&app, &page, cx).len(), 1, "Ctrl+K never merges blocks");
 
     // One undo per kill and per yank, although they came within the coalescing window.
     let undo = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("cmd-z");
-        cx.run_until_parked();
+        keys(cx, "cmd-z");
         rows(&app, &page, cx)[0].0.clone()
     };
     assert_eq!(undo(cx), "first linesecond", "the yank");
@@ -8753,8 +8177,7 @@ fn ctrl_d_and_ctrl_h_delete_characters(cx: &mut TestAppContext) {
     assert_eq!(text_and_caret(&ws, cx), ("bc".into(), 0));
     cx.simulate_keystrokes("cmd-down ctrl-h");
     assert_eq!(text_and_caret(&ws, cx), ("b".into(), 1));
-    cx.simulate_keystrokes("home ctrl-h");
-    cx.run_until_parked();
+    keys(cx, "home ctrl-h");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("aboveb", 0)],
@@ -8778,13 +8201,11 @@ fn ctrl_t_transposes_graphemes(cx: &mut TestAppContext) {
         ("badc".into(), 4),
         "at the end: the two before"
     );
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(rows(&app, &page, cx)[0].0, "bacd", "one undo per swap");
 
     // A family emoji is one grapheme and swaps whole.
-    cx.simulate_keystrokes("cmd-down enter");
-    cx.run_until_parked();
+    keys(cx, "cmd-down enter");
     cx.simulate_input("日👩‍👩‍👧");
     cx.simulate_keystrokes("ctrl-t");
     assert_eq!(text_and_caret(&ws, cx), ("👩‍👩‍👧日".into(), "日👩‍👩‍👧".len()));
@@ -8801,8 +8222,7 @@ fn ctrl_o_opens_a_line_after_the_caret(cx: &mut TestAppContext) {
     assert_eq!(text_and_caret(&ws, cx), ("one\ntwo".into(), 3));
     cx.simulate_input("!");
     assert_eq!(text_and_caret(&ws, cx), ("one!\ntwo".into(), 4));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         rows(&app, &page, cx).len(),
         1,
@@ -8964,8 +8384,7 @@ fn tk_tasks_view_ticks_and_opens(cx: &mut TestAppContext) {
     app.update(cx, |app, cx| app.changed(vec![atlas.clone()], true, cx));
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("escape cmd-shift-x");
-    cx.run_until_parked();
+    keys(cx, "escape cmd-shift-x");
     let tasks = ws
         .update(cx, |w, _| w.tasks_view())
         .expect("cmd-shift-x shows the Tasks view");
@@ -8979,8 +8398,7 @@ fn tk_tasks_view_ticks_and_opens(cx: &mut TestAppContext) {
     assert!(is_checked(&app, &write, cx), "the click ticked the block");
     assert_eq!(tasks.update(cx, |t, _| t.counts()).0, 0);
 
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert!(!is_checked(&app, &write, cx), "one undo step unticks it");
 
     let sel: &'static str = Box::leak(format!("task-text-{}", write.0).into_boxed_str());
@@ -8993,11 +8411,7 @@ fn tk_tasks_view_ticks_and_opens(cx: &mut TestAppContext) {
     );
     assert_eq!(ws.update(cx, |w, cx| w.main_page(cx)), Some(atlas));
 
-    let nav = cx
-        .debug_bounds("tasks-nav")
-        .expect("the sidebar has a Tasks row");
-    cx.simulate_click(nav.center(), Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "tasks-nav");
     assert!(ws.update(cx, |w, _| w.tasks_view()).is_some());
 }
 
@@ -9022,8 +8436,7 @@ fn page_titles(app: &Entity<AppState>, cx: &mut VisualTestContext) -> Vec<String
 /// (300 ms, AC-3.2), the way a slow typist leaves the block alone mid-word.
 fn type_slowly(cx: &mut VisualTestContext, keys: &[&str]) {
     for k in keys {
-        cx.simulate_keystrokes(k);
-        cx.run_until_parked();
+        support::keys(cx, k);
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(400));
         cx.run_until_parked();
@@ -9084,8 +8497,7 @@ fn fr_2_17_the_caret_between_closing_brackets_is_not_in_the_title(cx: &mut TestA
     let page = today_page(&app, cx);
     // One `]` steps over the first paired closer: `[[Guiding Activity]|]`. The menu must
     // not offer `Create "Guiding Activity]"` there, so Enter splits as usual.
-    cx.simulate_input("[[Guiding Activity");
-    cx.run_until_parked();
+    input(cx, "[[Guiding Activity");
     type_slowly(cx, &["]", "enter"]);
     assert_eq!(page_titles(&app, cx), vec!["Guiding Activity".to_string()]);
     assert_eq!(rows(&app, &page, cx)[0].0, "[[Guiding Activity]");
@@ -9099,8 +8511,7 @@ fn a_bare_url_opens_from_a_block_at_rest(cx: &mut TestAppContext) {
     let page = today_page(&app, cx);
     let url = "https://example.com/a/long/path/to/read";
     cx.simulate_input(url);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     let block = app.update(cx, |app, _| {
         app.store.page_state(&page).unwrap().live_preorder()[0]
             .0
@@ -9128,44 +8539,37 @@ fn fr_2_13_backspace_turns_a_new_to_do_into_a_bullet(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);
     cx.simulate_input("Buy milk");
-    cx.simulate_keystrokes("alt-enter");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "alt-enter");
+    keys(cx, "enter");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("Buy milk", 0), ("", 0)]
     );
     assert_eq!(kind_of(&app, &page, 1, cx), (BlockKind::Todo, false));
 
-    cx.simulate_keystrokes("backspace");
-    cx.run_until_parked();
+    keys(cx, "backspace");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("Buy milk", 0), ("", 0)]
     );
     assert_eq!(kind_of(&app, &page, 1, cx), (BlockKind::Bullet, false));
     assert_eq!(kind_of(&app, &page, 0, cx), (BlockKind::Todo, false));
-    cx.simulate_input("note");
-    cx.run_until_parked();
+    input(cx, "note");
     assert_eq!(
         rows_str(&rows(&app, &page, cx)),
         vec![("Buy milk", 0), ("note", 0)]
     );
 
     // A bullet at its start joins the block above, as before.
-    cx.simulate_keystrokes("home backspace");
-    cx.run_until_parked();
+    keys(cx, "home backspace");
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("Buy milknote", 0)]);
     assert_eq!(caret(&ws, cx), "Buy milk".len());
     assert_eq!(kind_of(&app, &page, 0, cx), (BlockKind::Todo, false));
 
     // A ticked to-do loses its checkbox too.
-    cx.simulate_keystrokes("alt-enter");
-    cx.run_until_parked();
+    keys(cx, "alt-enter");
     assert_eq!(kind_of(&app, &page, 0, cx), (BlockKind::Todo, true));
-    cx.simulate_keystrokes("home backspace");
-    cx.run_until_parked();
+    keys(cx, "home backspace");
     assert_eq!(kind_of(&app, &page, 0, cx), (BlockKind::Bullet, false));
     assert_eq!(rows_str(&rows(&app, &page, cx)), vec![("Buy milknote", 0)]);
 }
@@ -9180,24 +8584,18 @@ fn up_and_down_aim_at_the_caret_without_a_remembered_column(cx: &mut TestAppCont
     cx.simulate_keystrokes("enter");
     cx.simulate_input("aa");
     cx.simulate_keystrokes("enter");
-    cx.simulate_input("aaaaaaaaaa");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("left left left left");
-    cx.run_until_parked();
+    input(cx, "aaaaaaaaaa");
+    keys(cx, "left left left left");
     assert_eq!(caret(&ws, cx), 6);
 
-    cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    keys(cx, "up");
     assert_eq!(text_and_caret(&ws, cx), ("aa".into(), 2));
     // The column of the first move is not kept: the caret stays under the short line's end.
-    cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    keys(cx, "up");
     assert_eq!(text_and_caret(&ws, cx), ("aaaaaaaaaa".into(), 2));
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    keys(cx, "down");
     assert_eq!(text_and_caret(&ws, cx), ("aa".into(), 2));
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    keys(cx, "down");
     assert_eq!(text_and_caret(&ws, cx), ("aaaaaaaaaa".into(), 2));
     assert_eq!(rows(&app, &page, cx).len(), 3);
 }
@@ -9210,13 +8608,10 @@ fn up_keeps_the_screen_column_across_an_indent(cx: &mut TestAppContext) {
     let page = today_page(&app, cx);
     cx.simulate_input("aaaaaaaaaaaaaaaa");
     cx.simulate_keystrokes("enter tab");
-    cx.simulate_input("aaaaaaaaaaaaaaaa");
-    cx.run_until_parked();
+    input(cx, "aaaaaaaaaaaaaaaa");
     assert_eq!(rows(&app, &page, cx)[1].1, 1, "the second block is a child");
-    cx.simulate_keystrokes("home right right");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    keys(cx, "home right right");
+    keys(cx, "up");
     let (text, at) = text_and_caret(&ws, cx);
     assert_eq!(text.len(), 16, "the caret moved into the parent");
     assert!(

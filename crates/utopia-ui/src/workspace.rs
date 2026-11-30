@@ -32,12 +32,11 @@ use crate::sync_runner::{
 };
 use crate::tasks_view::{TaskFilter, TasksEvent, TasksView};
 use crate::theme::{
-    ghost_icon, ghost_text, kbd, label_mono, menu_divider, nav_row, page_menu_surface,
-    quiet_control, quiet_danger, theme, BUTTON_HEIGHT, COUNT, FOOTER_DOT, LABEL, MENU_OFFSET,
-    PAGE_ROW_HEIGHT, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_INPUT, RADIUS_TAG, SEARCH_HEIGHT,
-    SIDEBAR_LABEL, SMALL, TAG, TAG_HEIGHT, TAG_PADDING_X, TOOLTIP_MAX_WIDTH, TOP_BAR_MIN_HEIGHT,
-    TOP_BAR_PADDING_X, TOP_BAR_PADDING_Y, UI, VAULT_NAME_MAX_WIDTH, WORKSPACE_NAME,
-    WORKSPACE_SQUARE,
+    ghost_icon, ghost_text, kbd, label_mono, nav_row, quiet_control, theme, BUTTON_HEIGHT, COUNT,
+    FOOTER_DOT, LABEL, MENU_OFFSET, PAGE_ROW_HEIGHT, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_INPUT,
+    RADIUS_TAG, SEARCH_HEIGHT, SIDEBAR_LABEL, SMALL, TAG, TAG_HEIGHT, TAG_PADDING_X,
+    TOOLTIP_MAX_WIDTH, TOP_BAR_MIN_HEIGHT, TOP_BAR_PADDING_X, TOP_BAR_PADDING_Y, UI,
+    VAULT_NAME_MAX_WIDTH, WORKSPACE_NAME, WORKSPACE_SQUARE,
 };
 use crate::theme::{
     outline_button, PANE_HEADER_HEIGHT, PANE_SPINE, PANE_SPINE_THRESHOLD, PANE_WIDTH, SPINE_TITLE,
@@ -204,16 +203,11 @@ impl Render for Tip {
     }
 }
 
-impl Workspace {
-    fn back_tip(
-        label: SharedString,
-    ) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
-        move |_, cx| cx.new(|_| Tip::new(label.clone())).into()
-    }
-}
-
-fn tip(text: &'static str) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    move |_, cx| cx.new(|_| Tip::new(text)).into()
+fn tip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tip::new(text.clone())).into()
 }
 
 /// What the main column shows (P2): one thing at a time. Before this the full-screen graph
@@ -351,19 +345,6 @@ pub struct Workspace {
 }
 
 impl crate::reference::RefRowHost for Workspace {
-    /// A reference row was clicked: open its page with that block focused (§7). Shift
-    /// stacks the page in this sidebar instead of replacing the main pane.
-    fn open_reference(
-        &mut self,
-        page: PageId,
-        block: BlockId,
-        shift: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_shifted(page, None, Some(block), shift, window, cx);
-    }
-
     fn open_reference_page(
         &mut self,
         page: PageId,
@@ -442,13 +423,19 @@ impl Workspace {
             // a sync import is not (`Changed::local`), or a busy peer would keep the socket
             // open for an idle user forever.
             cx.subscribe(&app, |this, _, e: &Changed, cx| {
-                this.close_block_menu_on_change(e, cx);
+                this.close_block_menu_if(
+                    |_, menu| {
+                        e.version > menu.opened_version
+                            && (e.pages.is_empty() || e.pages.contains(&menu.page))
+                    },
+                    cx,
+                );
                 if e.local {
                     this.live_activity(cx);
                 }
             }),
             cx.subscribe(&app, |this, _, e: &PageReplaced, cx| {
-                this.close_block_menu_for_replacement(&e.from, cx);
+                this.close_block_menu_if(|_, menu| menu.page == e.from, cx);
             }),
             // A change to the policy applies at once, without a restart.
             cx.observe_global::<crate::appearance::Appearance>(|this, cx| {
@@ -1328,18 +1315,11 @@ impl Workspace {
             self.release_pane(view, window, cx);
             self.stack_subs.remove(&view.entity_id());
         }
-        let mut stack: Vec<Entity<PageView>> = plan
-            .keep
-            .iter()
-            .filter_map(|&i| self.stack.get(i).cloned())
-            .collect();
+        let old = self.stack.clone();
+        let mut stack = plan.apply(&old, |e| self.new_view(e, window, cx));
         if stack.is_empty() {
             // `keep` always holds entry 0 (`pane_stack`); never leave the window empty.
-            stack.push(self.stack[0].clone());
-        }
-        if let Some(e) = &plan.push {
-            let v = self.new_view(e, window, cx);
-            stack.push(v);
+            stack.push(old[0].clone());
         }
         self.stack = stack;
         let switched = self.mode != plan.mode;
@@ -1777,14 +1757,12 @@ impl Workspace {
 
     /// The page the focused entry shows (in Single mode, the page on screen).
     pub fn main_page(&self, cx: &gpui::App) -> Option<PageId> {
-        let i = self.focused.min(self.stack.len().saturating_sub(1));
-        self.stack[i].read(cx).page()
+        self.current().read(cx).page()
     }
 
     /// The block the focused entry is zoomed into, if any.
     pub fn main_zoom(&self, cx: &gpui::App) -> Option<BlockId> {
-        let i = self.focused.min(self.stack.len().saturating_sub(1));
-        self.stack[i].read(cx).zoom()
+        self.current().read(cx).zoom()
     }
 
     /// The title a sidebar card shows for `page` (RS-5): the display title, from the shard,
@@ -1936,9 +1914,11 @@ impl Workspace {
                 block,
                 position,
             } => self.toggle_block_menu(view.entity_id(), page, block, *position, window, cx),
-            PageViewEvent::Navigated => self.close_block_menu_for_view(view.entity_id(), cx),
+            PageViewEvent::Navigated => {
+                self.close_block_menu_if(|_, menu| menu.source == view.entity_id(), cx)
+            }
             PageViewEvent::Close => {
-                self.close_block_menu_for_view(view.entity_id(), cx);
+                self.close_block_menu_if(|_, menu| menu.source == view.entity_id(), cx);
                 self.panes.retain(|p| &p.view != view);
                 cx.notify();
             }
@@ -2099,8 +2079,7 @@ impl Workspace {
                     ) => {
                         this.app.update(cx, |app, cx| {
                             let r = app.store.redirect_intent(&block, &key, page);
-                            app.report(r);
-                            app.changed(Vec::new(), true, cx);
+                            app.commit(r, Vec::new(), true, cx);
                         });
                     }
                     (QuickJumpEvent::ChosenDay { date, sidebar }, Some(JumpMode::Open)) => {
@@ -2124,19 +2103,12 @@ impl Workspace {
                         }
                     }
                     (QuickJumpEvent::Text(text), Some(JumpMode::Capture)) => {
-                        this.app.update(cx, |app, cx| {
-                            let r = app.store.capture(text);
-                            if let Some((page, _)) = app.report(r) {
-                                app.changed(vec![page], true, cx);
-                            }
-                        });
+                        this.capture_text(text, cx)
                     }
                     (QuickJumpEvent::Text(text), Some(JumpMode::Extract { page, block })) => {
                         let dst = this.app.update(cx, |app, cx| {
                             let r = app.store.extract_block_to_page(&page, &block, text);
-                            let d = app.report(r);
-                            app.changed(vec![page.clone()], true, cx);
-                            d
+                            app.commit(r, vec![page.clone()], true, cx)
                         });
                         if let Some(dst) = dst {
                             this.open(dst, None, None, true, window, cx);
@@ -2369,8 +2341,7 @@ impl Workspace {
                     .set_block_text(&page, &block, &markup.join(" "), None, None)?;
                 app.store.commit_block(&page, &block).map(|_| ())
             })();
-            app.report(r);
-            app.changed(vec![page.clone()], true, cx);
+            app.commit(r, vec![page.clone()], true, cx);
         });
     }
 
@@ -2753,10 +2724,6 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn left_sidebar_open(&self) -> bool {
-        self.left_open
-    }
-
     /// Whether the top bar's page menu is open (DESIGN.md §3.3), for scripts: it is
     /// transient and must be false after any navigation, Escape or an outside click.
     pub fn page_menu_open(&self) -> bool {
@@ -2805,9 +2772,7 @@ impl Workspace {
             } else {
                 app.store.redo()
             };
-            let caret = app.report(r).flatten();
-            app.changed(Vec::new(), true, cx);
-            caret
+            app.commit(r, Vec::new(), true, cx).flatten()
         });
         if let Some(c) = caret {
             self.current()
@@ -2885,24 +2850,9 @@ impl Workspace {
             // Card headers name their page (RS-5); a rename must reach them.
             let pages: Vec<Option<PageId>> =
                 self.panes.iter().map(|p| p.view.read(cx).page()).collect();
-            let titles: Vec<SharedString> = self.app.update(cx, |app, _| {
-                let fmt = app.store.date_format().clone();
-                pages
-                    .into_iter()
-                    .map(|page| {
-                        page.and_then(|p| {
-                            app.store
-                                .page_state(&p)
-                                .ok()
-                                .map(|st| utopia_store::display_title(st, &fmt))
-                        })
-                        .unwrap_or_default()
-                        .into()
-                    })
-                    .collect()
-            });
-            for (pane, title) in self.panes.iter_mut().zip(titles) {
-                pane.title = title;
+            for (i, page) in pages.into_iter().enumerate() {
+                self.panes[i].title =
+                    page.map_or_else(Default::default, |p| self.pane_title(&p, cx));
             }
         }
         let Some(page) = self.current().read(cx).page() else {
@@ -3286,10 +3236,8 @@ impl Workspace {
                 self.month,
                 today,
                 &self.sidebar.days,
-                crate::calendar::StripActions {
-                    pick: Self::pick_date,
-                    shift: Self::shift_month,
-                },
+                Self::pick_date,
+                Self::shift_month,
             ));
 
         let mut scroll = div()
@@ -3594,18 +3542,9 @@ impl Workspace {
     ) {
         match target {
             crate::rich::LinkTarget::Page(title) => {
-                let page = self.app.update(cx, |app, cx| {
-                    let found = app.store.find_page(&title).ok().flatten();
-                    match found {
-                        Some(p) => Some(p),
-                        None => {
-                            let r = app.store.create_page(&title);
-                            let p = app.report(r);
-                            app.changed(Vec::new(), true, cx);
-                            p
-                        }
-                    }
-                });
+                let page = self
+                    .app
+                    .update(cx, |app, cx| app.find_or_create_page(&title, cx));
                 if let Some(page) = page {
                     self.open_shifted(page, None, None, sidebar, window, cx);
                 }
@@ -3650,31 +3589,14 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let header = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(panel_tab(
-                self,
-                "panel-references",
-                PanelTab::References,
-                "References",
-                cx,
-            ))
-            .child(panel_tab(
-                self,
-                "panel-outline",
-                PanelTab::Outline,
-                "Outline",
-                cx,
-            ))
-            .child(panel_tab(
-                self,
-                "panel-pinned",
-                PanelTab::Pinned,
-                "Pinned",
-                cx,
-            ));
+        let header = div().flex().items_center().gap_1().children(
+            [
+                ("panel-references", PanelTab::References, "References"),
+                ("panel-outline", PanelTab::Outline, "Outline"),
+                ("panel-pinned", PanelTab::Pinned, "Pinned"),
+            ]
+            .map(|(id, t, label)| panel_tab(self, id, t, label, cx)),
+        );
         let body = match self.panel_tab {
             PanelTab::References => self.render_references(cx),
             PanelTab::Outline => self.render_outline(cx),
@@ -3721,30 +3643,22 @@ impl Workspace {
                 }))
         };
         let n_in: usize = self.inspector.incoming.iter().map(|g| g.hits.len()).sum();
-        let tabs = div()
-            .flex()
-            .gap_1()
-            .child(tab(
-                self,
-                "tab-in",
-                InspectorTab::Incoming,
-                format!("Incoming {n_in}"),
-                cx,
-            ))
-            .child(tab(
-                self,
-                "tab-out",
-                InspectorTab::Outgoing,
-                format!("Outgoing {}", self.inspector.outgoing.len()),
-                cx,
-            ))
-            .child(tab(
-                self,
-                "tab-un",
-                InspectorTab::Unresolved,
-                format!("Unresolved {}", self.inspector.unresolved.len()),
-                cx,
-            ));
+        let tabs = div().flex().gap_1().children(
+            [
+                ("tab-in", InspectorTab::Incoming, format!("Incoming {n_in}")),
+                (
+                    "tab-out",
+                    InspectorTab::Outgoing,
+                    format!("Outgoing {}", self.inspector.outgoing.len()),
+                ),
+                (
+                    "tab-un",
+                    InspectorTab::Unresolved,
+                    format!("Unresolved {}", self.inspector.unresolved.len()),
+                ),
+            ]
+            .map(|(id, t, label)| tab(self, id, t, label, cx)),
+        );
         let mut body = div()
             .id("inspector-body")
             .flex()
@@ -3886,13 +3800,10 @@ impl Workspace {
                                         // The row's title is the page title, exactly as
                                         // following the intent from the outline would
                                         // create it (FR-4.14).
-                                        let page = this.app.update(cx, |app, cx| {
+                                        this.app.update(cx, |app, cx| {
                                             let r = app.store.create_page(&title);
-                                            let page = app.report(r);
-                                            app.changed(Vec::new(), true, cx);
-                                            page
+                                            app.commit(r, Vec::new(), true, cx)
                                         });
-                                        let _ = page;
                                     },
                                 )))
                                 .child(action("redirect", "Redirect…", &th).on_click(cx.listener(
@@ -3911,8 +3822,7 @@ impl Workspace {
                                     move |this, _, _, cx| {
                                         this.app.update(cx, |app, cx| {
                                             let r = app.store.unlink_intent(&b3, &k3);
-                                            app.report(r);
-                                            app.changed(Vec::new(), true, cx);
+                                            app.commit(r, Vec::new(), true, cx);
                                         });
                                     },
                                 ))),
@@ -4244,7 +4154,6 @@ impl Workspace {
     ) -> AnyElement {
         use unicode_segmentation::UnicodeSegmentation;
         let title = self.entry_title(i, cx);
-        let label = title.clone();
         let glyphs = title
             .graphemes(true)
             .take(SPINE_MAX_GLYPHS)
@@ -4280,7 +4189,7 @@ impl Workspace {
             .font_weight(SPINE_TITLE.weight)
             .text_color(th.ink_2)
             .children(glyphs)
-            .tooltip(move |_, cx| cx.new(|_| Tip::new(label.clone())).into())
+            .tooltip(tip(title.clone()))
             .on_click(cx.listener(move |this, _, window, cx| this.open_spine(i, window, cx)))
             .into_any_element()
     }
@@ -4348,40 +4257,15 @@ impl Workspace {
         let seg = |mode: ViewMode, glyph: Icon, label: &'static str, th: &crate::theme::Theme| {
             let on = self.mode == mode;
             let key = mode.key();
-            div()
-                .id(key)
+            segment(key, on, th)
                 .debug_selector(move || format!("mode-{key}{}", if on { "-on" } else { "" }))
-                .h_full()
-                .flex()
-                .items_center()
                 .gap_1()
-                .px(px(crate::theme::BUTTON_PADDING_X))
-                .text_size(px(SMALL.size))
-                .cursor_pointer()
-                .when(on, |d| {
-                    d.bg(th.selected)
-                        .text_color(th.ink)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .when(!on, |d| {
-                    d.bg(th.paper)
-                        .text_color(th.ink_3)
-                        .hover(|d| d.bg(th.hover))
-                })
                 .child(icon(glyph, ICON_SIZE, if on { th.ink } else { th.ink_3 }))
                 .child(label)
         };
         // The inner corners follow the hairline's radius, less its width.
         let inner = px(RADIUS_INPUT - 1.);
-        div()
-            .debug_selector(|| "mode-toggle".into())
-            .h(px(BUTTON_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .rounded(px(RADIUS_INPUT))
-            .border_1()
-            .border_color(th.line_strong)
+        segmented("mode-toggle", th)
             .child(
                 seg(ViewMode::Panes, Icon::Columns, "Panes", th)
                     .rounded_l(inner)
@@ -4419,19 +4303,7 @@ impl Workspace {
             }
             _ => "Back".into(),
         };
-        let mut bar = div()
-            .debug_selector(|| "top-bar".into())
-            .min_h(px(TOP_BAR_MIN_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(TOP_BAR_PADDING_X))
-            .pl(px(crate::chrome::leading_padding(TOP_BAR_PADDING_X, cx)))
-            .py(px(TOP_BAR_PADDING_Y))
-            .bg(th.paper)
-            .border_b_1()
-            .border_color(th.line_soft)
+        let mut bar = top_bar(&th, cx)
             .child(
                 div()
                     .id("back")
@@ -4442,7 +4314,7 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .rounded(px(RADIUS_CONTROL))
-                    .tooltip(Self::back_tip(back_label))
+                    .tooltip(tip(back_label))
                     .child(icon(
                         Icon::ArrowLeft,
                         ICON_SIZE,
@@ -4480,17 +4352,24 @@ impl Workspace {
                     ),
             );
         }
-        let open = self.right_open;
-        bar.child(
-            ghost_icon("toggle-right", Icon::SidebarRight, &th)
-                .debug_selector(|| "toggle-right".into())
-                .tooltip(tip("Toggle right sidebar"))
-                .when(open, |d| d.bg(th.hover))
-                .on_click(cx.listener(|this, _, window, cx| {
+        bar.child(self.toggle_right_button(&th, cx))
+            .into_any_element()
+    }
+
+    fn toggle_right_button(
+        &self,
+        th: &crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        ghost_icon("toggle-right", Icon::SidebarRight, th)
+            .debug_selector(|| "toggle-right".into())
+            .tooltip(tip("Toggle right sidebar"))
+            .when(self.right_open, |d| d.bg(th.hover))
+            .on_click(
+                cx.listener(|this, _, window, cx| {
                     this.toggle_right(&ToggleRightSidebar, window, cx)
-                })),
-        )
-        .into_any_element()
+                }),
+            )
     }
 
     fn vim_mode_label(
@@ -4523,8 +4402,6 @@ impl Workspace {
         match mode {
             crate::vim::Mode::Normal => "NORMAL",
             crate::vim::Mode::Insert => "INSERT",
-            crate::vim::Mode::Visual { line: false, .. } => "VISUAL",
-            crate::vim::Mode::Visual { line: true, .. } => "VISUAL LINE",
         }
     }
 
@@ -4541,46 +4418,21 @@ impl Workspace {
             (t.filter(), TaskFilter::ALL.map(|f| t.count(f)))
         };
         let inner = px(RADIUS_INPUT - 1.);
-        let mut seg_row = div()
-            .debug_selector(|| "tasks-filter".into())
-            .h(px(BUTTON_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .rounded(px(RADIUS_INPUT))
-            .border_1()
-            .border_color(th.line_strong);
+        let mut seg_row = segmented("tasks-filter", &th);
         for (i, f) in TaskFilter::ALL.into_iter().enumerate() {
             let on = filter == f;
             let key = f.key();
             let last = i + 1 == TaskFilter::ALL.len();
             let tasks = tasks.clone();
             seg_row = seg_row.child(
-                div()
-                    .id(key)
+                segment(key, on, &th)
                     .debug_selector(move || {
                         format!("tasks-filter-{key}{}", if on { "-on" } else { "" })
                     })
-                    .h_full()
-                    .flex()
-                    .items_center()
                     .gap_1p5()
-                    .px(px(crate::theme::BUTTON_PADDING_X))
-                    .text_size(px(SMALL.size))
-                    .cursor_pointer()
                     .when(i == 0, |d| d.rounded_l(inner))
                     .when(last, |d| d.rounded_r(inner))
                     .when(!last, |d| d.border_r_1().border_color(th.line_strong))
-                    .when(on, |d| {
-                        d.bg(th.selected)
-                            .text_color(th.ink)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                    })
-                    .when(!on, |d| {
-                        d.bg(th.paper)
-                            .text_color(th.ink_3)
-                            .hover(|d| d.bg(th.hover))
-                    })
                     .child(f.label())
                     .child(
                         div()
@@ -4594,20 +4446,7 @@ impl Workspace {
                     .on_click(move |_, _, cx| tasks.update(cx, |t, cx| t.set_filter(f, cx))),
             );
         }
-        let open = self.right_open;
-        div()
-            .debug_selector(|| "top-bar".into())
-            .min_h(px(TOP_BAR_MIN_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(TOP_BAR_PADDING_X))
-            .pl(px(crate::chrome::leading_padding(TOP_BAR_PADDING_X, cx)))
-            .py(px(TOP_BAR_PADDING_Y))
-            .bg(th.paper)
-            .border_b_1()
-            .border_color(th.line_soft)
+        top_bar(&th, cx)
             .child(
                 ghost_icon("tasks-back", Icon::ArrowLeft, &th)
                     .debug_selector(|| "back".into())
@@ -4627,15 +4466,7 @@ impl Workspace {
                     .child("Tasks"),
             )
             .child(seg_row)
-            .child(
-                ghost_icon("toggle-right", Icon::SidebarRight, &th)
-                    .debug_selector(|| "toggle-right".into())
-                    .tooltip(tip("Toggle right sidebar"))
-                    .when(open, |d| d.bg(th.hover))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_right(&ToggleRightSidebar, window, cx)
-                    })),
-            )
+            .child(self.toggle_right_button(&th, cx))
             .into_any_element()
     }
 
@@ -4770,64 +4601,26 @@ impl Workspace {
     }
 
     fn page_menu_popup(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let th = theme(cx).clone();
-        let kind = self.current().read(cx).page_kind();
-        let has_aliases = self.current().read(cx).has_aliases();
-        let graph = quiet_control("page-menu-graph", "Open in graph", &th)
-            .debug_selector(|| "page-menu-graph".into())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.page_menu = false;
-                this.current().update(cx, |m, cx| m.request_open_graph(cx));
-                cx.notify();
-            }));
-        let export = quiet_control("page-menu-export", "Export", &th)
-            .debug_selector(|| "page-menu-export".into())
-            .on_click(cx.listener(|this, _, window, cx| {
+        let (kind, has_aliases) = {
+            let main = self.current().read(cx);
+            (main.page_kind(), main.has_aliases())
+        };
+        crate::page_view::page_menu_popup(
+            kind,
+            has_aliases,
+            None,
+            |this, item, window, cx| {
                 this.page_menu = false;
                 this.current()
-                    .update(cx, |m, cx| m.export_graph(window, cx));
+                    .update(cx, |m, cx| m.page_menu_act(item, window, cx));
                 cx.notify();
-            }));
-        // Daily titles are display-only (rule 6): Rename would open the calendar instead.
-        let rename = (kind != utopia_core::PageKind::Daily).then(|| {
-            quiet_control("page-menu-rename", "Rename", &th)
-                .debug_selector(|| "page-menu-rename".into())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.page_menu = false;
-                    this.current()
-                        .update(cx, |m, cx| m.start_rename(window, cx));
-                    cx.notify();
-                }))
-        });
-        let rewrite = (has_aliases && kind == utopia_core::PageKind::Page).then(|| {
-            quiet_control("page-menu-rewrite", "Rewrite references", &th)
-                .debug_selector(|| "page-menu-rewrite".into())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.page_menu = false;
-                    this.current()
-                        .update(cx, |m, cx| m.page_action("rewrite", cx));
-                    cx.notify();
-                }))
-        });
-        let delete = quiet_danger("page-menu-delete", "Delete page", &th)
-            .debug_selector(|| "page-menu-delete".into())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.page_menu = false;
-                this.current()
-                    .update(cx, |m, cx| m.page_action("delete", cx));
-                cx.notify();
-            }));
-        page_menu_surface("page-menu-popup", &th)
-            .child(graph.w_full().justify_start())
-            .child(export.w_full().justify_start())
-            .children(rename.map(|r| r.w_full().justify_start()))
-            .children(rewrite.map(|r| r.w_full().justify_start()))
-            .child(menu_divider(&th))
-            .child(delete.w_full().justify_start())
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            },
+            |this, cx| {
                 this.page_menu = false;
                 cx.notify();
-            }))
+            },
+            cx,
+        )
     }
 }
 
@@ -5006,16 +4799,8 @@ impl Render for Workspace {
             let mut panel = div().flex().flex_col().flex_1().min_w_0().h_full().child(
                 // The sidebar's own header: it collapses here (RS-4).
                 div().flex().items_center().justify_end().px_1().child(
-                    div()
-                        .id("right-close")
+                    close_chip("right-close", &th)
                         .debug_selector(|| "right-close".into())
-                        .px_1()
-                        .rounded(px(crate::theme::RADIUS_CHIP))
-                        .text_size(px(crate::theme::CONTROL_SIZE))
-                        .text_color(th.muted)
-                        .cursor_pointer()
-                        .hover(|d| d.bg(th.hover).text_color(th.ink))
-                        .child("×")
                         .on_click(cx.listener(|this, _, window, cx| this.hide_right(window, cx))),
                 ),
             );
@@ -5099,16 +4884,8 @@ impl Render for Workspace {
                                 .child(title),
                         )
                         .child(
-                            div()
-                                .id(("pane-close", i))
+                            close_chip(("pane-close", i), &th)
                                 .debug_selector(move || format!("pane-close-{i}"))
-                                .px_1()
-                                .rounded(px(crate::theme::RADIUS_CHIP))
-                                .text_size(px(crate::theme::CONTROL_SIZE))
-                                .text_color(th.muted)
-                                .cursor_pointer()
-                                .hover(|d| d.bg(th.hover).text_color(th.ink))
-                                .child("×")
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if i < this.panes.len() {
                                         let host = this.panes[i].view.entity_id();
@@ -5174,7 +4951,6 @@ impl Render for Workspace {
                         ),
                 )
         });
-        let _ = window;
         let font = crate::appearance::ui_font(cx);
         div()
             // Names the font in force, for tests (Settings → Appearance).
@@ -5227,6 +5003,70 @@ impl Render for Workspace {
                     .map(|menu| self.block_menu_overlay(menu, &th, cx)),
             )
     }
+}
+
+fn top_bar(th: &crate::theme::Theme, cx: &gpui::App) -> gpui::Div {
+    div()
+        .debug_selector(|| "top-bar".into())
+        .min_h(px(TOP_BAR_MIN_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px(px(TOP_BAR_PADDING_X))
+        .pl(px(crate::chrome::leading_padding(TOP_BAR_PADDING_X, cx)))
+        .py(px(TOP_BAR_PADDING_Y))
+        .bg(th.paper)
+        .border_b_1()
+        .border_color(th.line_soft)
+}
+
+fn segmented(selector: &'static str, th: &crate::theme::Theme) -> gpui::Div {
+    div()
+        .debug_selector(move || selector.into())
+        .h(px(BUTTON_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded(px(RADIUS_INPUT))
+        .border_1()
+        .border_color(th.line_strong)
+}
+
+fn segment(id: &'static str, on: bool, th: &crate::theme::Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(crate::theme::BUTTON_PADDING_X))
+        .text_size(px(SMALL.size))
+        .cursor_pointer()
+        .when(on, |d| {
+            d.bg(th.selected)
+                .text_color(th.ink)
+                .font_weight(gpui::FontWeight::MEDIUM)
+        })
+        .when(!on, |d| {
+            d.bg(th.paper)
+                .text_color(th.ink_3)
+                .hover(|d| d.bg(th.hover))
+        })
+}
+
+fn close_chip(
+    id: impl Into<gpui::ElementId>,
+    th: &crate::theme::Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px_1()
+        .rounded(px(crate::theme::RADIUS_CHIP))
+        .text_size(px(crate::theme::CONTROL_SIZE))
+        .text_color(th.muted)
+        .cursor_pointer()
+        .hover(|d| d.bg(th.hover).text_color(th.ink))
+        .child("×")
 }
 
 fn flag(on: bool) -> &'static str {

@@ -84,27 +84,10 @@ pub const GEIST_MONO_FACES: &[(&str, &[u8])] = &[
     face!("geist-mono", "GeistMono", "Medium", "ttf"),
 ];
 
-/// Hand the bundled Geist and Geist Mono faces to gpui's text system, together: the pair
-/// is chosen as one (see [`register_ibm_plex_sans`]).
-pub fn register_geist(cx: &App) {
-    register(cx, GEIST_SANS_FACES, GEIST_SANS);
-    register(cx, GEIST_MONO_FACES, GEIST_MONO);
-}
-
-/// Hand the bundled IBM Plex Sans faces to gpui's text system. Done on first use rather
-/// than at startup, so the default (System) costs nothing at launch. A font gpui cannot
-/// load is logged, and text falls back to the system font (rule 11).
-pub fn register_ibm_plex_sans(cx: &App) {
-    register(cx, IBM_PLEX_SANS_FACES, IBM_PLEX_SANS);
-}
-
-/// Hand the bundled IBM Plex Mono faces to gpui's text system (see
-/// [`register_ibm_plex_sans`]).
-pub fn register_ibm_plex_mono(cx: &App) {
-    register(cx, IBM_PLEX_MONO_FACES, IBM_PLEX_MONO);
-}
-
-fn register(cx: &App, faces: &[(&str, &'static [u8])], family: &str) {
+/// Hand bundled faces to gpui's text system. Done on first use rather than at startup, so
+/// the default (System) costs nothing at launch. A font gpui cannot load is logged, and
+/// text falls back to the system font (rule 11).
+pub(crate) fn register(cx: &App, faces: &[(&str, &'static [u8])], family: &str) {
     let faces = faces
         .iter()
         .map(|(_, bytes)| Cow::Borrowed(*bytes))

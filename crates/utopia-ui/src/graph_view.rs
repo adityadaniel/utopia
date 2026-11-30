@@ -135,17 +135,8 @@ impl GraphView {
         self.graph.edges.len()
     }
 
-    /// Directed `(source, target, count)` edges from the stored references (GR-4).
-    pub fn directed_edges(&self) -> &[(usize, usize, usize)] {
-        &self.graph.directed
-    }
-
     pub fn is_laid_out(&self) -> bool {
         self.laid_out
-    }
-
-    pub fn is_panel(&self) -> bool {
-        self.panel
     }
 
     pub fn zoom(&self) -> f32 {

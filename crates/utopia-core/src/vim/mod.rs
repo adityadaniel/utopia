@@ -130,7 +130,6 @@ pub enum Step {
     Pending(String),
     Run(Command),
     Cancel,
-    Pass,
 }
 
 pub const REFERENCE: &[(&str, &str)] = &[

@@ -1,13 +1,11 @@
 use thiserror::Error;
 
-use crate::ids::{BlockId, PageId};
+use crate::ids::BlockId;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum DomainError {
     #[error("block {0} not found")]
     BlockNotFound(BlockId),
-    #[error("page {0} not found")]
-    PageNotFound(PageId),
     #[error("block {0} has no previous sibling to indent under")]
     NoPreviousSibling(BlockId),
     #[error("block {0} is already at the top level")]

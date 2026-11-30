@@ -45,7 +45,8 @@ use std::sync::Arc;
 use utopia_core::PageId;
 
 use crate::fonts::{
-    register_geist, register_ibm_plex_mono, register_ibm_plex_sans, GEIST_SANS, IBM_PLEX_SANS,
+    register, GEIST_MONO, GEIST_MONO_FACES, GEIST_SANS, GEIST_SANS_FACES, IBM_PLEX_MONO,
+    IBM_PLEX_MONO_FACES, IBM_PLEX_SANS, IBM_PLEX_SANS_FACES,
 };
 pub use crate::pane_stack::ViewMode;
 use crate::theme::{BODY_SIZE, CHILD_INDENT, NARROW_INDENT};
@@ -309,6 +310,57 @@ pub fn clamp_sidebar_width(width: f32) -> f32 {
     }
 }
 
+fn choice<T: Default>(
+    rest: &mut Map<String, Value>,
+    key: &str,
+    from_key: fn(&str) -> Option<T>,
+    fallback: &str,
+    warnings: &mut Vec<String>,
+) -> T {
+    match rest.remove(key) {
+        None => T::default(),
+        Some(Value::String(s)) => from_key(&s).unwrap_or_else(|| {
+            warnings.push(format!("{FILE}: unknown {key} {s:?}; using {fallback}"));
+            T::default()
+        }),
+        Some(v) => {
+            warnings.push(format!(
+                "{FILE}: {key} should be a string, not {v}; using {fallback}"
+            ));
+            T::default()
+        }
+    }
+}
+
+fn flag(rest: &mut Map<String, Value>, key: &str, warnings: &mut Vec<String>) -> bool {
+    match rest.remove(key) {
+        None => false,
+        Some(Value::Bool(on)) => on,
+        Some(v) => {
+            warnings.push(format!(
+                "{FILE}: {key} should be a boolean, not {v}; using false"
+            ));
+            false
+        }
+    }
+}
+
+fn push_ids(items: Vec<Value>, pinned: &mut Vec<PageId>, warnings: &mut Vec<String>) {
+    for item in items {
+        match item {
+            Value::String(id) if !id.is_empty() => {
+                let id = PageId(id);
+                if !pinned.contains(&id) {
+                    pinned.push(id);
+                }
+            }
+            other => warnings.push(format!(
+                "{FILE}: ignoring pinned page {other}; page ids are strings"
+            )),
+        }
+    }
+}
+
 /// What `settings.json` holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -375,103 +427,26 @@ impl Prefs {
                 "{FILE}: version {v} is not {VERSION}; reading what this version understands"
             )),
         }
-        let font = match rest.remove("font") {
-            None => UiFont::default(),
-            Some(Value::String(s)) => UiFont::from_key(&s).unwrap_or_else(|| {
-                warnings.push(format!(
-                    "{FILE}: unknown font {s:?}; using {}",
-                    UiFont::default().label()
-                ));
-                UiFont::default()
-            }),
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: font should be a string, not {v}; using {}",
-                    UiFont::default().label()
-                ));
-                UiFont::default()
-            }
-        };
-        let density = match rest.remove("density") {
-            None => Density::default(),
-            Some(Value::String(s)) => Density::from_key(&s).unwrap_or_else(|| {
-                warnings.push(format!(
-                    "{FILE}: unknown density {s:?}; using {}",
-                    Density::default().label()
-                ));
-                Density::default()
-            }),
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: density should be a string, not {v}; using {}",
-                    Density::default().label()
-                ));
-                Density::default()
-            }
-        };
-        let view_mode = match rest.remove("view_mode") {
-            None => ViewMode::default(),
-            Some(Value::String(s)) => ViewMode::from_key(&s).unwrap_or_else(|| {
-                warnings.push(format!("{FILE}: unknown view_mode {s:?}; using single"));
-                ViewMode::default()
-            }),
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: view_mode should be a string, not {v}; using single"
-                ));
-                ViewMode::default()
-            }
-        };
-        let sync_realtime = match rest.remove("sync_realtime") {
-            None => RealtimeMode::default(),
-            Some(Value::String(s)) => RealtimeMode::from_key(&s).unwrap_or_else(|| {
-                warnings.push(format!(
-                    "{FILE}: unknown sync_realtime {s:?}; using {}",
-                    RealtimeMode::default().label()
-                ));
-                RealtimeMode::default()
-            }),
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: sync_realtime should be a string, not {v}; using {}",
-                    RealtimeMode::default().label()
-                ));
-                RealtimeMode::default()
-            }
-        };
-        let indent = match rest.remove("indent") {
-            None => Indent::default(),
-            Some(Value::String(s)) => Indent::from_key(&s).unwrap_or_else(|| {
-                warnings.push(format!("{FILE}: unknown indent {s:?}; using Wide"));
-                Indent::default()
-            }),
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: indent should be a string, not {v}; using Wide"
-                ));
-                Indent::default()
-            }
-        };
-        let smooth_caret = match rest.remove("smooth_caret") {
-            None => false,
-            Some(Value::Bool(on)) => on,
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: smooth_caret should be a boolean, not {v}; using false"
-                ));
-                false
-            }
-        };
-        let vim = match rest.remove("vim") {
-            None => false,
-            Some(Value::Bool(on)) => on,
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: vim should be a boolean, not {v}; using false"
-                ));
-                false
-            }
-        };
+        let w = &mut warnings;
+        let font = choice(
+            &mut rest,
+            "font",
+            UiFont::from_key,
+            UiFont::default().label(),
+            w,
+        );
+        let density = choice(&mut rest, "density", Density::from_key, "Normal", w);
+        let view_mode = choice(&mut rest, "view_mode", ViewMode::from_key, "single", w);
+        let sync_realtime = choice(
+            &mut rest,
+            "sync_realtime",
+            RealtimeMode::from_key,
+            "Always",
+            w,
+        );
+        let indent = choice(&mut rest, "indent", Indent::from_key, "Wide", w);
+        let smooth_caret = flag(&mut rest, "smooth_caret", &mut warnings);
+        let vim = flag(&mut rest, "vim", &mut warnings);
         let right_sidebar_width = match rest.remove("right_sidebar_width") {
             None => RIGHT_SIDEBAR_DEFAULT_WIDTH,
             Some(Value::Number(n)) => match n.as_f64() {
@@ -512,53 +487,20 @@ impl Prefs {
                 DEFAULT_REF_CHILDREN
             }
         };
-        let pinned = match rest.remove("pinned") {
-            None => Vec::new(),
-            Some(Value::Array(items)) => {
-                let mut pinned: Vec<PageId> = Vec::with_capacity(items.len());
-                for item in items {
-                    match item {
-                        Value::String(id) if !id.is_empty() => {
-                            let id = PageId(id);
-                            if !pinned.contains(&id) {
-                                pinned.push(id);
-                            }
-                        }
-                        other => warnings.push(format!(
-                            "{FILE}: ignoring pinned page {other}; page ids are strings"
-                        )),
-                    }
-                }
-                pinned
-            }
-            Some(v) => {
-                warnings.push(format!(
-                    "{FILE}: pinned should be a list of page ids, not {v}; using none"
-                ));
-                Vec::new()
-            }
-        };
+        let mut pinned = Vec::new();
+        match rest.remove("pinned") {
+            None => {}
+            Some(Value::Array(items)) => push_ids(items, &mut pinned, &mut warnings),
+            Some(v) => warnings.push(format!(
+                "{FILE}: pinned should be a list of page ids, not {v}; using none"
+            )),
+        }
         // The branch this preference came from stored the sidebar pins under
         // `pinned_pages`; the left sidebar's group (SB-3) and the right sidebar's tab (RS-3)
         // now share `pinned`, so fold the old list in rather than dropping it.
-        let mut pinned = pinned;
         match rest.remove("pinned_pages") {
             None => {}
-            Some(Value::Array(items)) => {
-                for item in items {
-                    match item {
-                        Value::String(id) if !id.is_empty() => {
-                            let id = PageId(id);
-                            if !pinned.contains(&id) {
-                                pinned.push(id);
-                            }
-                        }
-                        other => warnings.push(format!(
-                            "{FILE}: ignoring pinned page {other}; page ids are strings"
-                        )),
-                    }
-                }
-            }
+            Some(Value::Array(items)) => push_ids(items, &mut pinned, &mut warnings),
             Some(v) => warnings.push(format!(
                 "{FILE}: pinned_pages should be a list of page ids, not {v}; ignoring it"
             )),
@@ -658,9 +600,7 @@ pub fn install(cx: &mut App, config_dir: &Path) -> Vec<String> {
     cx.set_global(Appearance {
         prefs,
         config_dir: config_dir.to_path_buf(),
-        plex_registered: false,
-        mono_registered: false,
-        geist_registered: false,
+        ..Default::default()
     });
     apply(cx, font);
     warnings
@@ -722,9 +662,9 @@ pub fn set_right_sidebar_width(cx: &mut App, width: f32) {
 
 /// Put the sidebar back to its default width and write that down (Settings → Appearance).
 pub fn reset_right_sidebar_width(cx: &mut App, config_dir: &Path) -> std::io::Result<()> {
-    cx.default_global::<Appearance>().prefs.right_sidebar_width = RIGHT_SIDEBAR_DEFAULT_WIDTH;
-    cx.refresh_windows();
-    cx.global::<Appearance>().prefs.save(config_dir)
+    update(cx, config_dir, |p| {
+        p.right_sidebar_width = RIGHT_SIDEBAR_DEFAULT_WIDTH
+    })
 }
 
 /// The realtime socket policy in force (§12.3). `Always` when nothing was installed (tests,
@@ -826,23 +766,17 @@ pub fn set_font(cx: &mut App, font: UiFont, config_dir: &Path) -> std::io::Resul
 
 /// Switch density in every open window now and remember it (rule 9: local UI state).
 pub fn set_density(cx: &mut App, density: Density, config_dir: &Path) -> std::io::Result<()> {
-    cx.default_global::<Appearance>().prefs.density = density;
-    cx.refresh_windows();
-    cx.global::<Appearance>().prefs.save(config_dir)
+    update(cx, config_dir, |p| p.density = density)
 }
 
 /// Switch the indent step in every window and remember it.
 pub fn set_indent(cx: &mut App, indent: Indent, config_dir: &Path) -> std::io::Result<()> {
-    cx.default_global::<Appearance>().prefs.indent = indent;
-    cx.refresh_windows();
-    cx.global::<Appearance>().prefs.save(config_dir)
+    update(cx, config_dir, |p| p.indent = indent)
 }
 
 /// Apply the preference in every window and save it (PRD §12.5, local UI state).
 pub fn set_smooth_caret(cx: &mut App, on: bool, config_dir: &Path) -> std::io::Result<()> {
-    cx.default_global::<Appearance>().prefs.smooth_caret = on;
-    cx.refresh_windows();
-    cx.global::<Appearance>().prefs.save(config_dir)
+    update(cx, config_dir, |p| p.smooth_caret = on)
 }
 
 pub fn set_vim(cx: &mut App, on: bool, config_dir: &Path) -> std::io::Result<()> {
@@ -857,7 +791,13 @@ pub fn set_vim(cx: &mut App, on: bool, config_dir: &Path) -> std::io::Result<()>
 /// Change how many children a reference shows inline (LR-4) and remember it. Open reference
 /// panels notice the change on their next render and rebuild their rows.
 pub fn set_ref_children(cx: &mut App, count: usize, config_dir: &Path) -> std::io::Result<()> {
-    cx.default_global::<Appearance>().prefs.ref_children = count.min(REF_CHILDREN_MAX);
+    update(cx, config_dir, |p| {
+        p.ref_children = count.min(REF_CHILDREN_MAX)
+    })
+}
+
+fn update(cx: &mut App, config_dir: &Path, f: impl FnOnce(&mut Prefs)) -> std::io::Result<()> {
+    f(&mut cx.default_global::<Appearance>().prefs);
     cx.refresh_windows();
     cx.global::<Appearance>().prefs.save(config_dir)
 }
@@ -878,13 +818,14 @@ pub fn load_font(cx: &mut App, font: UiFont) {
         (mono, sans, geist)
     };
     if mono {
-        register_ibm_plex_mono(cx);
+        register(cx, IBM_PLEX_MONO_FACES, IBM_PLEX_MONO);
     }
     if sans {
-        register_ibm_plex_sans(cx);
+        register(cx, IBM_PLEX_SANS_FACES, IBM_PLEX_SANS);
     }
     if geist {
-        register_geist(cx);
+        register(cx, GEIST_SANS_FACES, GEIST_SANS);
+        register(cx, GEIST_MONO_FACES, GEIST_MONO);
     }
 }
 

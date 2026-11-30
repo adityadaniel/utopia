@@ -50,24 +50,13 @@ impl PageFate {
     pub fn is_live(&self) -> bool {
         matches!(self, PageFate::Live)
     }
+}
 
-    /// When the page was tombstoned; `None` while it is live.
-    pub fn tombstoned_at(&self) -> Option<i64> {
-        match self {
-            PageFate::Live => None,
-            PageFate::Trashed { at } | PageFate::Merged { at, .. } | PageFate::Purged { at } => {
-                Some(*at)
-            }
-        }
-    }
-
-    /// The local `trash` row this fate owns: `Some(at)` only for `Trashed`. A merged page's
-    /// content is not in the trash, and a live page has no row at all.
-    pub fn trashed_at(&self) -> Option<i64> {
-        match self {
-            PageFate::Trashed { at } => Some(*at),
-            _ => None,
-        }
+fn daily_meta(date: NaiveDate) -> PageMetaPatch {
+    PageMetaPatch {
+        kind: Some(PageKind::Daily),
+        daily_date: Some(Some(date)),
+        ..Default::default()
     }
 }
 
@@ -134,12 +123,40 @@ impl Store {
     /// Build a page's shard with its identity metadata and put it in `docs`, ready to be
     /// queued. Nothing enters `docs` before the metadata applied, so a failed build cannot
     /// leave a shard that looks like an existing page (§10.3, `id_taken`).
-    fn install_new_page(&mut self, id: &PageId, meta: PageMetaPatch) -> Result<()> {
+    fn install_new_page(
+        &mut self,
+        preferred: PageId,
+        meta: PageMetaPatch,
+        ship: Ship,
+    ) -> Result<PageId> {
+        let id = self.unused_id(preferred)?;
+        let meta = PageMetaPatch {
+            created_at: Some(self.now()),
+            ..meta
+        };
         let now = self.now();
-        let mut entry = self.fresh_entry(id);
+        let mut entry = self.fresh_entry(&id);
         entry.doc.apply(&Command::SetPageMeta(meta), now)?;
         self.docs.insert(id.clone(), entry);
-        Ok(())
+        self.queue_with(&[(id.clone(), None)], true, ship)?;
+        if ship == Ship::Now {
+            // Strict mode ships in `queue_with`; debounced mode needs this flush.
+            self.flush()?;
+        }
+        Ok(id)
+    }
+
+    fn unused_id(&self, id: PageId) -> Result<PageId> {
+        Ok(if self.id_taken(&id)? {
+            PageId::fresh()
+        } else {
+            id
+        })
+    }
+
+    fn shape_text(&self, text: &str) -> String {
+        let new = nfc(text);
+        heal_tags(&new, |p| self.is_live_title(p)).unwrap_or(new)
     }
 
     /// Resolve `title` to a page, creating it if nothing matches (`CreatePage`, App. C).
@@ -168,26 +185,15 @@ impl Store {
         if let Some(p) = resolve_page_key(&self.conn, &key, &self.date_format)? {
             return Ok(p);
         }
-        let mut id = PageId::for_title_key(&key);
-        if self.id_taken(&id)? {
-            id = PageId::fresh();
-        }
-        let now = self.now();
         self.install_new_page(
-            &id,
+            PageId::for_title_key(&key),
             PageMetaPatch {
                 title: Some(title),
                 kind: Some(PageKind::Page),
-                created_at: Some(now),
                 ..Default::default()
             },
-        )?;
-        self.queue_with(&[(id.clone(), None)], true, ship)?;
-        if ship == Ship::Now {
-            // Strict mode ships in `queue_with`; debounced mode needs this flush.
-            self.flush()?;
-        }
-        Ok(id)
+            ship,
+        )
     }
 
     /// The live daily page for `date`, created empty if absent (FR-1.5, FR-1.10). A draft
@@ -210,25 +216,7 @@ impl Store {
             self.queue_with(&[(p.clone(), None)], true, ship)?;
             return Ok(p);
         }
-        let mut id = PageId::for_date(date);
-        if self.id_taken(&id)? {
-            id = PageId::fresh();
-        }
-        let now = self.now();
-        self.install_new_page(
-            &id,
-            PageMetaPatch {
-                kind: Some(PageKind::Daily),
-                daily_date: Some(Some(date)),
-                created_at: Some(now),
-                ..Default::default()
-            },
-        )?;
-        self.queue_with(&[(id.clone(), None)], true, ship)?;
-        if ship == Ship::Now {
-            self.flush()?;
-        }
-        Ok(id)
+        self.install_new_page(PageId::for_date(date), daily_meta(date), ship)
     }
 
     /// Visiting a date (FR-1.2): its live page, or else a draft held only in memory — one
@@ -244,10 +232,7 @@ impl Store {
         if let Some(p) = self.draft_page(date) {
             return Ok(p);
         }
-        let mut id = PageId::for_date(date);
-        if self.id_taken(&id)? {
-            id = PageId::fresh();
-        }
+        let id = self.unused_id(PageId::for_date(date))?;
         let template = self.find_page(&format!("{}journal", crate::TEMPLATE_PREFIX))?;
         let mut cmds = match template {
             Some(t) => self.template_cmds(&t, None, None)?,
@@ -266,10 +251,8 @@ impl Store {
         let mut entry = self.fresh_entry(&id);
         entry.doc.apply(
             &Command::SetPageMeta(PageMetaPatch {
-                kind: Some(PageKind::Daily),
-                daily_date: Some(Some(date)),
                 created_at: Some(now),
-                ..Default::default()
+                ..daily_meta(date)
             }),
             now,
         )?;
@@ -335,15 +318,14 @@ impl Store {
     ) -> Result<std::collections::BTreeMap<NaiveDate, PageId>> {
         self.read_barrier()?;
         let mut out = std::collections::BTreeMap::new();
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT daily_date, id FROM page WHERE kind='daily' AND deleted_at IS NULL
-               AND daily_date BETWEEN ?1 AND ?2",
+        let rows: Vec<(String, String)> = crate::collect_rows(
+            &mut *self.conn.prepare_cached(
+                "SELECT daily_date, id FROM page WHERE kind='daily' AND deleted_at IS NULL
+                   AND daily_date BETWEEN ?1 AND ?2",
+            )?,
+            params![iso(from), iso(to)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let rows = stmt
-            .query_map(params![iso(from), iso(to)], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
         for (d, id) in rows {
             if let Ok(d) = NaiveDate::parse_from_str(&d, "%Y-%m-%d") {
                 out.insert(d, PageId(id));
@@ -531,10 +513,7 @@ impl Store {
         else {
             return Ok(false);
         };
-        let mut new = nfc(&text);
-        if let Some(healed) = heal_tags(&new, |p| self.is_live_title(p)) {
-            new = healed;
-        }
+        let new = self.shape_text(&text);
         let rewritten = new != text && self.set_block_text(page, block, &new, None, None)?;
         self.create_link_pages(page, block, &new, open_link)?;
         Ok(rewritten)
@@ -597,10 +576,7 @@ impl Store {
         let checked = checked.unwrap_or(if kind == old_kind { old_checked } else { false });
         let mut cmds = Vec::new();
         if let Some(t) = text {
-            let mut new = nfc(t);
-            if let Some(healed) = heal_tags(&new, |p| self.is_live_title(p)) {
-                new = healed;
-            }
+            let new = self.shape_text(t);
             if let Some(edit) = diff(&old_text, &new) {
                 cmds.push(Command::SetBlockText {
                     id: block.clone(),
@@ -669,11 +645,7 @@ impl Store {
         self.sync_index()?;
         let mut shaped: Vec<(usize, String, BlockKind)> = Vec::with_capacity(items.len());
         for (depth, text, kind) in items {
-            let mut text = nfc(text);
-            if let Some(healed) = heal_tags(&text, |p| self.is_live_title(p)) {
-                text = healed;
-            }
-            shaped.push((*depth, text, *kind));
+            shaped.push((*depth, self.shape_text(text), *kind));
         }
         let texts: Vec<(usize, String)> = shaped
             .iter()
@@ -712,7 +684,6 @@ impl Store {
         for target in &self.unresolved_page_links(&texts)? {
             self.create_page_with(target, Ship::Later)?;
         }
-        self.seal_undo();
         self.execute_plan(page, plan, None)?;
         Ok(appended)
     }
@@ -792,7 +763,6 @@ impl Store {
             })],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(page.clone())
     }
 
@@ -897,7 +867,6 @@ impl Store {
         let steps = self.plan_merge(from, into)?;
         self.seal_undo();
         self.execute_multi(steps, EditOpts::default())?;
-        self.seal_undo();
         Ok(())
     }
 
@@ -922,7 +891,6 @@ impl Store {
             })],
             EditOpts::default(),
         )?;
-        self.seal_undo();
         Ok(())
     }
 
@@ -1005,14 +973,14 @@ impl Store {
     /// row that outlived its tombstone out of the UI).
     pub fn list_trash(&self) -> Result<Vec<(PageId, String, i64)>> {
         self.read_barrier()?;
-        let mut stmt = self.conn.prepare(
-            "SELECT t.id, p.title, t.deleted_at FROM trash t JOIN page p ON p.id=t.id
-             WHERE p.deleted_at IS NOT NULL ORDER BY t.deleted_at DESC",
-        )?;
-        let rows = stmt
-            .query_map([], |r| Ok((PageId(r.get(0)?), r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        crate::collect_rows(
+            &mut self.conn.prepare(
+                "SELECT t.id, p.title, t.deleted_at FROM trash t JOIN page p ON p.id=t.id
+                 WHERE p.deleted_at IS NOT NULL ORDER BY t.deleted_at DESC",
+            )?,
+            [],
+            |r| Ok((PageId(r.get(0)?), r.get(1)?, r.get(2)?)),
+        )
     }
 
     /// Hard-delete trashed pages deleted before `cutoff_ms` (all when `None`). The only
@@ -1076,7 +1044,6 @@ impl Store {
         if n > 0 {
             self.seal_undo();
             self.execute_multi(steps, EditOpts::default())?;
-            self.seal_undo();
         }
         Ok(n)
     }
@@ -1090,18 +1057,14 @@ impl Store {
             return Ok(0);
         }
         let alias_keys: HashSet<String> = meta.aliases.iter().map(|a| normalize_title(a)).collect();
-        let blocks: Vec<(PageId, BlockId)> = {
-            let mut stmt = self.conn.prepare(
+        let blocks: Vec<(PageId, BlockId)> = crate::collect_rows(
+            &mut self.conn.prepare(
                 "SELECT DISTINCT b.page_id, b.id FROM ref r JOIN block b ON b.id = r.src_block_id
                  WHERE r.dst_page_id=?1 AND r.dst_kind='page' AND b.deleted_at IS NULL",
-            )?;
-            let rows = stmt
-                .query_map([page.as_str()], |r| {
-                    Ok((PageId(r.get(0)?), BlockId(r.get(1)?)))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
+            )?,
+            [page.as_str()],
+            |r| Ok((PageId(r.get(0)?), BlockId(r.get(1)?))),
+        )?;
         let title = meta.title.clone();
         self.rewrite_blocks(blocks, |text| {
             rewrite_page_refs(text, |t| alias_keys.contains(&normalize_title(t)), &title)

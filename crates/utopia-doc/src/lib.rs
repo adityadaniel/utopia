@@ -233,16 +233,6 @@ impl LoroPageDoc {
         Self::wrap(doc, page_id, peer)
     }
 
-    pub fn version(&self) -> VersionVector {
-        self.doc.oplog_vv()
-    }
-
-    pub fn export_updates(&self, from: &VersionVector) -> Result<Vec<u8>> {
-        self.doc
-            .export(ExportMode::updates(from))
-            .map_err(|e| DocError::Crdt(e.to_string()))
-    }
-
     fn tid(&self, id: &BlockId) -> Result<TreeID> {
         self.index
             .get(id)
@@ -677,7 +667,9 @@ impl PageDoc for LoroPageDoc {
     }
 
     fn export_since(&self, f: &Frontier) -> Result<Vec<u8>> {
-        self.export_updates(&f.to_vv()?)
+        self.doc
+            .export(ExportMode::updates(&f.to_vv()?))
+            .map_err(|e| DocError::Crdt(e.to_string()))
     }
 
     fn waiting(&self) -> Result<Option<Vec<u8>>> {

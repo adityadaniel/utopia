@@ -313,6 +313,28 @@ impl AppState {
         }
     }
 
+    pub fn commit<T>(
+        &mut self,
+        r: Result<T, utopia_store::StoreError>,
+        pages: Vec<PageId>,
+        structural: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<T> {
+        let out = self.report(r);
+        self.changed(pages, structural, cx);
+        out
+    }
+
+    pub fn find_or_create_page(&mut self, title: &str, cx: &mut Context<Self>) -> Option<PageId> {
+        match self.store.find_page(title).ok().flatten() {
+            Some(page) => Some(page),
+            None => {
+                let r = self.store.create_page(title);
+                self.commit(r, Vec::new(), true, cx)
+            }
+        }
+    }
+
     pub fn report<T>(&mut self, r: Result<T, utopia_store::StoreError>) -> Option<T> {
         match r {
             Ok(v) => Some(v),

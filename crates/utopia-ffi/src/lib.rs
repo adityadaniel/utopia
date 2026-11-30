@@ -146,15 +146,16 @@ pub struct AbsorbedDraft {
     pub caret: Option<u32>,
 }
 
-fn rebase_links_in(
-    text_before: &str,
+#[uniffi::export]
+pub fn rebase_links(
+    text_before: String,
     edit_start: u32,
     edit_removed_len: u32,
-    replacement: &str,
+    replacement: String,
     links: Vec<AcceptedLink>,
 ) -> Vec<AcceptedLink> {
     let edit_end = edit_start.saturating_add(edit_removed_len);
-    let Some(range) = utf16_range(text_before, edit_start, edit_end) else {
+    let Some(range) = utf16_range(&text_before, edit_start, edit_end) else {
         return Vec::new();
     };
     let new_text = format!(
@@ -163,7 +164,7 @@ fn rebase_links_in(
         replacement,
         &text_before[range.end..]
     );
-    let replacement_len = utf16_len(replacement);
+    let replacement_len = utf16_len(&replacement);
     let delta = replacement_len as i64 - edit_removed_len as i64;
     let mut out = Vec::with_capacity(links.len());
     for link in links {
@@ -245,7 +246,8 @@ pub struct TextEdit {
     pub replacement: String,
 }
 
-fn edit_between_in(old: &str, new: &str, links: &[AcceptedLink]) -> TextEdit {
+#[uniffi::export]
+pub fn edit_between(old: String, new: String, links: Vec<AcceptedLink>) -> TextEdit {
     let before: Vec<char> = old.chars().collect();
     let after: Vec<char> = new.chars().collect();
     let mut prefix = 0;
@@ -265,7 +267,7 @@ fn edit_between_in(old: &str, new: &str, links: &[AcceptedLink]) -> TextEdit {
     let deletion = !removed_run.is_empty() && inserted_run.is_empty();
     let (position, replacement) = if insertion || deletion {
         let slide_run = if insertion { inserted_run } else { removed_run };
-        let (position, run) = equivalent_edit(&before, prefix, slide_run, insertion, links);
+        let (position, run) = equivalent_edit(&before, prefix, slide_run, insertion, &links);
         (position, if insertion { run } else { Vec::new() })
     } else {
         (prefix, inserted_run.to_vec())
@@ -335,28 +337,6 @@ fn equivalent_edit(
         }
     }
     (original, original_run.to_vec())
-}
-
-#[uniffi::export]
-pub fn edit_between(old: String, new: String, links: Vec<AcceptedLink>) -> TextEdit {
-    edit_between_in(&old, &new, &links)
-}
-
-#[uniffi::export]
-pub fn rebase_links(
-    text_before: String,
-    edit_start: u32,
-    edit_removed_len: u32,
-    replacement: String,
-    links: Vec<AcceptedLink>,
-) -> Vec<AcceptedLink> {
-    rebase_links_in(
-        &text_before,
-        edit_start,
-        edit_removed_len,
-        &replacement,
-        links,
-    )
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -713,12 +693,6 @@ fn parts_of(store: &mut Store, block: Option<&BlockId>, text: &str) -> (String, 
         .unwrap_or_default();
     let mut parts = Vec::new();
     walk_parts(store, &utopia_core::inline::parse(text), &spans, &mut parts);
-    // A block with no text still needs a row to focus; an empty plain string keeps that.
-    for p in &mut parts {
-        if p.kind == PartKind::Plain && p.text.is_empty() {
-            p.text.clear();
-        }
-    }
     let plain: String = parts.iter().map(|p| p.text.as_str()).collect();
     (plain, parts)
 }
@@ -813,6 +787,13 @@ fn blank_day(store: &Store, date: NaiveDate) -> PageView {
     }
 }
 
+fn day_view(store: &mut Store, date: NaiveDate) -> Result<PageView> {
+    match store.days_between(date, date)?.get(&date).cloned() {
+        Some(p) => page_view(store, &p),
+        None => Ok(blank_day(store, date)),
+    }
+}
+
 fn parse_day(s: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| FfiError::Invalid { msg: e.to_string() })
 }
@@ -838,15 +819,7 @@ fn written_link(
     let words = &text[range.clone()];
     if let Some(day) = &link.day {
         let typed = link.words.as_deref()?;
-        let boundaries = link.typed
-            || (text[..range.start]
-                .chars()
-                .next_back()
-                .is_none_or(|c| !c.is_alphanumeric())
-                && text[range.end..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_alphanumeric()));
+        let boundaries = link.typed || on_word_boundary(text, &range);
         if !boundaries || words.to_lowercase() != typed.to_lowercase() {
             return None;
         }
@@ -1059,13 +1032,7 @@ impl Graph {
 
     /// Pin "today" (tests, screenshots); `None` follows the clock.
     pub fn set_today(&self, date: Option<String>) -> Result<()> {
-        let d = match date {
-            Some(s) => Some(
-                NaiveDate::parse_from_str(&s, "%Y-%m-%d")
-                    .map_err(|e| FfiError::Invalid { msg: e.to_string() })?,
-            ),
-            None => None,
-        };
+        let d = date.as_deref().map(parse_day).transpose()?;
         self.with(|s| {
             s.set_today(d);
             Ok(())
@@ -1075,23 +1042,13 @@ impl Graph {
     /// Today's journal page (FR-1.1). A visit writes nothing: a day that has no page yet is
     /// answered empty, and the first Send creates it (FR-1.2, AC-1.3, AC-1.4).
     pub fn today(&self) -> Result<PageView> {
-        self.with(|s| {
-            let date = s.today();
-            let page = s.days_between(date, date)?.get(&date).cloned();
-            match page {
-                Some(p) => page_view(s, &p),
-                None => Ok(blank_day(s, date)),
-            }
-        })
+        self.with(|s| day_view(s, s.today()))
     }
 
     /// One day, read-only, whether or not it has a page (the day log's earlier days, §4.4).
     pub fn day(&self, date: String) -> Result<PageView> {
         let d = parse_day(&date)?;
-        self.with(|s| match s.days_between(d, d)?.get(&d).cloned() {
-            Some(p) => page_view(s, &p),
-            None => Ok(blank_day(s, d)),
-        })
+        self.with(|s| day_view(s, d))
     }
 
     /// The days before `date` that have notes, newest first (scrolling up in the day log).
@@ -1105,7 +1062,7 @@ impl Graph {
             }
             let days = s.days_between(from, d.pred_opt().unwrap_or(d))?;
             let mut found = Vec::new();
-            for (day, page) in days.into_iter().rev() {
+            for (_, page) in days.into_iter().rev() {
                 if found.len() >= count as usize {
                     break;
                 }
@@ -1117,7 +1074,6 @@ impl Graph {
                 if !has_content {
                     continue;
                 }
-                let _ = day;
                 found.push(page_view(s, &page)?);
             }
             Ok(found)
@@ -1565,32 +1521,17 @@ impl Graph {
         token: Option<String>,
         e2e_passphrase: Option<String>,
     ) -> Result<SyncOutcome> {
-        let transport = relay_transport(&relay_url, &graph_id, token, e2e_passphrase)?;
-        self.sync_via(transport)
+        use utopia_sync::runner::{build_transport, SyncConfig, SyncTarget};
+        let config = SyncConfig {
+            target: SyncTarget::Relay {
+                url: relay_url,
+                token,
+            },
+            graph: graph_id,
+            passphrase: e2e_passphrase,
+        };
+        self.sync_via(build_transport(&config, "")?)
     }
-}
-
-/// The relay transport for a sync call, with end-to-end encryption when a passphrase is
-/// given. Building it touches no store, so it happens before the round starts.
-fn relay_transport(
-    relay_url: &str,
-    graph_id: &str,
-    token: Option<String>,
-    e2e_passphrase: Option<String>,
-) -> Result<Box<dyn Transport>> {
-    use utopia_sync::http::HttpTransport;
-    let http = HttpTransport::new(relay_url, graph_id, token)?;
-    Ok(match e2e_passphrase {
-        Some(p) => {
-            let key = utopia_sync::e2e::GraphKey::derive(&p, graph_id)?;
-            Box::new(utopia_sync::e2e::Encrypted::new(
-                http,
-                key,
-                graph_id.to_string(),
-            ))
-        }
-        None => Box::new(http),
-    })
 }
 
 /// The round's answer for the shell: [`SyncStatus`] (the desktop's one reading of a round,
@@ -2259,6 +2200,17 @@ mod tests {
         let g = Graph::in_memory().unwrap();
         g.set_today(Some("2026-11-21".into())).unwrap();
         g
+    }
+
+    fn date_link(found: DateMatch) -> AcceptedLink {
+        AcceptedLink {
+            title: found.title,
+            start: found.start,
+            end: found.end,
+            day: Some(found.day),
+            words: Some(found.words),
+            typed: false,
+        }
     }
 
     fn line(text: &str, depth: u32, todo: bool) -> OutlineLine {
@@ -3056,14 +3008,7 @@ mod tests {
         assert_eq!(found[0].words, "tomorrow");
         let range = utf16_range(&text, found[0].start, found[0].end).unwrap();
         assert_eq!(&text[range], "tomorrow");
-        let link = AcceptedLink {
-            title: found[0].title.clone(),
-            start: found[0].start,
-            end: found[0].end,
-            day: Some(found[0].day.clone()),
-            words: Some(found[0].words.clone()),
-            typed: false,
-        };
+        let link = date_link(found[0].clone());
         let stored = g.text_with_links(text.clone(), vec![link.clone()]).unwrap();
         assert_eq!(stored, "call Ana [[November 22nd, 2026]]");
         let day = g.append_outline(vec![line(&stored, 0, false)]).unwrap();
@@ -3092,14 +3037,7 @@ mod tests {
         assert_eq!((found[0].start, found[0].end), (3, 11));
         let range = utf16_range(&text, found[0].start, found[0].end).unwrap();
         assert_eq!(&text[range], "tomorrow");
-        let link = AcceptedLink {
-            title: found[0].title.clone(),
-            start: found[0].start,
-            end: found[0].end,
-            day: Some(found[0].day.clone()),
-            words: Some(found[0].words.clone()),
-            typed: false,
-        };
+        let link = date_link(found[0].clone());
         assert_eq!(
             g.text_with_links(text, vec![link]).unwrap(),
             "🙂 [[November 22nd, 2026]]"
@@ -3201,14 +3139,7 @@ mod tests {
                 .any(|t| t.title == "Friday"),
             "the page title is still offered"
         );
-        let accepted = vec![AcceptedLink {
-            title: dates[0].title.clone(),
-            start: dates[0].start,
-            end: dates[0].end,
-            day: Some(dates[0].day.clone()),
-            words: Some(dates[0].words.clone()),
-            typed: false,
-        }];
+        let accepted = vec![date_link(dates[0].clone())];
         let after = g.date_suggestions(text, accepted, 5).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].words, "next friday");
@@ -3219,14 +3150,7 @@ mod tests {
         let g = phone();
         let text = "call Ana tomorrow".to_string();
         let found = g.date_suggestions(text, vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let changed = "call Ana next fri".to_string();
         assert_eq!(
             g.text_with_links(changed.clone(), vec![link.clone()])
@@ -3244,14 +3168,7 @@ mod tests {
             .date_suggestions("call Ana tomorrow".into(), vec![], 5)
             .unwrap()[0]
             .clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let grown = "call Ana tomorrows".to_string();
         assert_eq!(
             g.text_with_links(grown.clone(), vec![link.clone()])
@@ -3270,14 +3187,7 @@ mod tests {
         let g = phone();
         let text = "call Ana today".to_string();
         let found = g.date_suggestions(text.clone(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         g.set_today(Some("2026-11-28".into())).unwrap();
         assert_eq!(
             g.text_with_links(text.clone(), vec![link.clone()]).unwrap(),
@@ -3320,14 +3230,7 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].title, "12/04/2026");
         assert_eq!(found[0].day, "2026-12-04");
-        let link = AcceptedLink {
-            title: found[0].title.clone(),
-            start: found[0].start,
-            end: found[0].end,
-            day: Some(found[0].day.clone()),
-            words: Some(found[0].words.clone()),
-            typed: false,
-        };
+        let link = date_link(found[0].clone());
         let stored = g.text_with_links(text, vec![link.clone()]).unwrap();
         assert_eq!(stored, "call Ana [[2026-12-04]]");
         g.append_outline(vec![line(&stored, 0, false)]).unwrap();
@@ -3352,14 +3255,7 @@ mod tests {
         let g = phone();
         let text = "next week".to_string();
         let found = g.date_suggestions(text.clone(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let edited = "Call Ana next week".to_string();
         let rebased = rebase_links(text, 0, 0, "Call Ana ".into(), vec![link]);
         assert_eq!(rebased.len(), 1);
@@ -3381,14 +3277,7 @@ mod tests {
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
         assert_eq!((found.start, found.end), (0, 9));
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links("next week".into(), 0, 0, "note: ".into(), vec![link]);
         assert_eq!(rebased.len(), 1);
         assert_eq!((rebased[0].start, rebased[0].end), (6, 15));
@@ -3428,14 +3317,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let date = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let date = date_link(found);
         let mut rebased = rebase_links("next week".into(), 0, 0, "Dana ".into(), vec![date]);
         rebased.push(AcceptedLink {
             title: "Dana".into(),
@@ -3459,14 +3341,7 @@ mod tests {
         let before = "caf\u{e9} next week";
         let found = g.date_suggestions(before.into(), vec![], 5).unwrap()[0].clone();
         assert_eq!((found.start, found.end), (5, 14));
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links(before.into(), 3, 1, "e\u{301}".into(), vec![link]);
         assert_eq!(rebased.len(), 1, "{rebased:?}");
         assert_eq!((rebased[0].start, rebased[0].end), (6, 15));
@@ -3484,14 +3359,14 @@ mod tests {
         let before = "\u{1f600} next week";
         let after = "\u{1f601} next week";
         assert_eq!(
-            edit_between_in(before, after, &[]),
+            edit_between(before.into(), after.into(), vec![]),
             TextEdit {
                 start: 0,
                 removed: 2,
                 replacement: "\u{1f601}".into(),
             }
         );
-        let prefixed = edit_between_in("next week", "note: next week", &[]);
+        let prefixed = edit_between("next week".into(), "note: next week".into(), vec![]);
         assert_eq!(
             format!(
                 "{}{}{}",
@@ -3502,14 +3377,7 @@ mod tests {
             "note: next week"
         );
         let found = g.date_suggestions(before.into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         assert_eq!((link.start, link.end), (3, 12));
         let rebased = rebase_links(before.into(), 0, 2, "\u{1f601}".into(), vec![link]);
         assert_eq!(rebased.len(), 1, "{rebased:?}");
@@ -3525,15 +3393,12 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
-        let edit = edit_between_in("next week", "note: next week", std::slice::from_ref(&link));
+        let link = date_link(found);
+        let edit = edit_between(
+            "next week".into(),
+            "note: next week".into(),
+            vec![link.clone()],
+        );
         assert_eq!(
             edit,
             TextEdit {
@@ -3563,15 +3428,12 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
-        let edit = edit_between_in("next week", "next week week", std::slice::from_ref(&link));
+        let link = date_link(found);
+        let edit = edit_between(
+            "next week".into(),
+            "next week week".into(),
+            vec![link.clone()],
+        );
         assert_eq!(
             edit,
             TextEdit {
@@ -3600,14 +3462,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links("next week".into(), 0, 9, "Next week".into(), vec![link]);
         assert_eq!(rebased.len(), 1, "{rebased:?}");
         assert_eq!(rebased[0].day.as_deref(), Some("2026-12-04"));
@@ -3623,14 +3478,7 @@ mod tests {
         let g = phone();
         g.set_today(Some("2026-11-27".into())).unwrap();
         let found = g.date_suggestions("next week".into(), vec![], 5).unwrap()[0].clone();
-        let link = AcceptedLink {
-            title: found.title,
-            start: found.start,
-            end: found.end,
-            day: Some(found.day),
-            words: Some(found.words),
-            typed: false,
-        };
+        let link = date_link(found);
         let rebased = rebase_links("next week".into(), 0, 9, "last week".into(), vec![link]);
         assert!(rebased.is_empty(), "{rebased:?}");
         assert_eq!(

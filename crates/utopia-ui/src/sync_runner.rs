@@ -10,8 +10,8 @@ use std::ops::{Deref, DerefMut};
 use std::time::{Duration, Instant};
 
 pub use utopia_sync::runner::{
-    back_off, build_transport, exchange_owned, next_interval, BoxTransport, RefusalReason,
-    SyncConfig, SyncPhase, SyncRunner as Round, SyncTarget, FAST, SLOW,
+    build_transport, exchange_owned, BoxTransport, SyncConfig, SyncPhase, SyncRunner as Round,
+    SyncTarget, SLOW,
 };
 
 pub use crate::appearance::RealtimeMode;

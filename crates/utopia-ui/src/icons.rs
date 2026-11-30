@@ -15,131 +15,68 @@ use std::borrow::Cow;
 
 use gpui::{px, svg, AssetSource, Hsla, Result, SharedString, Styled, Svg};
 
-/// The icon set the spec names. `More` (the ⋯ menu) is the one addition §3.3 needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Icon {
-    Search,
-    Calendar,
-    Page,
-    Person,
-    SidebarLeft,
-    SidebarRight,
-    ArrowLeft,
-    ArrowRight,
-    ChevronDown,
-    ChevronLeft,
-    ChevronRight,
-    Plus,
-    Filter,
-    Star,
-    Settings,
-    List,
-    DashedCircle,
-    More,
-    /// A pane's close button (DESIGN.md §4.3).
-    Close,
-    /// The Panes side of the view mode toggle (§4.4): Lucide's three-column icon.
-    Columns,
-    /// The Tasks nav row (§3.2, §4.5): Lucide's square-check.
-    SquareCheck,
-    Check,
-    /// The top bar's pin toggle (§3.3): Lucide's pin.
-    Pin,
+macro_rules! icons {
+    ($($(#[$m:meta])* $variant:ident => $file:literal,)*) => {
+        /// The icon set the spec names. `More` (the ⋯ menu) is the one addition §3.3 needs.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Icon {
+            $($(#[$m])* $variant,)*
+        }
+
+        impl Icon {
+            pub const ALL: &'static [Icon] = &[$(Icon::$variant,)*];
+
+            /// The file name under `assets/icons`.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Icon::$variant => $file,)*
+                }
+            }
+
+            fn bytes(self) -> &'static [u8] {
+                match self {
+                    $(Icon::$variant => {
+                        include_bytes!(concat!("../assets/icons/", $file, ".svg")).as_slice()
+                    })*
+                }
+            }
+
+            /// Where [`Icons`] serves it from.
+            pub fn path(self) -> String {
+                format!("icons/{}.svg", self.name())
+            }
+        }
+    };
 }
 
-impl Icon {
-    pub const ALL: &'static [Icon] = &[
-        Icon::Search,
-        Icon::Calendar,
-        Icon::Page,
-        Icon::Person,
-        Icon::SidebarLeft,
-        Icon::SidebarRight,
-        Icon::ArrowLeft,
-        Icon::ArrowRight,
-        Icon::ChevronDown,
-        Icon::ChevronLeft,
-        Icon::ChevronRight,
-        Icon::Plus,
-        Icon::Filter,
-        Icon::Star,
-        Icon::Settings,
-        Icon::List,
-        Icon::DashedCircle,
-        Icon::More,
-        Icon::Close,
-        Icon::Columns,
-        Icon::SquareCheck,
-        Icon::Check,
-        Icon::Pin,
-    ];
-
-    /// The file name under `assets/icons`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Icon::Search => "search",
-            Icon::Calendar => "calendar",
-            Icon::Page => "page",
-            Icon::Person => "person",
-            Icon::SidebarLeft => "sidebar-left",
-            Icon::SidebarRight => "sidebar-right",
-            Icon::ArrowLeft => "arrow-left",
-            Icon::ArrowRight => "arrow-right",
-            Icon::ChevronDown => "chevron-down",
-            Icon::ChevronLeft => "chevron-left",
-            Icon::ChevronRight => "chevron-right",
-            Icon::Plus => "plus",
-            Icon::Filter => "filter",
-            Icon::Star => "star",
-            Icon::Settings => "settings",
-            Icon::List => "list",
-            Icon::DashedCircle => "dashed-circle",
-            Icon::More => "more",
-            Icon::Close => "x",
-            Icon::Columns => "columns",
-            Icon::SquareCheck => "square-check",
-            Icon::Check => "check",
-            Icon::Pin => "pin",
-        }
-    }
-
-    fn bytes(self) -> &'static [u8] {
-        macro_rules! icon {
-            ($name:literal) => {
-                include_bytes!(concat!("../assets/icons/", $name, ".svg")).as_slice()
-            };
-        }
-        match self {
-            Icon::Search => icon!("search"),
-            Icon::Calendar => icon!("calendar"),
-            Icon::Page => icon!("page"),
-            Icon::Person => icon!("person"),
-            Icon::SidebarLeft => icon!("sidebar-left"),
-            Icon::SidebarRight => icon!("sidebar-right"),
-            Icon::ArrowLeft => icon!("arrow-left"),
-            Icon::ArrowRight => icon!("arrow-right"),
-            Icon::ChevronDown => icon!("chevron-down"),
-            Icon::ChevronLeft => icon!("chevron-left"),
-            Icon::ChevronRight => icon!("chevron-right"),
-            Icon::Plus => icon!("plus"),
-            Icon::Filter => icon!("filter"),
-            Icon::Star => icon!("star"),
-            Icon::Settings => icon!("settings"),
-            Icon::List => icon!("list"),
-            Icon::DashedCircle => icon!("dashed-circle"),
-            Icon::More => icon!("more"),
-            Icon::Close => icon!("x"),
-            Icon::Columns => icon!("columns"),
-            Icon::SquareCheck => icon!("square-check"),
-            Icon::Check => icon!("check"),
-            Icon::Pin => icon!("pin"),
-        }
-    }
-
-    /// Where [`Icons`] serves it from.
-    pub fn path(self) -> String {
-        format!("icons/{}.svg", self.name())
-    }
+icons! {
+    Search => "search",
+    Calendar => "calendar",
+    Page => "page",
+    Person => "person",
+    SidebarLeft => "sidebar-left",
+    SidebarRight => "sidebar-right",
+    ArrowLeft => "arrow-left",
+    ArrowRight => "arrow-right",
+    ChevronDown => "chevron-down",
+    ChevronLeft => "chevron-left",
+    ChevronRight => "chevron-right",
+    Plus => "plus",
+    Filter => "filter",
+    Star => "star",
+    Settings => "settings",
+    List => "list",
+    DashedCircle => "dashed-circle",
+    More => "more",
+    /// A pane's close button (DESIGN.md §4.3).
+    Close => "x",
+    /// The Panes side of the view mode toggle (§4.4): Lucide's three-column icon.
+    Columns => "columns",
+    /// The Tasks nav row (§3.2, §4.5): Lucide's square-check.
+    SquareCheck => "square-check",
+    Check => "check",
+    /// The top bar's pin toggle (§3.3): Lucide's pin.
+    Pin => "pin",
 }
 
 /// An icon at `size` px, tinted `color`. Callers put it in a sized control (a 32 px ghost
@@ -154,9 +91,6 @@ pub fn icon(icon: Icon, size: f32, color: Hsla) -> Svg {
 
 /// DESIGN.md §2.5's size for a control icon.
 pub const ICON_SIZE: f32 = 16.;
-/// The panel icons are 18 px with a 1.75 px stroke; Lucide's 3-unit stroke at 18 px is
-/// 2.25, so the panel passes its own size and lives with the same rounded drawing.
-pub const PANEL_ICON_SIZE: f32 = 18.;
 
 /// The asset source the app installs (`Application::with_assets`) so `svg()` can find
 /// these files. A missing path is not an error: gpui draws nothing rather than failing.

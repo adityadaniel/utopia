@@ -1,78 +1,39 @@
-use chrono::NaiveDate;
-use gpui::{
-    px, AppContext as _, Entity, EntityInputHandler as _, Modifiers, TestAppContext,
-    VisualTestContext,
-};
+mod support;
+
+use gpui::{px, Entity, EntityInputHandler as _, Modifiers, TestAppContext, VisualTestContext};
 use utopia_core::text::next_grapheme;
 use utopia_core::undo::Caret;
 use utopia_core::vim::motion;
 use utopia_core::{BlockId, BlockKind, Command, PageId};
 use utopia_store::Store;
-use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::editor::BlockEditor;
-use utopia_ui::theme::Theme;
 use utopia_ui::vim::{Mode, Register, Resume};
 use utopia_ui::workspace::Workspace;
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
-}
-
-fn setup_seeded(
-    cx: &mut TestAppContext,
-    vim: bool,
-    seed: impl FnOnce(&mut Store),
-) -> (Entity<AppState>, Entity<Workspace>, &mut VisualTestContext) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        if vim {
-            utopia_ui::appearance::set_vim(cx, true, std::path::Path::new("")).unwrap();
-        }
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(today()));
-    seed(&mut store);
-    let app = cx.new(|_| AppState::new(store));
-    let app2 = app.clone();
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app2, window, cx));
-    ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
-    cx.run_until_parked();
-    (app, ws, cx)
-}
+use support::{input, keys, launch, launch_page, live_blocks, rows, today, today_page, Seed};
 
 fn setup(
     cx: &mut TestAppContext,
     vim: bool,
 ) -> (Entity<AppState>, Entity<Workspace>, &mut VisualTestContext) {
-    setup_seeded(cx, vim, |_| {})
+    launch(cx, vim, None, |_| {})
 }
 
-fn today_page(app: &Entity<AppState>, cx: &mut VisualTestContext) -> PageId {
-    app.update(cx, |app, _| app.store.draft_daily(today()).unwrap())
-}
-
-fn rows(app: &Entity<AppState>, page: &PageId, cx: &mut VisualTestContext) -> Vec<(String, usize)> {
-    app.update(cx, |app, _| {
-        let st = app.store.page_state(page).unwrap();
-        st.live_preorder()
-            .into_iter()
-            .map(|(id, d)| (st.block(&id).unwrap().text.clone(), d))
-            .collect()
-    })
-}
-
-fn live_blocks(app: &Entity<AppState>, page: &PageId, cx: &mut VisualTestContext) -> Vec<BlockId> {
-    app.update(cx, |app, _| {
-        app.store
-            .page_state(page)
-            .unwrap()
-            .live_preorder()
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect()
-    })
+fn roots<'a>(
+    cx: &'a mut TestAppContext,
+    texts: &[&str],
+) -> (
+    Entity<AppState>,
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    PageId,
+) {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
+        seed_roots(s, texts);
+    });
+    let page = today_page(&app, cx);
+    (app, ws, cx, page)
 }
 
 fn undo_depth(app: &Entity<AppState>, cx: &mut VisualTestContext) -> usize {
@@ -89,19 +50,14 @@ fn seed_roots(store: &mut Store, texts: &[&str]) -> (PageId, Vec<BlockId>) {
     let mut after = first;
     for text in &texts[1..] {
         let id = BlockId::new();
-        store
-            .execute(
-                &page,
-                vec![Command::InsertBlock {
-                    id: id.clone(),
-                    parent: None,
-                    after: Some(after.clone()),
-                    text: (*text).to_string(),
-                    kind: BlockKind::Bullet,
-                }],
-                Default::default(),
-            )
-            .unwrap();
+        store.insert_block(
+            &page,
+            id.clone(),
+            None,
+            Some(after.clone()),
+            (*text).to_string(),
+            BlockKind::Bullet,
+        );
         after = id.clone();
         ids.push(id);
     }
@@ -114,19 +70,14 @@ fn seed_page(store: &mut Store, title: &str, texts: &[&str]) -> (PageId, Vec<Blo
     let mut after: Option<BlockId> = None;
     for text in texts {
         let id = BlockId::new();
-        store
-            .execute(
-                &page,
-                vec![Command::InsertBlock {
-                    id: id.clone(),
-                    parent: None,
-                    after: after.clone(),
-                    text: (*text).to_string(),
-                    kind: BlockKind::Bullet,
-                }],
-                Default::default(),
-            )
-            .unwrap();
+        store.insert_block(
+            &page,
+            id.clone(),
+            None,
+            after.clone(),
+            (*text).to_string(),
+            BlockKind::Bullet,
+        );
         after = Some(id.clone());
         ids.push(id);
     }
@@ -170,12 +121,10 @@ fn marked(
 fn vm_2_with_vim_off_a_letter_still_types(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx, false);
     let page = today_page(&app, cx);
-    cx.simulate_input("abc");
-    cx.run_until_parked();
+    input(cx, "abc");
     assert_eq!(rows(&app, &page, cx)[0].0, "abc");
     cx.simulate_keystrokes("left left");
-    cx.simulate_input("X");
-    cx.run_until_parked();
+    input(cx, "X");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "aXbc",
@@ -185,10 +134,7 @@ fn vm_2_with_vim_off_a_letter_still_types(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_4_a_block_in_edit_starts_in_normal_mode(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta"]);
     let block = live_blocks(&app, &page, cx)[0].clone();
     assert_eq!(
         target_block(&ws, cx),
@@ -197,8 +143,7 @@ fn vm_4_a_block_in_edit_starts_in_normal_mode(cx: &mut TestAppContext) {
     );
     assert_eq!(mode(&ws, cx), Mode::Normal, "VM-4: at launch");
 
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(target_block(&ws, cx), None, "the edit ended");
 
     let selector: &'static str = Box::leak(format!("text-{}", block.0).into_boxed_str());
@@ -213,16 +158,12 @@ fn vm_4_a_block_in_edit_starts_in_normal_mode(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_5_normal_mode_types_nothing(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta"]);
     let before = rows(&app, &page, cx);
     let depth = undo_depth(&app, cx);
     assert_eq!(mode(&ws, cx), Mode::Normal);
 
-    cx.simulate_keystrokes("h l w b e 0 $ ^ 1 2 3 h l");
-    cx.run_until_parked();
+    keys(cx, "h l w b e 0 $ ^ 1 2 3 h l");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -244,18 +185,14 @@ fn vm_5_normal_mode_types_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_5_an_unknown_normal_key_does_nothing(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta"]);
     let block = live_blocks(&app, &page, cx)[0].clone();
     cx.simulate_keystrokes("0 w");
     let before = rows(&app, &page, cx);
     let at = cursor(&ws, cx);
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("@ Q");
-    cx.run_until_parked();
+    keys(cx, "@ Q");
 
     assert_eq!(rows(&app, &page, cx), before, "no text");
     assert_eq!(cursor(&ws, cx), at, "the cursor did not move");
@@ -272,14 +209,10 @@ fn vm_5_an_unknown_normal_key_does_nothing(cx: &mut TestAppContext) {
 #[allow(non_snake_case)]
 #[gpui::test]
 fn vm_3_i_a_I_and_A_each_enter_insert_mode(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta"]);
 
     for (keys, at) in [("i", 'i'), ("a", 'a'), ("I", 'I'), ("A", 'A')] {
-        cx.simulate_keystrokes("escape 0");
-        cx.run_until_parked();
+        support::keys(cx, "escape 0");
         assert_eq!(mode(&ws, cx), Mode::Normal, "{keys}: start from Normal");
         let before = field_text(&ws, cx);
         let caret = cursor(&ws, cx);
@@ -291,8 +224,7 @@ fn vm_3_i_a_I_and_A_each_enter_insert_mode(cx: &mut TestAppContext) {
             _ => unreachable!(),
         };
 
-        cx.simulate_keystrokes(keys);
-        cx.run_until_parked();
+        support::keys(cx, keys);
         assert_eq!(
             mode(&ws, cx),
             Mode::Insert,
@@ -300,8 +232,7 @@ fn vm_3_i_a_I_and_A_each_enter_insert_mode(cx: &mut TestAppContext) {
         );
         assert_eq!(cursor(&ws, cx), expect, "`{keys}` puts the caret here");
 
-        cx.simulate_input("X");
-        cx.run_until_parked();
+        input(cx, "X");
         let mut want = before.clone();
         want.insert(expect, 'X');
         assert_eq!(
@@ -320,10 +251,7 @@ fn vm_3_i_a_I_and_A_each_enter_insert_mode(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_6_w_at_the_end_of_a_block_stays_in_the_block(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta gamma"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta gamma"]);
     let block = live_blocks(&app, &page, cx)[0].clone();
     let text = "alpha beta gamma";
     let last = motion::line_end_inclusive(text, text.len());
@@ -333,12 +261,10 @@ fn vm_6_w_at_the_end_of_a_block_stays_in_the_block(cx: &mut TestAppContext) {
         "the last character is the resting place"
     );
 
-    cx.simulate_keystrokes("0 w w");
-    cx.run_until_parked();
+    keys(cx, "0 w w");
     let two_words = motion::word_forward(text, motion::word_forward(text, 0, false), false);
     assert_eq!(cursor(&ws, cx), two_words, "two words on");
-    cx.simulate_keystrokes("w w w w");
-    cx.run_until_parked();
+    keys(cx, "w w w w");
 
     assert_eq!(
         cursor(&ws, cx),
@@ -360,16 +286,12 @@ fn vm_6_w_at_the_end_of_a_block_stays_in_the_block(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_7_j_crosses_into_the_next_block(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one", "two"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["one", "two"]);
     let ids = live_blocks(&app, &page, cx);
     assert_eq!(ids.len(), 2);
     assert_eq!(target_block(&ws, cx), Some(ids[0].clone()));
 
-    cx.simulate_keystrokes("j");
-    cx.run_until_parked();
+    keys(cx, "j");
     assert_eq!(
         target_block(&ws, cx),
         Some(ids[1].clone()),
@@ -378,8 +300,7 @@ fn vm_7_j_crosses_into_the_next_block(cx: &mut TestAppContext) {
     assert_eq!(mode(&ws, cx), Mode::Normal, "and stays in Normal");
     assert_eq!(cursor(&ws, cx), 0, "at the start of the block it entered");
 
-    cx.simulate_keystrokes("k");
-    cx.run_until_parked();
+    keys(cx, "k");
     assert_eq!(
         target_block(&ws, cx),
         Some(ids[0].clone()),
@@ -395,16 +316,12 @@ fn vm_7_j_crosses_into_the_next_block(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_13_escape_ladder_ends_at_rest_and_a_key_wakes_it(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta"]);
     let block = live_blocks(&app, &page, cx)[0].clone();
 
     cx.simulate_keystrokes("A");
     cx.simulate_input(" gamma");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(rows(&app, &page, cx)[0].0, "alpha beta gamma");
     assert_eq!(
         mode(&ws, cx),
@@ -428,8 +345,7 @@ fn vm_13_escape_ladder_ends_at_rest_and_a_key_wakes_it(cx: &mut TestAppContext) 
             .expect("the block is in edit")
             .host
     });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         target_block(&ws, cx),
         None,
@@ -452,8 +368,7 @@ fn vm_13_escape_ladder_ends_at_rest_and_a_key_wakes_it(cx: &mut TestAppContext) 
     let depth = undo_depth(&app, cx);
     let before = rows(&app, &page, cx);
 
-    cx.simulate_keystrokes("@");
-    cx.run_until_parked();
+    keys(cx, "@");
     assert_eq!(
         target_block(&ws, cx),
         Some(block),
@@ -471,26 +386,20 @@ fn vm_13_escape_ladder_ends_at_rest_and_a_key_wakes_it(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn vm_1_tab_and_cmd_chords_still_reach_the_keymap(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one", "two"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["one", "two"]);
     let ids = live_blocks(&app, &page, cx);
-    cx.simulate_keystrokes("j");
-    cx.run_until_parked();
+    keys(cx, "j");
     assert_eq!(target_block(&ws, cx), Some(ids[1].clone()));
     assert_eq!(mode(&ws, cx), Mode::Normal);
 
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("one".to_string(), 0), ("two".to_string(), 1)],
         "Tab indented the block in Normal mode (VM-1)"
     );
 
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("one".to_string(), 0), ("two".to_string(), 0)],
@@ -501,10 +410,7 @@ fn vm_1_tab_and_cmd_chords_still_reach_the_keymap(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_14_marked_text_in_insert_survives_escape(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["ab"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["ab"]);
     let editor = editor(&ws, cx);
     cx.simulate_keystrokes("A");
     assert_eq!(mode(&ws, cx), Mode::Insert);
@@ -538,10 +444,7 @@ fn vm_14_marked_text_in_insert_survives_escape(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_14_normal_takes_no_marked_text(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["ab"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["ab"]);
     let editor = editor(&ws, cx);
     assert_eq!(mode(&ws, cx), Mode::Normal);
     let at = cursor(&ws, cx);
@@ -564,10 +467,7 @@ fn vm_14_normal_takes_no_marked_text(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_14_committed_text_in_normal_reaches_the_parser_not_the_block(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["ab"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["ab"]);
     let editor = editor(&ws, cx);
     assert_eq!(mode(&ws, cx), Mode::Normal);
 
@@ -588,10 +488,7 @@ fn vm_14_committed_text_in_normal_reaches_the_parser_not_the_block(cx: &mut Test
 
 #[gpui::test]
 fn vm_14_a_click_during_a_composition_keeps_the_composed_characters(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["ab"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["ab"]);
     let editor = editor(&ws, cx);
     cx.simulate_keystrokes("A");
     editor.update_in(cx, |e, window, cx| {
@@ -634,7 +531,7 @@ fn f1_normal_keys_reach_a_sidebar_block_while_the_main_pane_shows_the_graph(
     cx: &mut TestAppContext,
 ) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         seeded.replace(Some(seed_page(s, "Sidebar", &["one", "two"])));
     });
     let (page, ids) = seeded.into_inner().expect("seeded");
@@ -643,8 +540,7 @@ fn f1_normal_keys_reach_a_sidebar_block_while_the_main_pane_shows_the_graph(
         w.open(page.clone(), None, None, true, window, cx)
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-shift-g");
-    cx.run_until_parked();
+    keys(cx, "cmd-shift-g");
 
     let view = ws
         .update(cx, |w, _| w.sidebar_view(0))
@@ -659,15 +555,13 @@ fn f1_normal_keys_reach_a_sidebar_block_while_the_main_pane_shows_the_graph(
     assert_eq!(mode(&ws, cx), Mode::Normal);
     let before = rows(&app, &page, cx);
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    keys(cx, "enter");
     assert_eq!(
         rows(&app, &page, cx),
         before,
         "enter did not split the block (F1)"
     );
-    cx.simulate_keystrokes("backspace");
-    cx.run_until_parked();
+    keys(cx, "backspace");
     assert_eq!(
         rows(&app, &page, cx),
         before,
@@ -678,13 +572,9 @@ fn f1_normal_keys_reach_a_sidebar_block_while_the_main_pane_shows_the_graph(
 
 #[gpui::test]
 fn f2_a_click_into_another_block_enters_normal_mode(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one", "two"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["one", "two"]);
     let ids = live_blocks(&app, &page, cx);
-    cx.simulate_keystrokes("A");
-    cx.run_until_parked();
+    keys(cx, "A");
     assert_eq!(
         mode(&ws, cx),
         Mode::Insert,
@@ -706,8 +596,7 @@ fn f2_a_click_into_another_block_enters_normal_mode(cx: &mut TestAppContext) {
         "a click is a block entry, so it enters Normal (F2)"
     );
 
-    cx.simulate_input("Q");
-    cx.run_until_parked();
+    input(cx, "Q");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("one".to_string(), 0), ("two".to_string(), 0)],
@@ -717,13 +606,12 @@ fn f2_a_click_into_another_block_enters_normal_mode(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn f3_escape_from_insert_closes_the_autocomplete_menu(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         s.create_page("Alphabet").unwrap();
     });
     let page = today_page(&app, cx);
     cx.simulate_keystrokes("i");
-    cx.simulate_input("[[Al");
-    cx.run_until_parked();
+    input(cx, "[[Al");
     assert_eq!(mode(&ws, cx), Mode::Insert);
     assert!(
         ws.update(cx, |w, cx| w
@@ -734,8 +622,7 @@ fn f3_escape_from_insert_closes_the_autocomplete_menu(cx: &mut TestAppContext) {
         "`[[Al` offers the page it names"
     );
 
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         mode(&ws, cx),
         Mode::Normal,
@@ -750,8 +637,7 @@ fn f3_escape_from_insert_closes_the_autocomplete_menu(cx: &mut TestAppContext) {
         "no menu captures keys in Normal (F3)"
     );
 
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    keys(cx, "tab");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "[[Al]]",
@@ -761,12 +647,11 @@ fn f3_escape_from_insert_closes_the_autocomplete_menu(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn f3_entering_insert_inside_a_trigger_opens_the_menu(cx: &mut TestAppContext) {
-    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (_app, ws, cx) = launch(cx, true, None, |s| {
         seed_roots(s, &["[[Alp]]"]);
         s.create_page("Alphabet").unwrap();
     });
-    cx.simulate_keystrokes("0 5 l");
-    cx.run_until_parked();
+    keys(cx, "0 5 l");
     assert_eq!(cursor(&ws, cx), 5);
     assert!(
         !ws.update(cx, |w, cx| w
@@ -777,8 +662,7 @@ fn f3_entering_insert_inside_a_trigger_opens_the_menu(cx: &mut TestAppContext) {
         "Normal has no menu"
     );
 
-    cx.simulate_keystrokes("i");
-    cx.run_until_parked();
+    keys(cx, "i");
     assert_eq!(mode(&ws, cx), Mode::Insert);
     let menu = ws.update(cx, |w, cx| {
         w.editor().read(cx).autocomplete().menu().cloned()
@@ -790,14 +674,10 @@ fn f3_entering_insert_inside_a_trigger_opens_the_menu(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn f4_g_enters_the_last_block_on_its_last_character(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one", "two"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["one", "two"]);
     let ids = live_blocks(&app, &page, cx);
 
-    cx.simulate_keystrokes("G");
-    cx.run_until_parked();
+    keys(cx, "G");
     assert_eq!(target_block(&ws, cx), Some(ids[1].clone()));
     assert_eq!(
         cursor(&ws, cx),
@@ -806,8 +686,7 @@ fn f4_g_enters_the_last_block_on_its_last_character(cx: &mut TestAppContext) {
     );
 
     cx.simulate_keystrokes("i");
-    cx.simulate_input("X");
-    cx.run_until_parked();
+    input(cx, "X");
     assert_eq!(
         rows(&app, &page, cx)[1].0,
         "twXo",
@@ -817,10 +696,7 @@ fn f4_g_enters_the_last_block_on_its_last_character(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn f4_a_click_past_the_end_of_the_line_rests_on_its_last_character(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["ab"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["ab"]);
     assert_eq!(mode(&ws, cx), Mode::Normal);
 
     let bounds = cx.debug_bounds("block-editor").expect("the editor");
@@ -836,21 +712,16 @@ fn f4_a_click_past_the_end_of_the_line_rests_on_its_last_character(cx: &mut Test
     );
 
     cx.simulate_keystrokes("i");
-    cx.simulate_input("X");
-    cx.run_until_parked();
+    input(cx, "X");
     assert_eq!(rows(&app, &page, cx)[0].0, "aXb");
 }
 
 #[gpui::test]
 fn f4_a_vertical_move_rests_on_the_shorter_line(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["abcd\nx"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["abcd\nx"]);
     assert_eq!(field_text(&ws, cx), "abcd\nx");
 
-    cx.simulate_keystrokes("0 3 l j");
-    cx.run_until_parked();
+    keys(cx, "0 3 l j");
     assert_eq!(
         cursor(&ws, cx),
         5,
@@ -858,20 +729,15 @@ fn f4_a_vertical_move_rests_on_the_shorter_line(cx: &mut TestAppContext) {
     );
 
     cx.simulate_keystrokes("i");
-    cx.simulate_input("X");
-    cx.run_until_parked();
+    input(cx, "X");
     assert_eq!(rows(&app, &page, cx)[0].0, "abcd\nXx");
 }
 
 #[gpui::test]
 fn f4_a_row_click_past_the_end_of_the_line_rests_on_its_last_character(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one", "two"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["one", "two"]);
     let ids = live_blocks(&app, &page, cx);
-    cx.simulate_keystrokes("escape escape");
-    cx.run_until_parked();
+    keys(cx, "escape escape");
     assert_eq!(target_block(&ws, cx), None);
 
     let selector: &'static str = Box::leak(format!("text-{}", ids[1].0).into_boxed_str());
@@ -889,26 +755,20 @@ fn f4_a_row_click_past_the_end_of_the_line_rests_on_its_last_character(cx: &mut 
     );
 
     cx.simulate_keystrokes("i");
-    cx.simulate_input("X");
-    cx.run_until_parked();
+    input(cx, "X");
     assert_eq!(rows(&app, &page, cx)[1].0, "twXo");
 }
 
 #[gpui::test]
 fn f4_a_goal_resolved_at_paint_rests_on_a_short_last_line(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["abcd\nx", "abcdefghij"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["abcd\nx", "abcdefghij"]);
     let ids = live_blocks(&app, &page, cx);
 
-    cx.simulate_keystrokes("G");
-    cx.run_until_parked();
+    keys(cx, "G");
     assert_eq!(target_block(&ws, cx), Some(ids[1].clone()));
     assert_eq!(cursor(&ws, cx), 9);
 
-    cx.simulate_keystrokes("k");
-    cx.run_until_parked();
+    keys(cx, "k");
     assert_eq!(target_block(&ws, cx), Some(ids[0].clone()));
     assert_eq!(
         cursor(&ws, cx),
@@ -917,24 +777,18 @@ fn f4_a_goal_resolved_at_paint_rests_on_a_short_last_line(cx: &mut TestAppContex
     );
 
     cx.simulate_keystrokes("i");
-    cx.simulate_input("X");
-    cx.run_until_parked();
+    input(cx, "X");
     assert_eq!(rows(&app, &page, cx)[0].0, "abcd\nXx");
 }
 
 #[gpui::test]
 fn f8_an_upward_count_past_the_first_block_stops_at_it(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one", "two", "three"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["one", "two", "three"]);
     let ids = live_blocks(&app, &page, cx);
-    cx.simulate_keystrokes("j j");
-    cx.run_until_parked();
+    keys(cx, "j j");
     assert_eq!(target_block(&ws, cx), Some(ids[2].clone()));
 
-    cx.simulate_keystrokes("9 k");
-    cx.run_until_parked();
+    keys(cx, "9 k");
     assert_eq!(
         target_block(&ws, cx),
         Some(ids[0].clone()),
@@ -944,14 +798,10 @@ fn f8_an_upward_count_past_the_first_block_stops_at_it(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn f5_a_dead_resume_point_wakes_the_first_block(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one", "two"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["one", "two"]);
     let ids = live_blocks(&app, &page, cx);
 
-    cx.simulate_keystrokes("j escape escape");
-    cx.run_until_parked();
+    keys(cx, "j escape escape");
     assert_eq!(target_block(&ws, cx), None, "at rest");
     assert!(
         ws.update(cx, |w, cx| w.editor().read(cx).vim().resume.is_some()),
@@ -972,8 +822,7 @@ fn f5_a_dead_resume_point_wakes_the_first_block(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("@");
-    cx.run_until_parked();
+    keys(cx, "@");
     assert_eq!(
         target_block(&ws, cx),
         Some(ids[0].clone()),
@@ -1059,21 +908,17 @@ const KEYS: &[&str] = &[
 
 #[gpui::test]
 fn rules_2_5_11_a_seeded_random_session_leaves_the_graph_recoverable(cx: &mut TestAppContext) {
-    let (app, _ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, _ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["alpha beta gamma", "a [[Link]] and a #tag"]);
         let child = BlockId::new();
-        s.execute(
+        s.insert_block(
             &page,
-            vec![Command::InsertBlock {
-                id: child,
-                parent: Some(ids[1].clone()),
-                after: None,
-                text: "nested".to_string(),
-                kind: BlockKind::Todo,
-            }],
-            Default::default(),
-        )
-        .unwrap();
+            child,
+            Some(ids[1].clone()),
+            None,
+            "nested".to_string(),
+            BlockKind::Todo,
+        );
     });
     let page = today_page(&app, cx);
     let start = rows(&app, &page, cx);
@@ -1101,8 +946,7 @@ fn rules_2_5_11_a_seeded_random_session_leaves_the_graph_recoverable(cx: &mut Te
         cx.simulate_keystrokes(&batch.join(" "));
     }
     cx.run_until_parked();
-    cx.simulate_keystrokes("escape escape");
-    cx.run_until_parked();
+    support::keys(cx, "escape escape");
 
     app.update(cx, |app, _| {
         let report = app.store.doctor().unwrap();
@@ -1151,10 +995,7 @@ fn clipboard(cx: &mut VisualTestContext) -> String {
 
 #[gpui::test]
 fn vm_12_an_insert_run_with_long_pauses_is_one_undo_group(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["x"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["x"]);
     let depth = undo_depth(&app, cx);
 
     cx.simulate_keystrokes("A");
@@ -1165,8 +1006,7 @@ fn vm_12_an_insert_run_with_long_pauses_is_one_undo_group(cx: &mut TestAppContex
         cx.simulate_input(ch);
     }
     cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
 
     assert_eq!(rows(&app, &page, cx)[0].0, "xabc");
     assert_eq!(
@@ -1174,8 +1014,7 @@ fn vm_12_an_insert_run_with_long_pauses_is_one_undo_group(cx: &mut TestAppContex
         depth + 1,
         "one Insert run is one undo group, whatever the pauses (VM-12)"
     );
-    cx.simulate_keystrokes("u");
-    cx.run_until_parked();
+    keys(cx, "u");
     assert_eq!(rows(&app, &page, cx)[0].0, "x", "one undo, the whole run");
     assert_eq!(undo_depth(&app, cx), depth);
     assert_eq!(mode(&ws, cx), Mode::Normal);
@@ -1183,10 +1022,7 @@ fn vm_12_an_insert_run_with_long_pauses_is_one_undo_group(cx: &mut TestAppContex
 
 #[gpui::test]
 fn vm_12_a_run_closed_by_a_blur_is_one_group(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["x"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["x"]);
     let editor = editor(&ws, cx);
     let depth = undo_depth(&app, cx);
 
@@ -1194,8 +1030,7 @@ fn vm_12_a_run_closed_by_a_blur_is_one_group(cx: &mut TestAppContext) {
     app.update(cx, |app, _| app.store.set_clock(Some(1_000)));
     cx.simulate_input("a");
     app.update(cx, |app, _| app.store.set_clock(Some(2_000)));
-    cx.simulate_input("b");
-    cx.run_until_parked();
+    input(cx, "b");
     assert!(
         app.update(cx, |app, _| app.store.in_undo_run()),
         "typing in Insert holds the run open"
@@ -1213,30 +1048,24 @@ fn vm_12_a_run_closed_by_a_blur_is_one_group(cx: &mut TestAppContext) {
         depth + 1,
         "the whole run is one step even when the blur closed it"
     );
-    cx.simulate_keystrokes("u");
-    cx.run_until_parked();
+    keys(cx, "u");
     assert_eq!(rows(&app, &page, cx)[0].0, "x");
 }
 
 #[gpui::test]
 fn vm_12_an_undo_during_an_open_run_closes_it_first(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["x"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["x"]);
     let depth = undo_depth(&app, cx);
 
     cx.simulate_keystrokes("A");
     app.update(cx, |app, _| app.store.set_clock(Some(1_000)));
     cx.simulate_input("a");
     app.update(cx, |app, _| app.store.set_clock(Some(2_000)));
-    cx.simulate_input("b");
-    cx.run_until_parked();
+    input(cx, "b");
     assert_eq!(rows(&app, &page, cx)[0].0, "xab");
 
     let editor = editor(&ws, cx);
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
 
     assert_eq!(
         rows(&app, &page, cx)[0].0,
@@ -1249,34 +1078,6 @@ fn vm_12_an_undo_during_an_open_run_closes_it_first(cx: &mut TestAppContext) {
         "the editor's flag agrees with the store after the undo (F7)"
     );
     assert_eq!(undo_depth(&app, cx), depth);
-}
-
-fn setup_page(
-    cx: &mut TestAppContext,
-    seed: impl FnOnce(&mut Store) -> PageId,
-) -> (
-    Entity<AppState>,
-    Entity<Workspace>,
-    &mut VisualTestContext,
-    PageId,
-) {
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-        utopia_ui::appearance::set_vim(cx, true, std::path::Path::new("")).unwrap();
-    });
-    let mut store = Store::open_in_memory().unwrap();
-    store.set_today(Some(today()));
-    let page = seed(&mut store);
-    let app = cx.new(|_| AppState::new(store));
-    let app2 = app.clone();
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app2, window, cx));
-    let opened = page.clone();
-    ws.update_in(cx, |w, window, cx| {
-        w.open(opened, None, None, false, window, cx)
-    });
-    cx.run_until_parked();
-    (app, ws, cx, page)
 }
 
 fn click_block(cx: &mut VisualTestContext, block: &BlockId) {
@@ -1299,19 +1100,14 @@ fn seed_chain(store: &mut Store, page: &PageId, depth: usize) -> Vec<BlockId> {
     let mut after: Option<BlockId> = None;
     for d in 0..depth {
         let id = BlockId::new();
-        store
-            .execute(
-                page,
-                vec![Command::InsertBlock {
-                    id: id.clone(),
-                    parent: parent.clone(),
-                    after: after.clone(),
-                    text: format!("d{d}"),
-                    kind: BlockKind::Bullet,
-                }],
-                Default::default(),
-            )
-            .unwrap();
+        store.insert_block(
+            page,
+            id.clone(),
+            parent.clone(),
+            after.clone(),
+            format!("d{d}"),
+            BlockKind::Bullet,
+        );
         after = if parent.is_none() {
             Some(id.clone())
         } else {
@@ -1325,7 +1121,7 @@ fn seed_chain(store: &mut Store, page: &PageId, depth: usize) -> Vec<BlockId> {
 
 #[gpui::test]
 fn vm_8_block_commands_leave_the_properties_bar_alone(cx: &mut TestAppContext) {
-    let (app, ws, cx, page) = setup_page(cx, |s| {
+    let (app, ws, cx, page) = launch_page(cx, true, None, |s| {
         let page = s.create_page("Trellis").unwrap();
         let ids: Vec<BlockId> = (0..3).map(|_| BlockId::new()).collect();
         s.execute(
@@ -1364,12 +1160,10 @@ fn vm_8_block_commands_leave_the_properties_bar_alone(cx: &mut TestAppContext) {
     assert_eq!(ids.len(), 3);
 
     click_block(cx, &ids[2]);
-    cx.simulate_keystrokes("y y");
-    cx.run_until_parked();
+    keys(cx, "y y");
     click_selector(cx, "property-0");
     assert_eq!(target_block(&ws, cx), Some(ids[0].clone()));
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
     assert_eq!(
         rows(&app, &page, cx),
         vec![
@@ -1385,8 +1179,7 @@ fn vm_8_block_commands_leave_the_properties_bar_alone(cx: &mut TestAppContext) {
         "and the bar keeps its row"
     );
 
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
+    keys(cx, "p");
     assert_eq!(
         rows(&app, &page, cx),
         vec![
@@ -1401,21 +1194,17 @@ fn vm_8_block_commands_leave_the_properties_bar_alone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn vm_8_dd_in_a_zoom_focuses_a_visible_row(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx, page) = setup_page(cx, |s| {
+    let (app, ws, cx, page) = launch_page(cx, true, None, |s| {
         let page = s.create_page("Zoomed").unwrap();
         let z = BlockId::new();
-        s.execute(
+        s.insert_block(
             &page,
-            vec![Command::InsertBlock {
-                id: z.clone(),
-                parent: None,
-                after: None,
-                text: "zoom root".into(),
-                kind: BlockKind::Bullet,
-            }],
-            Default::default(),
-        )
-        .unwrap();
+            z.clone(),
+            None,
+            None,
+            "zoom root".into(),
+            BlockKind::Bullet,
+        );
         let a = BlockId::new();
         let b = BlockId::new();
         let a1 = BlockId::new();
@@ -1468,8 +1257,7 @@ fn vm_8_dd_in_a_zoom_focuses_a_visible_row(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(target_block(&ws, cx), Some(b.clone()));
 
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
     assert_eq!(
         target_block(&ws, cx),
         Some(a.clone()),
@@ -1489,7 +1277,7 @@ fn vm_8_dd_in_a_zoom_focuses_a_visible_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn vm_10_a_cut_that_is_too_deep_here_is_not_spent(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx, src) = setup_page(cx, |s| {
+    let (app, ws, cx, src) = launch_page(cx, true, None, |s| {
         let src = s.create_page("Source").unwrap();
         let chain = seed_chain(s, &src, utopia_core::outline::MAX_DROP_DEPTH);
         let other = seed_chain(s, &src, utopia_core::outline::MAX_DROP_DEPTH - 1);
@@ -1503,8 +1291,7 @@ fn vm_10_a_cut_that_is_too_deep_here_is_not_spent(cx: &mut TestAppContext) {
     let root = chain[0].clone();
 
     click_block(cx, &root);
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
     assert!(!app.update(cx, |app, _| app
         .store
         .page_state(&src)
@@ -1513,8 +1300,7 @@ fn vm_10_a_cut_that_is_too_deep_here_is_not_spent(cx: &mut TestAppContext) {
     let before = all_block_ids(&app, &src, cx);
 
     click_block(cx, &other[other.len() - 1]);
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
+    keys(cx, "p");
     assert_eq!(
         all_block_ids(&app, &src, cx),
         before,
@@ -1535,8 +1321,7 @@ fn vm_10_a_cut_that_is_too_deep_here_is_not_spent(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let dst_before = all_block_ids(&app, &dst, cx);
     click_block(cx, &deep[deep.len() - 1]);
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
+    keys(cx, "p");
     assert_eq!(
         all_block_ids(&app, &dst, cx),
         dst_before,
@@ -1551,8 +1336,7 @@ fn vm_10_a_cut_that_is_too_deep_here_is_not_spent(cx: &mut TestAppContext) {
     );
 
     click_block(cx, &shelf[0]);
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
+    keys(cx, "p");
     for id in &chain {
         assert!(
             app.update(cx, |app, _| app
@@ -1602,10 +1386,7 @@ fn vm_12_each_charwise_edit_is_one_undo_step(cx: &mut TestAppContext) {
         ("run `now` ok", 6, "d i `", "run `` ok"),
     ];
     let texts: Vec<&str> = cases.iter().map(|(text, ..)| *text).collect();
-    let (app, _ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &texts);
-    });
-    let page = today_page(&app, cx);
+    let (app, _ws, cx, page) = roots(cx, &texts);
 
     for (i, (text, at, keys, want)) in cases.iter().enumerate() {
         let mut strokes = String::new();
@@ -1618,8 +1399,7 @@ fn vm_12_each_charwise_edit_is_one_undo_step(cx: &mut TestAppContext) {
         }
         strokes.push_str(keys);
         let depth = undo_depth(&app, cx);
-        cx.simulate_keystrokes(&strokes);
-        cx.run_until_parked();
+        support::keys(cx, &strokes);
 
         assert_eq!(
             rows(&app, &page, cx)[i].0,
@@ -1647,10 +1427,7 @@ fn vm_12_each_change_types_inside_one_run(cx: &mut TestAppContext) {
         ("alpha beta", 0, "c a w", "Xbeta"),
     ];
     let texts: Vec<&str> = cases.iter().map(|(text, ..)| *text).collect();
-    let (app, _ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &texts);
-    });
-    let page = today_page(&app, cx);
+    let (app, _ws, cx, page) = roots(cx, &texts);
 
     for (i, (text, at, keys, want)) in cases.iter().enumerate() {
         let mut strokes = String::new();
@@ -1663,11 +1440,9 @@ fn vm_12_each_change_types_inside_one_run(cx: &mut TestAppContext) {
         }
         strokes.push_str(keys);
         let depth = undo_depth(&app, cx);
-        cx.simulate_keystrokes(&strokes);
-        cx.run_until_parked();
+        support::keys(cx, &strokes);
         cx.simulate_input("X");
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
+        support::keys(cx, "escape");
 
         assert_eq!(
             rows(&app, &page, cx)[i].0,
@@ -1684,22 +1459,16 @@ fn vm_12_each_change_types_inside_one_run(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_12_ciw_typing_and_escape_undo_as_one_step(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta"]);
     let depth = undo_depth(&app, cx);
 
     cx.simulate_keystrokes("0 w");
     assert_eq!(cursor(&ws, cx), 6);
-    cx.simulate_keystrokes("c i w");
-    cx.run_until_parked();
+    keys(cx, "c i w");
     assert_eq!(mode(&ws, cx), Mode::Insert, "`ciw` enters Insert");
     assert_eq!(field_text(&ws, cx), "alpha ", "the word is gone first");
-    cx.simulate_input("gamma");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    input(cx, "gamma");
+    keys(cx, "escape");
 
     assert_eq!(rows(&app, &page, cx)[0].0, "alpha gamma");
     assert_eq!(
@@ -1708,8 +1477,7 @@ fn vm_12_ciw_typing_and_escape_undo_as_one_step(cx: &mut TestAppContext) {
         "`ciw` and its typing are one undo step (2A.4)"
     );
 
-    cx.simulate_keystrokes("u");
-    cx.run_until_parked();
+    keys(cx, "u");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "alpha beta",
@@ -1726,31 +1494,25 @@ fn vm_12_ciw_typing_and_escape_undo_as_one_step(cx: &mut TestAppContext) {
 #[gpui::test]
 fn vm_12_cc_changes_the_text_and_keeps_the_children(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["parent", "sibling"]);
         let child = BlockId::new();
-        s.execute(
+        s.insert_block(
             &page,
-            vec![Command::InsertBlock {
-                id: child,
-                parent: Some(ids[0].clone()),
-                after: None,
-                text: "child".to_string(),
-                kind: BlockKind::Bullet,
-            }],
-            Default::default(),
-        )
-        .unwrap();
+            child,
+            Some(ids[0].clone()),
+            None,
+            "child".to_string(),
+            BlockKind::Bullet,
+        );
         seeded.replace(Some(page));
     });
     let page = seeded.into_inner().expect("seeded");
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("0 c c");
-    cx.run_until_parked();
+    keys(cx, "0 c c");
     cx.simulate_input("new");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -1767,7 +1529,7 @@ fn vm_12_cc_changes_the_text_and_keeps_the_children(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_12_ci_bracket_inside_a_link_opens_the_menu(cx: &mut TestAppContext) {
-    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (_app, ws, cx) = launch(cx, true, None, |s| {
         seed_roots(s, &["[[Alpha]]"]);
         s.create_page("Alphabet").unwrap();
     });
@@ -1775,8 +1537,7 @@ fn vm_12_ci_bracket_inside_a_link_opens_the_menu(cx: &mut TestAppContext) {
     assert_eq!(cursor(&ws, cx), 3);
     assert_eq!(field_text(&ws, cx), "[[Alpha]]");
 
-    cx.simulate_keystrokes("c i [");
-    cx.run_until_parked();
+    keys(cx, "c i [");
 
     assert_eq!(mode(&ws, cx), Mode::Insert, "`ci[` enters Insert");
     assert_eq!(
@@ -1799,15 +1560,11 @@ fn vm_12_ci_bracket_inside_a_link_opens_the_menu(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_11_a_yank_writes_the_clipboard_and_a_delete_does_not(cx: &mut TestAppContext) {
-    let (app, _ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta", "gamma delta", "one two"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, _ws, cx, page) = roots(cx, &["alpha beta", "gamma delta", "one two"]);
 
     let depth = undo_depth(&app, cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".into()));
-    cx.simulate_keystrokes("0 y w");
-    cx.run_until_parked();
+    keys(cx, "0 y w");
     assert_eq!(
         clipboard(cx),
         "alpha ",
@@ -1844,22 +1601,17 @@ fn vm_11_a_yank_writes_the_clipboard_and_a_delete_does_not(cx: &mut TestAppConte
     }
 
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".into()));
-    cx.simulate_keystrokes("\" _ y y");
-    cx.run_until_parked();
+    keys(cx, "\" _ y y");
     assert_eq!(clipboard(cx), "sentinel", "`\"_` discards");
 }
 
 #[gpui::test]
 fn vm_12_an_object_that_is_not_there_writes_nothing(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["plain text"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["plain text"]);
     let depth = undo_depth(&app, cx);
     let before = rows(&app, &page, cx);
 
-    cx.simulate_keystrokes("0 d i (");
-    cx.run_until_parked();
+    keys(cx, "0 d i (");
 
     assert_eq!(rows(&app, &page, cx), before, "no text changed");
     assert_eq!(undo_depth(&app, cx), depth, "no undo step");
@@ -1896,26 +1648,21 @@ fn kind_of(
 
 fn seed_child(store: &mut Store, page: &PageId, parent: &BlockId, text: &str) -> BlockId {
     let id = BlockId::new();
-    store
-        .execute(
-            page,
-            vec![Command::InsertBlock {
-                id: id.clone(),
-                parent: Some(parent.clone()),
-                after: None,
-                text: text.to_string(),
-                kind: BlockKind::Bullet,
-            }],
-            Default::default(),
-        )
-        .unwrap();
+    store.insert_block(
+        page,
+        id.clone(),
+        Some(parent.clone()),
+        None,
+        text.to_string(),
+        BlockKind::Bullet,
+    );
     id
 }
 
 #[gpui::test]
 fn vm_8_dd_deletes_the_subtree_in_one_undo_step(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["parent", "next", "last"]);
         let child = seed_child(s, &page, &ids[0], "child");
         seeded.replace(Some((page, ids, child)));
@@ -1924,8 +1671,7 @@ fn vm_8_dd_deletes_the_subtree_in_one_undo_step(cx: &mut TestAppContext) {
     let before = all_block_ids(&app, &page, cx);
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -1949,8 +1695,7 @@ fn vm_8_dd_deletes_the_subtree_in_one_undo_step(cx: &mut TestAppContext) {
         "the child is a row, not a purge"
     );
 
-    cx.simulate_keystrokes("u");
-    cx.run_until_parked();
+    keys(cx, "u");
     assert_eq!(
         rows(&app, &page, cx),
         vec![
@@ -1966,31 +1711,26 @@ fn vm_8_dd_deletes_the_subtree_in_one_undo_step(cx: &mut TestAppContext) {
 #[gpui::test]
 fn vm_10_dd_then_p_moves_the_blocks_and_keeps_every_id(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["parent", "next", "last"]);
         let child = seed_child(s, &page, &ids[0], "child");
         let other = s.create_page("Other").unwrap();
         let ref_block = BlockId::new();
-        s.execute(
+        s.insert_block(
             &other,
-            vec![Command::InsertBlock {
-                id: ref_block,
-                parent: None,
-                after: None,
-                text: format!("see (({child}))"),
-                kind: BlockKind::Bullet,
-            }],
-            Default::default(),
-        )
-        .unwrap();
+            ref_block,
+            None,
+            None,
+            format!("see (({child}))"),
+            BlockKind::Bullet,
+        );
         seeded.replace(Some((page, ids, child, other)));
     });
     let (page, ids, child, other) = seeded.into_inner().expect("seeded");
     let before = all_block_ids(&app, &page, cx);
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("d d p");
-    cx.run_until_parked();
+    keys(cx, "d d p");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -2024,8 +1764,7 @@ fn vm_10_dd_then_p_moves_the_blocks_and_keeps_every_id(cx: &mut TestAppContext) 
     let _ = other;
 
     let before_second = all_block_ids(&app, &page, cx);
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
+    keys(cx, "p");
     let after_second = all_block_ids(&app, &page, cx);
     assert_eq!(
         after_second.len(),
@@ -2041,15 +1780,11 @@ fn vm_10_dd_then_p_moves_the_blocks_and_keeps_every_id(cx: &mut TestAppContext) 
 #[allow(non_snake_case)]
 #[gpui::test]
 fn vm_10_dd_then_P_puts_the_blocks_above(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha", "beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha", "beta"]);
     let ids = live_blocks(&app, &page, cx);
     let before = all_block_ids(&app, &page, cx);
 
-    cx.simulate_keystrokes("d d P");
-    cx.run_until_parked();
+    keys(cx, "d d P");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -2063,7 +1798,7 @@ fn vm_10_dd_then_P_puts_the_blocks_above(cx: &mut TestAppContext) {
 #[gpui::test]
 fn vm_10_yy_then_p_copies_a_todo(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, _ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, _ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["done thing", "anchor"]);
         s.set_block_kind(&page, &ids[0], BlockKind::Todo, true)
             .unwrap();
@@ -2072,8 +1807,7 @@ fn vm_10_yy_then_p_copies_a_todo(cx: &mut TestAppContext) {
     });
     let (page, ids) = seeded.into_inner().expect("seeded");
 
-    cx.simulate_keystrokes("y y j j p");
-    cx.run_until_parked();
+    keys(cx, "y y j j p");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -2100,7 +1834,7 @@ fn vm_10_yy_then_p_copies_a_todo(cx: &mut TestAppContext) {
 #[gpui::test]
 fn vm_8_3dd_is_one_undo_step_and_tombstones_nine_blocks(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["r0", "r1", "r2", "kept"]);
         for root in &ids[..3] {
             seed_child(s, &page, root, "kid a");
@@ -2113,8 +1847,7 @@ fn vm_8_3dd_is_one_undo_step_and_tombstones_nine_blocks(cx: &mut TestAppContext)
     let before = all_block_ids(&app, &page, cx);
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("3 d d");
-    cx.run_until_parked();
+    keys(cx, "3 d d");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -2137,8 +1870,7 @@ fn vm_8_3dd_is_one_undo_step_and_tombstones_nine_blocks(cx: &mut TestAppContext)
         "the next block"
     );
 
-    cx.simulate_keystrokes("u");
-    cx.run_until_parked();
+    keys(cx, "u");
     assert_eq!(
         rows(&app, &page, cx).len(),
         10,
@@ -2150,7 +1882,7 @@ fn vm_8_3dd_is_one_undo_step_and_tombstones_nine_blocks(cx: &mut TestAppContext)
 #[gpui::test]
 fn vm_8_join_tombstones_the_joined_block(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, _ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, _ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["one", "two", "three"]);
         let kid = seed_child(s, &page, &ids[1], "under two");
         seeded.replace(Some((page, ids, kid)));
@@ -2159,8 +1891,7 @@ fn vm_8_join_tombstones_the_joined_block(cx: &mut TestAppContext) {
     let before = all_block_ids(&app, &page, cx);
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("J");
-    cx.run_until_parked();
+    keys(cx, "J");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -2198,15 +1929,11 @@ fn vm_8_join_tombstones_the_joined_block(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_8_indent_and_outdent_act_on_the_block(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["a", "b"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["a", "b"]);
     let ids = live_blocks(&app, &page, cx);
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("j > >");
-    cx.run_until_parked();
+    keys(cx, "j > >");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("a".to_string(), 0), ("b".to_string(), 1)],
@@ -2219,8 +1946,7 @@ fn vm_8_indent_and_outdent_act_on_the_block(cx: &mut TestAppContext) {
         "the caret stayed"
     );
 
-    cx.simulate_keystrokes("< <");
-    cx.run_until_parked();
+    keys(cx, "< <");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("a".to_string(), 0), ("b".to_string(), 0)],
@@ -2233,14 +1959,13 @@ fn vm_8_indent_and_outdent_act_on_the_block(cx: &mut TestAppContext) {
 fn vm_11_a_block_yank_writes_the_clipboard_and_p_prefers_it_when_it_changed(
     cx: &mut TestAppContext,
 ) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["parent", "anchor"]);
         seed_child(s, &page, &ids[0], "child");
     });
     let page = today_page(&app, cx);
 
-    cx.simulate_keystrokes("y y");
-    cx.run_until_parked();
+    keys(cx, "y y");
     assert_eq!(
         clipboard(cx),
         "- parent\n  - child\n",
@@ -2251,8 +1976,7 @@ fn vm_11_a_block_yank_writes_the_clipboard_and_p_prefers_it_when_it_changed(
         "and in the block register"
     );
 
-    cx.simulate_keystrokes("j j p");
-    cx.run_until_parked();
+    keys(cx, "j j p");
     assert_eq!(
         rows(&app, &page, cx),
         vec![
@@ -2265,8 +1989,7 @@ fn vm_11_a_block_yank_writes_the_clipboard_and_p_prefers_it_when_it_changed(
     );
 
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("XYZ".to_string()));
-    cx.simulate_keystrokes("0 p");
-    cx.run_until_parked();
+    keys(cx, "0 p");
     assert_eq!(
         field_text(&ws, cx),
         "pXYZarent",
@@ -2278,8 +2001,7 @@ fn vm_11_a_block_yank_writes_the_clipboard_and_p_prefers_it_when_it_changed(
         "and it reached the block"
     );
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".to_string()));
-    cx.simulate_keystrokes("j 0 d d");
-    cx.run_until_parked();
+    keys(cx, "j 0 d d");
     assert_eq!(clipboard(cx), "sentinel", "`dd` writes the register only");
     assert!(
         matches!(utopia_ui::vim::last(), Register::Blocks { .. }),
@@ -2290,13 +2012,9 @@ fn vm_11_a_block_yank_writes_the_clipboard_and_p_prefers_it_when_it_changed(
 
 #[gpui::test]
 fn vm_11_x_then_p_pastes_the_register_even_with_an_external_clipboard(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["ab"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["ab"]);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("elsewhere".to_string()));
-    cx.simulate_keystrokes("x p");
-    cx.run_until_parked();
+    keys(cx, "x p");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "ba",
@@ -2312,22 +2030,17 @@ fn vm_11_x_then_p_pastes_the_register_even_with_an_external_clipboard(cx: &mut T
 
 #[gpui::test]
 fn vm_11_dw_and_cw_then_p_paste_the_register(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta", "alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta", "alpha beta"]);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("external".to_string()));
 
-    cx.simulate_keystrokes("d w P");
-    cx.run_until_parked();
+    keys(cx, "d w P");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "alpha beta",
         "`dw` then `P` puts `alpha` back where it was, not the clipboard"
     );
 
-    cx.simulate_keystrokes("j 0 c w X escape 0 P");
-    cx.run_until_parked();
+    keys(cx, "j 0 c w X escape 0 P");
     assert_eq!(
         rows(&app, &page, cx)[1].0,
         "alphaX beta",
@@ -2339,17 +2052,13 @@ fn vm_11_dw_and_cw_then_p_paste_the_register(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_10_dd_then_p_is_a_move_even_with_an_external_clipboard(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha", "beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha", "beta"]);
     let before = all_block_ids(&app, &page, cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
         "from a browser".to_string(),
     ));
 
-    cx.simulate_keystrokes("d d P");
-    cx.run_until_parked();
+    keys(cx, "d d P");
 
     assert_eq!(
         rows(&app, &page, cx),
@@ -2366,19 +2075,14 @@ fn vm_10_dd_then_p_is_a_move_even_with_an_external_clipboard(cx: &mut TestAppCon
 
 #[gpui::test]
 fn vm_11_a_copy_made_after_a_cut_beats_the_cut(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha", "beta"]);
-    });
-    let page = today_page(&app, cx);
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    let (app, ws, cx, page) = roots(cx, &["alpha", "beta"]);
+    keys(cx, "d d");
     assert_eq!(rows(&app, &page, cx), vec![("beta".to_string(), 0)]);
 
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
         "https://example.com".to_string(),
     ));
-    cx.simulate_keystrokes("$ p");
-    cx.run_until_parked();
+    keys(cx, "$ p");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("betahttps://example.com".to_string(), 0)],
@@ -2390,16 +2094,11 @@ fn vm_11_a_copy_made_after_a_cut_beats_the_cut(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_11_a_cut_undone_then_an_external_copy_pastes_the_copy(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha", "beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha", "beta"]);
     let before = all_block_ids(&app, &page, cx);
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
     assert_eq!(rows(&app, &page, cx), vec![("beta".to_string(), 0)]);
-    cx.simulate_keystrokes("u");
-    cx.run_until_parked();
+    keys(cx, "u");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("alpha".to_string(), 0), ("beta".to_string(), 0)],
@@ -2407,8 +2106,7 @@ fn vm_11_a_cut_undone_then_an_external_copy_pastes_the_copy(cx: &mut TestAppCont
     );
 
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("later".to_string()));
-    cx.simulate_keystrokes("0 $ p");
-    cx.run_until_parked();
+    keys(cx, "0 $ p");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("alphalater".to_string(), 0), ("beta".to_string(), 0)],
@@ -2424,10 +2122,7 @@ fn vm_11_a_cut_undone_then_an_external_copy_pastes_the_copy(cx: &mut TestAppCont
 
 #[gpui::test]
 fn vm_5_cw_on_a_words_last_character_takes_only_that_word(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha beta", "alpha beta", "alpha beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha beta", "alpha beta", "alpha beta"]);
     for (row, col) in [(0usize, 0usize), (1, 2), (2, 4)] {
         let mut keys = String::new();
         if row > 0 {
@@ -2437,14 +2132,11 @@ fn vm_5_cw_on_a_words_last_character_takes_only_that_word(cx: &mut TestAppContex
         for _ in 0..col {
             keys.push_str("l ");
         }
-        cx.simulate_keystrokes(&keys);
-        cx.run_until_parked();
+        support::keys(cx, &keys);
         assert_eq!(cursor(&ws, cx), col, "the caret is on character {col}");
-        cx.simulate_keystrokes("c w");
-        cx.run_until_parked();
+        support::keys(cx, "c w");
         cx.simulate_input("X");
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
+        support::keys(cx, "escape");
     }
     assert_eq!(
         rows(&app, &page, cx),
@@ -2460,10 +2152,7 @@ fn vm_5_cw_on_a_words_last_character_takes_only_that_word(cx: &mut TestAppContex
 
 #[gpui::test]
 fn vm_12_cmd_z_in_insert_takes_the_run_and_reopens_it(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["x"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["x"]);
     let depth = undo_depth(&app, cx);
     let editor = editor(&ws, cx);
 
@@ -2471,12 +2160,10 @@ fn vm_12_cmd_z_in_insert_takes_the_run_and_reopens_it(cx: &mut TestAppContext) {
     app.update(cx, |app, _| app.store.set_clock(Some(1_000)));
     cx.simulate_input("a");
     app.update(cx, |app, _| app.store.set_clock(Some(2_000)));
-    cx.simulate_input("b");
-    cx.run_until_parked();
+    input(cx, "b");
     assert_eq!(rows(&app, &page, cx)[0].0, "xab");
 
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    keys(cx, "cmd-z");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "x",
@@ -2495,10 +2182,8 @@ fn vm_12_cmd_z_in_insert_takes_the_run_and_reopens_it(cx: &mut TestAppContext) {
     app.update(cx, |app, _| app.store.set_clock(Some(5_000)));
     cx.simulate_input("c");
     app.update(cx, |app, _| app.store.set_clock(Some(9_000)));
-    cx.simulate_input("d");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    input(cx, "d");
+    keys(cx, "escape");
     assert_eq!(rows(&app, &page, cx)[0].0, "xcd");
     assert_eq!(
         undo_depth(&app, cx),
@@ -2509,14 +2194,10 @@ fn vm_12_cmd_z_in_insert_takes_the_run_and_reopens_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_11_a_delete_names_its_register(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["ab", "cd"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["ab", "cd"]);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".to_string()));
 
-    cx.simulate_keystrokes("\" + x");
-    cx.run_until_parked();
+    keys(cx, "\" + x");
     assert_eq!(rows(&app, &page, cx)[0].0, "b");
     assert_eq!(
         clipboard(cx),
@@ -2524,8 +2205,7 @@ fn vm_11_a_delete_names_its_register(cx: &mut TestAppContext) {
         "`\"+x` writes the clipboard register (F9)"
     );
 
-    cx.simulate_keystrokes("\" _ x");
-    cx.run_until_parked();
+    keys(cx, "\" _ x");
     assert_eq!(rows(&app, &page, cx)[0].0, "");
     assert!(
         matches!(utopia_ui::vim::last(), Register::Chars(ref t) if t == "a"),
@@ -2536,15 +2216,14 @@ fn vm_11_a_delete_names_its_register(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_8_a_cut_names_its_register(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["parent", "anchor"]);
         seed_child(s, &page, &ids[0], "child");
     });
     let page = today_page(&app, cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".to_string()));
 
-    cx.simulate_keystrokes("\" + d d");
-    cx.run_until_parked();
+    keys(cx, "\" + d d");
     assert_eq!(
         clipboard(cx),
         "- parent\n  - child\n",
@@ -2553,8 +2232,7 @@ fn vm_8_a_cut_names_its_register(cx: &mut TestAppContext) {
     assert_eq!(rows(&app, &page, cx), vec![("anchor".to_string(), 0)]);
 
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".to_string()));
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
     assert_eq!(
         clipboard(cx),
         "sentinel",
@@ -2566,12 +2244,8 @@ fn vm_8_a_cut_names_its_register(cx: &mut TestAppContext) {
 #[allow(non_snake_case)]
 #[gpui::test]
 fn vm_8_3D_takes_three_lines(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["one\ntwo\nthree\nfour"]);
-    });
-    let page = today_page(&app, cx);
-    cx.simulate_keystrokes("3 D");
-    cx.run_until_parked();
+    let (app, ws, cx, page) = roots(cx, &["one\ntwo\nthree\nfour"]);
+    keys(cx, "3 D");
     assert_eq!(
         rows(&app, &page, cx)[0].0,
         "\nfour",
@@ -2582,15 +2256,11 @@ fn vm_8_3D_takes_three_lines(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_11_pasting_multiline_clipboard_text_makes_blocks(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["anchor"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["anchor"]);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
         "one\n  two\nthree".to_string(),
     ));
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
+    keys(cx, "p");
     assert_eq!(
         rows(&app, &page, cx),
         vec![
@@ -2607,22 +2277,18 @@ fn vm_11_pasting_multiline_clipboard_text_makes_blocks(cx: &mut TestAppContext) 
 #[gpui::test]
 fn vm_8_a_scripted_block_session_leaves_doctor_clean(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["a", "b", "c", "d"]);
         seed_child(s, &page, &ids[0], "a1");
         let other = s.create_page("Other").unwrap();
-        s.execute(
+        s.insert_block(
             &other,
-            vec![Command::InsertBlock {
-                id: BlockId::new(),
-                parent: None,
-                after: None,
-                text: format!("(({})) and (({}))", ids[0], ids[1]),
-                kind: BlockKind::Todo,
-            }],
-            Default::default(),
-        )
-        .unwrap();
+            BlockId::new(),
+            None,
+            None,
+            format!("(({})) and (({}))", ids[0], ids[1]),
+            BlockKind::Todo,
+        );
         seeded.replace(Some((page, ids, other)));
     });
     let (page, ids, other) = seeded.into_inner().expect("seeded");
@@ -2631,15 +2297,13 @@ fn vm_8_a_scripted_block_session_leaves_doctor_clean(cx: &mut TestAppContext) {
     for keys in [
         "y y", "j p", "d d", "p", "J", "j > >", "< <", "3 d d", "p", "j p",
     ] {
-        cx.simulate_keystrokes(keys);
-        cx.run_until_parked();
+        support::keys(cx, keys);
         app.update(cx, |app, _| {
             let report = app.store.doctor().unwrap();
             assert!(report.is_ok(), "rule 2 after `{keys}`\n{report:?}");
         });
     }
-    cx.simulate_keystrokes("escape escape");
-    cx.run_until_parked();
+    keys(cx, "escape escape");
 
     let after = all_block_ids(&app, &page, cx);
     for id in &before {
@@ -2664,7 +2328,7 @@ fn vm_8_a_scripted_block_session_leaves_doctor_clean(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_8_a_reference_text_object_is_pr_4_and_writes_nothing(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         seed_roots(s, &["see [[Alpha]] now", "see #tag now"]);
         s.create_page("Alpha").unwrap();
     });
@@ -2672,17 +2336,14 @@ fn vm_8_a_reference_text_object_is_pr_4_and_writes_nothing(cx: &mut TestAppConte
     let before = rows(&app, &page, cx);
     let depth = undo_depth(&app, cx);
 
-    cx.simulate_keystrokes("0 5 l d i l");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("d a l");
-    cx.run_until_parked();
+    keys(cx, "0 5 l d i l");
+    keys(cx, "d a l");
 
     assert_eq!(rows(&app, &page, cx), before, "no text changed");
     assert_eq!(undo_depth(&app, cx), depth, "and no undo step");
     assert_eq!(mode(&ws, cx), Mode::Normal);
 
-    cx.simulate_keystrokes("c i l");
-    cx.run_until_parked();
+    keys(cx, "c i l");
     assert_eq!(
         mode(&ws, cx),
         Mode::Normal,
@@ -2694,7 +2355,7 @@ fn vm_8_a_reference_text_object_is_pr_4_and_writes_nothing(cx: &mut TestAppConte
 #[gpui::test]
 fn vm_10_dd_then_p_on_another_page_keeps_the_ids(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
+    let (app, ws, cx) = launch(cx, true, None, |s| {
         let (page, ids) = seed_roots(s, &["alpha", "beta"]);
         let child = seed_child(s, &page, &ids[0], "alpha child");
         let gone = seed_child(s, &page, &ids[0], "a tombstoned child");
@@ -2722,25 +2383,20 @@ fn vm_10_dd_then_p_on_another_page_keeps_the_ids(cx: &mut TestAppContext) {
         .unwrap();
         let other = s.create_page("Other").unwrap();
         let anchor = BlockId::new();
-        s.execute(
+        s.insert_block(
             &other,
-            vec![Command::InsertBlock {
-                id: anchor.clone(),
-                parent: None,
-                after: None,
-                text: "here".to_string(),
-                kind: BlockKind::Bullet,
-            }],
-            Default::default(),
-        )
-        .unwrap();
+            anchor.clone(),
+            None,
+            None,
+            "here".to_string(),
+            BlockKind::Bullet,
+        );
         seeded.replace(Some((page, ids, child, other, anchor)));
     });
     let (page, ids, child, other, anchor) = seeded.into_inner().expect("seeded");
     let before = all_block_ids(&app, &page, cx);
 
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
     assert_eq!(rows(&app, &page, cx), vec![("beta".to_string(), 0)]);
 
     let other2 = other.clone();
@@ -2754,8 +2410,7 @@ fn vm_10_dd_then_p_on_another_page_keeps_the_ids(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(target_block(&ws, cx), Some(anchor.clone()));
 
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
+    keys(cx, "p");
 
     assert_eq!(
         rows(&app, &other, cx),
@@ -2795,25 +2450,19 @@ fn vm_10_dd_then_p_on_another_page_keeps_the_ids(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn vm_10_p_after_an_undone_cut_copies(cx: &mut TestAppContext) {
-    let (app, ws, cx) = setup_seeded(cx, true, |s| {
-        seed_roots(s, &["alpha", "beta"]);
-    });
-    let page = today_page(&app, cx);
+    let (app, ws, cx, page) = roots(cx, &["alpha", "beta"]);
     let before = all_block_ids(&app, &page, cx);
 
-    cx.simulate_keystrokes("d d");
-    cx.run_until_parked();
+    keys(cx, "d d");
     assert_eq!(rows(&app, &page, cx), vec![("beta".to_string(), 0)]);
-    cx.simulate_keystrokes("u");
-    cx.run_until_parked();
+    keys(cx, "u");
     assert_eq!(
         rows(&app, &page, cx),
         vec![("alpha".to_string(), 0), ("beta".to_string(), 0)],
         "the undo brought the block back"
     );
 
-    cx.simulate_keystrokes("j p");
-    cx.run_until_parked();
+    keys(cx, "j p");
     assert_eq!(
         rows(&app, &page, cx),
         vec![

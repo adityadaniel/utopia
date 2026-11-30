@@ -2,41 +2,17 @@
 //! to the other stack, or leaves the history exactly as it was. See
 //! `docs/state-machines/undo-group-coalescing.md`.
 
-use chrono::NaiveDate;
-use utopia_core::outline;
-use utopia_core::{BlockId, Command, PageId, TextEdit};
+mod support;
+
+use utopia_core::{BlockId, Command, TextEdit};
 use utopia_store::{EditOpts, Store};
 
-fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, d).unwrap()
-}
+use support::{date, text, write};
 
 fn store() -> Store {
     let mut store = Store::open_in_memory().unwrap();
     store.set_today(Some(date(2026, 11, 2)));
     store
-}
-
-/// Append a block, type `text` and commit it: three steps, all heading for the history.
-fn write(s: &mut Store, page: &PageId, text: &str) -> BlockId {
-    let plan = outline::append_block(s.page_state(page).unwrap(), None);
-    let block = s
-        .execute_plan(page, plan, None)
-        .unwrap()
-        .map(|f| f.block)
-        .unwrap();
-    s.set_block_text(page, &block, text, None, None).unwrap();
-    s.commit_block(page, &block).unwrap();
-    block
-}
-
-fn text(s: &mut Store, page: &PageId, block: &BlockId) -> String {
-    s.page_state(page)
-        .unwrap()
-        .block(block)
-        .unwrap()
-        .text
-        .clone()
 }
 
 /// Insert `text` at the start of `block`, as a hand-built command group.

@@ -1,5 +1,7 @@
 //! The Settings keybinding editor (§9.1), driven through GPUI's headless test platform.
 
+mod support;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,6 +14,8 @@ use utopia_ui::assistants::{AssistantsHandle, AssistantsSetup, Bridge, Request};
 use utopia_ui::settings::{SettingsView, Tab};
 use utopia_ui::theme::Theme;
 
+use support::{click, input, keys, settings};
+
 fn keymap_json(dir: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(dir.join("keymap.json")).ok()
 }
@@ -20,13 +24,7 @@ fn keymap_json(dir: &std::path::Path) -> Option<String> {
 #[gpui::test]
 fn rebinding_is_applied_and_saved(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
 
     assert!(keymap_json(dir.path()).is_none(), "nothing saved yet");
     let today = doc("GoToday").unwrap();
@@ -36,8 +34,7 @@ fn rebinding_is_applied_and_saved(cx: &mut TestAppContext) {
         Some("GoToday")
     );
 
-    cx.simulate_keystrokes("cmd-alt-t");
-    cx.run_until_parked();
+    keys(cx, "cmd-alt-t");
 
     view.update(cx, |v, _| {
         assert!(v.capturing().is_none(), "capture ends on the first key");
@@ -69,18 +66,11 @@ fn rebinding_is_applied_and_saved(cx: &mut TestAppContext) {
 #[gpui::test]
 fn escape_cancels_capture(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
 
     let today = doc("GoToday").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
 
     view.update(cx, |v, _| {
         assert!(v.capturing().is_none());
@@ -96,15 +86,7 @@ fn escape_cancels_capture(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clicking_into_the_filter_ends_the_capture(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     // Focus events only reach a listener while the window is active (as it is in the app,
     // where Settings is the front window).
@@ -137,11 +119,9 @@ fn clicking_into_the_filter_ends_the_capture(cx: &mut TestAppContext) {
     });
 
     // And the field's own Escape works again instead of being swallowed.
-    cx.simulate_input("zoom");
-    cx.run_until_parked();
+    input(cx, "zoom");
     assert_eq!(view.read_with(cx, |v, _| v.query().to_string()), "zoom");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         view.read_with(cx, |v, _| v.query().to_string()),
         "",
@@ -156,13 +136,7 @@ fn clicking_into_the_filter_ends_the_capture(cx: &mut TestAppContext) {
 #[gpui::test]
 fn leaving_the_window_ends_the_capture(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
     cx.run_until_parked();
 
     let today = doc("GoToday").unwrap();
@@ -195,19 +169,12 @@ fn leaving_the_window_ends_the_capture(cx: &mut TestAppContext) {
 #[gpui::test]
 fn escape_cancels_capture_with_modifiers_too(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
 
     let today = doc("GoToday").unwrap();
     for chord in ["escape", "shift-escape", "cmd-escape", "alt-shift-escape"] {
         view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-        cx.simulate_keystrokes(chord);
-        cx.run_until_parked();
+        keys(cx, chord);
         view.update(cx, |v, _| {
             assert!(v.capturing().is_none(), "{chord} ends the capture");
             assert!(
@@ -238,15 +205,13 @@ fn capturing_swallows_the_keystroke(cx: &mut TestAppContext) {
         cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
 
     // Cmd+Q really is bound to Quit here: it fires when we are not capturing.
-    cx.simulate_keystrokes("cmd-q");
-    cx.run_until_parked();
+    keys(cx, "cmd-q");
     assert!(quit.get(), "Cmd+Q quits when nothing is being captured");
     quit.set(false);
 
     let today = doc("GoToday").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-    cx.simulate_keystrokes("cmd-q");
-    cx.run_until_parked();
+    keys(cx, "cmd-q");
 
     assert!(
         !quit.get(),
@@ -261,18 +226,11 @@ fn capturing_swallows_the_keystroke(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_clash_is_reported(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
 
     let today = doc("GoToday").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-    cx.simulate_keystrokes(&platform_keys("cmd-shift-y"));
-    cx.run_until_parked();
+    keys(cx, &platform_keys("cmd-shift-y"));
 
     view.update(cx, |v, _| {
         let status = v.status().unwrap_or_default();
@@ -285,18 +243,11 @@ fn a_clash_is_reported(cx: &mut TestAppContext) {
 #[gpui::test]
 fn reset_restores_the_default(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
 
     let today = doc("GoToday").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-    cx.simulate_keystrokes("cmd-alt-t");
-    cx.run_until_parked();
+    keys(cx, "cmd-alt-t");
     assert!(keymap_json(dir.path()).unwrap().contains("alt-cmd-t"));
 
     view.update(cx, |v, cx| v.reset_one(today, cx));
@@ -313,15 +264,7 @@ fn reset_restores_the_default(cx: &mut TestAppContext) {
 fn keybindings_scroll_inside_a_short_window(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("keymap.json"), "{ not json").unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (_view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(720.), px(480.)));
-    cx.run_until_parked();
+    let (_view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((720., 480.)));
     let warning = cx
         .debug_bounds("settings-warning")
         .expect("the unreadable keymap is shown");
@@ -336,15 +279,7 @@ fn keybindings_scroll_inside_a_short_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keybindings_are_a_readable_column_of_cards(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (_view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (_view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     let nav = cx
         .debug_bounds("settings-card-Navigation")
@@ -382,15 +317,7 @@ fn keybindings_are_a_readable_column_of_cards(cx: &mut TestAppContext) {
 #[gpui::test]
 fn side_tabs_switch_panes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     for key in [
         "appearance",
@@ -425,9 +352,7 @@ fn side_tabs_switch_panes(cx: &mut TestAppContext) {
     // The top tab row is gone (never drawn, so a bounds check is sound).
     assert!(cx.debug_bounds("settings-tab-Keybindings").is_none());
 
-    let appearance = cx.debug_bounds("settings-nav-appearance").unwrap();
-    cx.simulate_click(appearance.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "settings-nav-appearance");
     assert_eq!(view.read_with(cx, |v, _| v.tab()), Tab::Appearance);
     assert!(
         cx.debug_bounds("settings-card-Font").is_some(),
@@ -497,15 +422,7 @@ fn the_sync_tab_shows_the_transport(cx: &mut TestAppContext) {
 fn the_sync_tab_offers_the_live_updates_choice(cx: &mut TestAppContext) {
     use utopia_ui::appearance::{self, RealtimeMode};
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Sync, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Sync, Some((1100., 760.)));
 
     assert!(cx.debug_bounds("settings-sync-realtime").is_some());
     assert_eq!(
@@ -566,15 +483,7 @@ fn the_sync_tab_offers_the_live_updates_choice(cx: &mut TestAppContext) {
 #[gpui::test]
 fn help_screenshots_fit_the_column(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (_view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Help, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (_view, cx) = settings(cx, dir.path(), Tab::Help, Some((1100., 760.)));
     let pane = cx.debug_bounds("settings-pane").unwrap();
     let shot = cx
         .debug_bounds("help-shot")
@@ -593,15 +502,7 @@ fn help_screenshots_fit_the_column(cx: &mut TestAppContext) {
 #[gpui::test]
 fn search_filters_by_name_description_and_key(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
     let all = view.read_with(cx, |v, _| v.visible_actions().len());
     assert_eq!(all, utopia_ui::actions::CATALOG.len());
 
@@ -610,8 +511,7 @@ fn search_filters_by_name_description_and_key(cx: &mut TestAppContext) {
         .expect("the filter field");
     cx.simulate_click(field.center(), gpui::Modifiers::default());
     cx.run_until_parked();
-    cx.simulate_input("zoom");
-    cx.run_until_parked();
+    input(cx, "zoom");
     assert_eq!(view.read_with(cx, |v, _| v.query().to_string()), "zoom");
     assert_eq!(
         view.read_with(cx, |v, _| v.visible_actions()),
@@ -620,8 +520,7 @@ fn search_filters_by_name_description_and_key(cx: &mut TestAppContext) {
     );
 
     // By keys, in the spelling the catalog stores them in.
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    keys(cx, "escape");
     assert_eq!(
         view.read_with(cx, |v, _| v.visible_actions()).len(),
         all,
@@ -631,8 +530,7 @@ fn search_filters_by_name_description_and_key(cx: &mut TestAppContext) {
         .debug_bounds("settings-search")
         .expect("the filter field");
     cx.simulate_click(field.center(), gpui::Modifiers::default());
-    cx.simulate_input("cmd-shift-y");
-    cx.run_until_parked();
+    input(cx, "cmd-shift-y");
     assert_eq!(
         view.read_with(cx, |v, _| v.visible_actions()),
         ["GoYesterday"],
@@ -645,8 +543,7 @@ fn search_filters_by_name_description_and_key(cx: &mut TestAppContext) {
         .debug_bounds("settings-search")
         .expect("the filter field");
     cx.simulate_click(field.center(), gpui::Modifiers::default());
-    cx.simulate_input("cheat");
-    cx.run_until_parked();
+    input(cx, "cheat");
     assert_eq!(
         view.read_with(cx, |v, _| v.visible_actions()),
         ["ShowShortcuts"],
@@ -659,8 +556,7 @@ fn search_filters_by_name_description_and_key(cx: &mut TestAppContext) {
         .debug_bounds("settings-search")
         .expect("the filter field");
     cx.simulate_click(field.center(), gpui::Modifiers::default());
-    cx.simulate_input("zzzz");
-    cx.run_until_parked();
+    input(cx, "zzzz");
     assert!(view.read_with(cx, |v, _| v.visible_actions().is_empty()));
     assert!(
         cx.debug_bounds("settings-no-match").is_some(),
@@ -673,15 +569,7 @@ fn search_filters_by_name_description_and_key(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_key_chip_records_and_resets(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     assert!(
         cx.debug_bounds("settings-change-GoToday").is_none(),
@@ -704,8 +592,7 @@ fn the_key_chip_records_and_resets(cx: &mut TestAppContext) {
         "clicking the chip starts recording"
     );
 
-    cx.simulate_keystrokes("cmd-alt-t");
-    cx.run_until_parked();
+    keys(cx, "cmd-alt-t");
     view.read_with(cx, |v, _| {
         assert!(v.capturing().is_none());
         assert_eq!(v.overrides().keys_for(today), "alt-cmd-t");
@@ -716,9 +603,7 @@ fn the_key_chip_records_and_resets(cx: &mut TestAppContext) {
     );
 
     // Clicking the ↺ puts the catalog default back.
-    let reset = cx.debug_bounds("settings-reset-GoToday").unwrap();
-    cx.simulate_click(reset.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "settings-reset-GoToday");
     view.read_with(cx, |v, _| {
         assert!(v.overrides().is_empty());
         assert_eq!(v.overrides().keys_for(today), platform_keys("cmd-shift-t"));
@@ -730,20 +615,11 @@ fn the_key_chip_records_and_resets(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_clash_is_shown_inline_and_links_to_the_other_row(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     let today = doc("GoToday").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-    cx.simulate_keystrokes(&platform_keys("cmd-shift-y"));
-    cx.run_until_parked();
+    keys(cx, &platform_keys("cmd-shift-y"));
     assert_eq!(
         view.read_with(cx, |v, _| v.overrides().conflicts().len()),
         1
@@ -785,22 +661,10 @@ fn a_clash_link_scrolls_to_the_other_card(cx: &mut TestAppContext) {
     let mut o = Overrides::default();
     o.set("GoToday", "cmd-q");
     std::fs::write(dir.path().join("keymap.json"), o.to_json()).unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
     assert_eq!(view.read_with(cx, |v, _| v.key_list_offset()), 0.);
 
-    let link = cx
-        .debug_bounds("settings-clash-link-GoToday-Quit")
-        .expect("Quit is linked under Today");
-    cx.simulate_click(link.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "settings-clash-link-GoToday-Quit");
     assert_eq!(view.read_with(cx, |v, _| v.flashed()), Some("Quit"));
     assert!(
         view.read_with(cx, |v, _| v.key_list_offset()) < -100.,
@@ -818,23 +682,13 @@ fn a_clash_link_reveals_a_row_in_a_tall_category(cx: &mut TestAppContext) {
     let mut o = Overrides::default();
     o.set("Newline", "cmd-a");
     std::fs::write(dir.path().join("keymap.json"), o.to_json()).unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
     // 1230: Navigation grew a row with Tasks (PRD §9.2.2), and the New Block row must
     // still be on screen to be clicked.
     cx.simulate_resize(size(px(1100.), px(1230.)));
     cx.run_until_parked();
     let pane = cx.debug_bounds("settings-keys").unwrap();
-    let link = cx
-        .debug_bounds("settings-clash-link-Newline-SelectAll")
-        .expect("the link under New Block");
-    cx.simulate_click(link.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "settings-clash-link-Newline-SelectAll");
     assert_eq!(view.read_with(cx, |v, _| v.flashed()), Some("SelectAll"));
     let row = cx
         .debug_bounds("settings-row-SelectAll")
@@ -855,19 +709,10 @@ fn a_clash_link_reveals_a_row_the_filter_hides(cx: &mut TestAppContext) {
     let mut o = Overrides::default();
     o.set("GoToday", "cmd-q");
     std::fs::write(dir.path().join("keymap.json"), o.to_json()).unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
     let field = cx.debug_bounds("settings-search").unwrap();
     cx.simulate_click(field.center(), gpui::Modifiers::default());
-    cx.simulate_input("today");
-    cx.run_until_parked();
+    input(cx, "today");
     let filtered = view.read_with(cx, |v, _| v.visible_actions());
     assert!(filtered.contains(&"GoToday"), "{filtered:?}");
     assert!(
@@ -905,15 +750,7 @@ fn the_second_rows_clash_link_is_live(cx: &mut TestAppContext) {
     o.set("GoToday", "cmd-q");
     o.set("GoYesterday", "cmd-q");
     std::fs::write(dir.path().join("keymap.json"), o.to_json()).unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
     // Yesterday's link to Quit is the later of the two rows' "Also used by Quit" links.
     let link = cx
         .debug_bounds("settings-clash-link-GoYesterday-Quit")
@@ -937,13 +774,7 @@ fn the_second_rows_clash_link_is_live(cx: &mut TestAppContext) {
 fn a_broken_keymap_is_reported_not_fatal(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("keymap.json"), "{ not json").unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, None);
     cx.run_until_parked();
     view.update(cx, |v, _| {
         assert!(v.overrides().is_empty());
@@ -962,15 +793,7 @@ fn a_broken_keymap_is_reported_not_fatal(cx: &mut TestAppContext) {
 fn a_startup_warning_outlives_a_rebind(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("keymap.json"), "{ not json").unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
     assert!(
         cx.debug_bounds("settings-warning").is_some(),
         "the unreadable keymap is reported when the window opens"
@@ -978,8 +801,7 @@ fn a_startup_warning_outlives_a_rebind(cx: &mut TestAppContext) {
 
     let today = doc("GoToday").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-    cx.simulate_keystrokes("cmd-alt-t");
-    cx.run_until_parked();
+    keys(cx, "cmd-alt-t");
 
     view.read_with(cx, |v, _| {
         assert!(
@@ -1089,15 +911,7 @@ fn an_unusable_entry_is_marked_and_the_default_is_in_force(cx: &mut TestAppConte
         r#"[{"key":"nonsense-key","action":"GoToday"}]"#,
     )
     .unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     let today = doc("GoToday").unwrap();
     view.read_with(cx, |v, _| {
@@ -1121,20 +935,11 @@ fn a_failed_save_is_reported_after_the_rebind(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     // A directory where the file should go: `Overrides::save` fails every time.
     std::fs::create_dir(dir.path().join("keymap.json")).unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     let today = doc("GoToday").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(today, window, cx));
-    cx.simulate_keystrokes("cmd-alt-t");
-    cx.run_until_parked();
+    keys(cx, "cmd-alt-t");
 
     view.read_with(cx, |v, _| {
         assert_eq!(
@@ -1162,20 +967,11 @@ fn a_failed_save_is_reported_after_the_rebind(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_clash_across_contexts_is_reported(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    cx.update(|cx| {
-        cx.set_global(Theme::light());
-        install_keymap(cx, None);
-    });
-    let path = dir.path().to_path_buf();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Keybindings, window, cx));
-    cx.simulate_resize(size(px(1100.), px(760.)));
-    cx.run_until_parked();
+    let (view, cx) = settings(cx, dir.path(), Tab::Keybindings, Some((1100., 760.)));
 
     let bold = doc("Bold").unwrap();
     view.update_in(cx, |v, window, cx| v.start_capture(bold, window, cx));
-    cx.simulate_keystrokes("cmd-c");
-    cx.run_until_parked();
+    keys(cx, "cmd-c");
 
     view.read_with(cx, |v, _| {
         let status = v.status().unwrap_or_default();
@@ -1848,9 +1644,7 @@ fn ac_12_7_sync_setup_selects_transports_and_opens_pairing(cx: &mut TestAppConte
     }
     view.update(cx, |v, cx| v.choose(Mode::Off, cx));
     cx.run_until_parked();
-    let bounds = cx.debug_bounds("sync-pair").unwrap();
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "sync-pair");
     view.update(cx, |v, _| assert!(v.pairing));
     assert!(cx.debug_bounds("sync-pairing").is_some());
 }
@@ -2065,17 +1859,13 @@ fn mc_12_the_assistants_tab_shows_the_controls_and_requests_a_level(cx: &mut Tes
     );
 
     // Off → Read is one request, and the control moves at once.
-    let read = cx.debug_bounds("settings-assistants-level-read").unwrap();
-    cx.simulate_click(read.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "settings-assistants-level-read");
     assert_eq!(requests.borrow().len(), 1, "one change, one request");
     assert_eq!(requests.borrow()[0].level, Level::Read);
     assert_eq!(setup.read_with(cx, |v, _| v.access.level), Level::Read);
 
     // The switch is the second half of the same setting (MC-5).
-    let closed = cx.debug_bounds("settings-assistants-when-closed").unwrap();
-    cx.simulate_click(closed.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
+    click(cx, "settings-assistants-when-closed");
     assert_eq!(requests.borrow().len(), 2);
     assert_eq!(
         requests.borrow()[1],

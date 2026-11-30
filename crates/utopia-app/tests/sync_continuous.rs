@@ -6,10 +6,12 @@
 //! relay is the real `utopia-syncd` served in-process on `127.0.0.1`; no test reads or
 //! writes a Keychain item: the relay token comes from `UTOPIA_SYNC_TOKEN`.
 
+mod support;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -20,76 +22,16 @@ use utopia_api::Access;
 use utopia_store::Store;
 use utopia_sync::setup::{Mode, Preferences};
 
+use support::{hits, RelayScratch};
+
 const TOKEN: &str = "continuous-relay-token-314159";
 const GRAPH_ID: &str = "headless-continuous";
 
-struct Scratch {
-    _relay: utopia_syncd::lan::LanRelay,
-    url: String,
-    root: PathBuf,
-    _dir: tempfile::TempDir,
-}
+type Scratch = RelayScratch;
 
-impl Scratch {
+impl RelayScratch {
     fn new() -> Self {
-        let dir = tempfile::Builder::new()
-            .prefix("utopia-sync-continuous-")
-            .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-            .unwrap();
-        let root = dir.path().to_path_buf();
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        let relay = utopia_syncd::lan::serve_lan(
-            &root.join("relay.db"),
-            "127.0.0.1:0",
-            GRAPH_ID,
-            utopia_syncd::Config {
-                tokens: vec![TOKEN.into()],
-                ..Default::default()
-            },
-            false,
-        )
-        .unwrap();
-        let url = format!("http://{}", relay.addr);
-        Self {
-            _relay: relay,
-            url,
-            root,
-            _dir: dir,
-        }
-    }
-
-    fn config(&self) -> PathBuf {
-        self.root.join("config")
-    }
-
-    fn graph(&self, name: &str) -> PathBuf {
-        self.root.join(format!("{name}.utopia"))
-    }
-
-    fn settings_file(&self, graph: &Path) -> PathBuf {
-        self.config()
-            .join("sync")
-            .join(format!("{}.json", utopia_store::graph_key(graph)))
-    }
-
-    fn utopia(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_utopia"));
-        cmd.env("UTOPIA_CONFIG_DIR", self.config())
-            .env("HOME", self.root.join("home"))
-            .env("UTOPIA_SYNC_TOKEN", TOKEN)
-            .env_remove("UTOPIA_GRAPH")
-            .env_remove("UTOPIA_API")
-            .env_remove("UTOPIA_DB_PASSPHRASE")
-            .env_remove("UTOPIA_SHOT_SCRIPT")
-            .env_remove("UTOPIA_SYNC_URL")
-            .env_remove("UTOPIA_SYNC_FOLDER")
-            .env_remove("UTOPIA_SYNC_GRAPH")
-            .env_remove("UTOPIA_LAN_SERVE")
-            .env_remove("UTOPIA_SYNC_KEYCHAIN_PREFIX")
-            .env_remove("UTOPIA_SYNC_PASSPHRASE")
-            .stdin(Stdio::null());
-        cmd
+        Self::start("utopia-sync-continuous-", GRAPH_ID, TOKEN, None)
     }
 
     fn setup(&self, graph: &Path) {
@@ -113,22 +55,6 @@ impl Scratch {
         let (preferences, notice) = Preferences::load(&self.settings_file(graph));
         assert_eq!(notice, None);
         assert_eq!(preferences.mode, Mode::Relay);
-    }
-
-    fn seed(&self, graph: &Path, page: &str, text: &str) {
-        let mut store = Store::open(graph).unwrap();
-        let id = store.create_page(page).unwrap();
-        let block = store.ensure_first_block(&id).unwrap();
-        store.set_block_text(&id, &block, text, None, None).unwrap();
-        store.commit_block(&id, &block).unwrap();
-    }
-
-    fn sync(&self, graph: &Path) -> std::process::Output {
-        self.utopia()
-            .args(["sync", "--graph"])
-            .arg(graph)
-            .output()
-            .unwrap()
     }
 
     fn access(&self, graph: &Path, level: Level) {
@@ -213,14 +139,6 @@ impl Drop for Daemon {
             let _ = child.wait();
         }
     }
-}
-
-fn hits(graph: &Path, word: &str) -> usize {
-    Store::open(graph)
-        .unwrap()
-        .search_blocks(word, 10)
-        .unwrap()
-        .len()
 }
 
 fn wait_for<F: FnMut() -> bool>(what: &str, mut ready: F) -> bool {

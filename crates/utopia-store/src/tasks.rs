@@ -75,15 +75,16 @@ impl Store {
     /// first, ties by title; tasks keep outline order.
     pub fn tasks(&self) -> Result<Vec<TaskGroup>> {
         self.read_barrier()?;
-        let mut rows: Vec<Row> = {
-            let mut stmt = self.conn.prepare_cached(
+        let mut rows: Vec<Row> = crate::collect_rows(
+            &mut *self.conn.prepare_cached(
                 "SELECT b.id, b.page_id, b.text, b.checked, b.updated_at,
                         b.position, pg.title, pg.daily_date
                  FROM block b JOIN page pg ON pg.id = b.page_id
                  WHERE b.block_type = 'todo' AND b.deleted_at IS NULL
                    AND pg.deleted_at IS NULL",
-            )?;
-            let rows = stmt.query_map([], |r| {
+            )?,
+            [],
+            |r| {
                 Ok(Row {
                     task: Task {
                         block: BlockId(r.get(0)?),
@@ -100,9 +101,8 @@ impl Store {
                     title: r.get(6)?,
                     daily: date(r.get(7)?),
                 })
-            })?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+            },
+        )?;
 
         // Every ancestor of every to-do, for its heading, context, nesting and outline path.
         let mut ups: HashMap<String, Vec<Up>> = HashMap::new();

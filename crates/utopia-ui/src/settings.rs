@@ -591,123 +591,75 @@ impl SettingsView {
 
     /// Settings → Appearance: put `font` in force in every window and remember it.
     pub fn choose_font(&mut self, font: UiFont, cx: &mut Context<Self>) {
-        // The radio shows the result; only a failed save needs words.
-        self.status = match appearance::set_font(cx, font, &self.config_dir) {
-            Err(e) => Some(
-                format!(
-                    "{} applies now, but could not save {}: {e}",
-                    font.label(),
-                    appearance::FILE
-                )
-                .into(),
-            ),
-            Ok(()) => None,
-        };
-        cx.notify();
+        let failed = format!("{} applies now, but could not save", font.label());
+        self.note_save(
+            appearance::set_font(cx, font, &self.config_dir),
+            &failed,
+            cx,
+        );
     }
 
     /// Settings → Appearance: put the right sidebar back to its default width (RS-4).
     pub fn reset_sidebar_width(&mut self, cx: &mut Context<Self>) {
-        self.status = match appearance::reset_right_sidebar_width(cx, &self.config_dir) {
-            Ok(()) => None,
-            Err(e) => Some(format!("Could not save settings.json: {e}").into()),
-        };
-        cx.notify();
+        let saved = appearance::reset_right_sidebar_width(cx, &self.config_dir);
+        self.note_save(saved, "Could not save", cx);
     }
 
     /// Settings → Appearance: how many children a reference shows inline (LR-4).
     pub fn choose_ref_children(&mut self, count: usize, cx: &mut Context<Self>) {
-        self.status = match appearance::set_ref_children(cx, count, &self.config_dir) {
-            Err(e) => Some(
-                format!(
-                    "{count} applies now, but could not save {}: {e}",
-                    appearance::FILE
-                )
-                .into(),
-            ),
-            Ok(()) => None,
-        };
-        cx.notify();
+        let failed = format!("{count} applies now, but could not save");
+        let saved = appearance::set_ref_children(cx, count, &self.config_dir);
+        self.note_save(saved, &failed, cx);
     }
 
     /// Settings → Appearance: remove every pinned page (SB-3). The pages are untouched;
     /// only the sidebar's local order changes.
     pub fn clear_pins(&mut self, cx: &mut Context<Self>) {
-        self.status = match appearance::clear_pinned(cx) {
-            Ok(()) => None,
-            Err(e) => Some(
-                format!(
-                    "The pins are gone for this session, but could not save {}: {e}",
-                    appearance::FILE
-                )
-                .into(),
-            ),
-        };
-        cx.notify();
+        let failed = "The pins are gone for this session, but could not save";
+        self.note_save(appearance::clear_pinned(cx), failed, cx);
     }
 
     /// Settings → Appearance: switch density in every window and remember it (ALL-5).
     pub fn choose_density(&mut self, density: Density, cx: &mut Context<Self>) {
-        self.status = match appearance::set_density(cx, density, &self.config_dir) {
-            Err(e) => Some(
-                format!(
-                    "{} applies now, but could not save {}: {e}",
-                    density.label(),
-                    appearance::FILE
-                )
-                .into(),
-            ),
-            Ok(()) => None,
-        };
-        cx.notify();
+        let failed = format!("{} applies now, but could not save", density.label());
+        let saved = appearance::set_density(cx, density, &self.config_dir);
+        self.note_save(saved, &failed, cx);
     }
 
     /// Settings → Appearance: switch the indent step in every window and remember it.
     pub fn choose_indent(&mut self, indent: Indent, cx: &mut Context<Self>) {
-        self.status = match appearance::set_indent(cx, indent, &self.config_dir) {
-            Err(e) => Some(
-                format!(
-                    "{} applies now, but could not save {}: {e}",
-                    indent.label(),
-                    appearance::FILE
-                )
-                .into(),
-            ),
-            Ok(()) => None,
-        };
-        cx.notify();
+        let failed = format!("{} applies now, but could not save", indent.label());
+        let saved = appearance::set_indent(cx, indent, &self.config_dir);
+        self.note_save(saved, &failed, cx);
     }
 
     fn toggle_smooth_caret(&mut self, cx: &mut Context<Self>) {
         let on = !appearance::smooth_caret(cx);
-        self.status = appearance::set_smooth_caret(cx, on, &self.config_dir)
-            .err()
-            .map(|e| format!("Could not save {}: {e}", appearance::FILE).into());
-        cx.notify();
+        let saved = appearance::set_smooth_caret(cx, on, &self.config_dir);
+        self.note_save(saved, "Could not save", cx);
     }
 
     fn toggle_vim(&mut self, cx: &mut Context<Self>) {
         let on = !appearance::vim(cx);
-        self.status = appearance::set_vim(cx, on, &self.config_dir)
-            .err()
-            .map(|e| format!("Could not save {}: {e}", appearance::FILE).into());
-        cx.notify();
+        let saved = appearance::set_vim(cx, on, &self.config_dir);
+        self.note_save(saved, "Could not save", cx);
     }
 
     /// Settings → Sync: how long the realtime socket stays open (§12.3). The open windows
     /// notice the changed preference and apply it at once; no restart and no re-sync.
     pub fn choose_sync_realtime(&mut self, mode: RealtimeMode, cx: &mut Context<Self>) {
-        self.status = match appearance::set_sync_realtime(cx, mode, &self.config_dir) {
-            Err(e) => Some(
-                format!(
-                    "Live updates: {} applies now, but could not save {}: {e}",
-                    mode.label(),
-                    appearance::FILE
-                )
-                .into(),
-            ),
-            Ok(()) => None,
-        };
+        let failed = format!(
+            "Live updates: {} applies now, but could not save",
+            mode.label()
+        );
+        let saved = appearance::set_sync_realtime(cx, mode, &self.config_dir);
+        self.note_save(saved, &failed, cx);
+    }
+
+    fn note_save(&mut self, saved: std::io::Result<()>, failed: &str, cx: &mut Context<Self>) {
+        self.status = saved
+            .err()
+            .map(|e| format!("{failed} {}: {e}", appearance::FILE).into());
         cx.notify();
     }
 
@@ -1167,6 +1119,34 @@ fn column() -> Div {
         .flex_shrink_0()
 }
 
+fn radio_row(
+    kind: &'static str,
+    key: &'static str,
+    on: bool,
+    label: &'static str,
+    caption: Option<Div>,
+    th: &Theme,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("{kind}-{key}")))
+        .debug_selector(move || format!("settings-{kind}-{key}"))
+        .flex()
+        .items_center()
+        .gap_3()
+        .when(on, |d| d.bg(th.line_soft))
+        .cursor_pointer()
+        .hover(|x| x.bg(th.hover))
+        .child(radio(on, th))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .child(div().child(label))
+                .children(caption),
+        )
+}
+
 /// A drawn radio mark: "●"/"○" would come from whichever font is in force, and IBM Plex
 /// Sans has neither, so the fallback drew them at another size.
 fn radio(on: bool, th: &Theme) -> Div {
@@ -1574,38 +1554,17 @@ impl SettingsView {
             .child(card_top(&th, "Font"));
         for (i, &f) in UiFont::ALL.iter().enumerate() {
             let on = f == current;
-            list = list.child(appearance_row(
-                div()
-                    .id(SharedString::from(format!("font-{}", f.key())))
-                    .debug_selector(move || format!("settings-font-{}", f.key()))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .when(on, |d| d.bg(th.line_soft))
-                    .cursor_pointer()
-                    .hover(|x| x.bg(th.hover))
-                    .child(radio(on, &th))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .child(div().child(f.label()))
-                            // Each sample in its own font, whichever one is in force.
-                            .child(
-                                div()
-                                    .ui_font_style(f)
-                                    .text_size(px(crate::theme::CAPTION_SIZE))
-                                    // `muted` fails on the chosen row's `line_soft` fill in
-                                    // the dark theme (DESIGN.md §2.1).
-                                    .text_color(if on { th.ink_3 } else { th.muted })
-                                    .child("Bob dug a big bog by the pond, quickly."),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_font(f, cx))),
-                i + 1 == UiFont::ALL.len(),
-                &th,
-            ));
+            // Each sample in its own font, whichever one is in force.
+            let sample = div()
+                .ui_font_style(f)
+                .text_size(px(crate::theme::CAPTION_SIZE))
+                // `muted` fails on the chosen row's `line_soft` fill in
+                // the dark theme (DESIGN.md §2.1).
+                .text_color(if on { th.ink_3 } else { th.muted })
+                .child("Bob dug a big bog by the pond, quickly.");
+            let row = radio_row("font", f.key(), on, f.label(), Some(sample), &th)
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_font(f, cx)));
+            list = list.child(appearance_row(row, i + 1 == UiFont::ALL.len(), &th));
         }
 
         let sidebar_width = appearance::right_sidebar_width(cx);
@@ -1613,29 +1572,9 @@ impl SettingsView {
         list = list.child(card_top(&th, "Density").mt_4());
         for (i, &d) in Density::ALL.iter().enumerate() {
             let on = d == current_density;
-            let th = th.clone();
-            list = list.child(appearance_row(
-                div()
-                    .id(SharedString::from(format!("density-{}", d.key())))
-                    .debug_selector(move || format!("settings-density-{}", d.key()))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .when(on, |x| x.bg(th.line_soft))
-                    .cursor_pointer()
-                    .hover(|x| x.bg(th.hover))
-                    .child(radio(on, &th))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .child(div().child(d.label())),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_density(d, cx))),
-                i + 1 == Density::ALL.len(),
-                &th,
-            ));
+            let row = radio_row("density", d.key(), on, d.label(), None, &th)
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_density(d, cx)));
+            list = list.child(appearance_row(row, i + 1 == Density::ALL.len(), &th));
         }
 
         // How far children step right of their parent (DESIGN.md §3.1), a local preference
@@ -1644,35 +1583,13 @@ impl SettingsView {
         list = list.child(card_top(&th, "Indent").mt_4());
         for (i, &d) in Indent::ALL.iter().enumerate() {
             let on = d == current_indent;
-            let th = th.clone();
-            list = list.child(appearance_row(
-                div()
-                    .id(SharedString::from(format!("indent-{}", d.key())))
-                    .debug_selector(move || format!("settings-indent-{}", d.key()))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .when(on, |x| x.bg(th.line_soft))
-                    .cursor_pointer()
-                    .hover(|x| x.bg(th.hover))
-                    .child(radio(on, &th))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .child(div().child(d.label()))
-                            .child(
-                                div()
-                                    .text_size(px(crate::theme::CAPTION_SIZE))
-                                    .text_color(if on { th.ink_3 } else { th.muted })
-                                    .child(format!("{} px per level", d.step())),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_indent(d, cx))),
-                i + 1 == Indent::ALL.len(),
-                &th,
-            ));
+            let step = div()
+                .text_size(px(crate::theme::CAPTION_SIZE))
+                .text_color(if on { th.ink_3 } else { th.muted })
+                .child(format!("{} px per level", d.step()));
+            let row = radio_row("indent", d.key(), on, d.label(), Some(step), &th)
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_indent(d, cx)));
+            list = list.child(appearance_row(row, i + 1 == Indent::ALL.len(), &th));
         }
 
         let smooth_caret = appearance::smooth_caret(cx);

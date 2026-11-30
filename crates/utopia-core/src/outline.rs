@@ -20,6 +20,10 @@ pub struct Plan {
 }
 
 impl Plan {
+    fn of(cmds: Vec<Command>) -> Self {
+        Plan { cmds, focus: None }
+    }
+
     fn focus(mut self, block: &BlockId, offset: usize) -> Self {
         self.focus = Some(Focus {
             block: block.clone(),
@@ -44,16 +48,13 @@ pub fn split_block(
     let caret = floor_char_boundary(&n.text, caret);
     let new_id = BlockId::new();
     if caret == 0 && !n.text.is_empty() {
-        let plan = Plan {
-            cmds: vec![Command::InsertBlock {
-                id: new_id,
-                parent: n.parent.clone(),
-                after: st.prev_sibling(id, false),
-                text: String::new(),
-                kind: n.kind,
-            }],
-            focus: None,
-        };
+        let plan = Plan::of(vec![Command::InsertBlock {
+            id: new_id,
+            parent: n.parent.clone(),
+            after: st.prev_sibling(id, false),
+            text: String::new(),
+            kind: n.kind,
+        }]);
         return Ok(plan.focus(id, 0));
     }
     let tail = n.text[caret..].to_string();
@@ -79,37 +80,31 @@ pub fn split_block(
         text: tail,
         kind: n.kind,
     });
-    Ok(Plan { cmds, focus: None }.focus(&new_id, 0))
+    Ok(Plan::of(cmds).focus(&new_id, 0))
 }
 
 pub fn insert_above(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
     let n = node(st, id)?;
     let new_id = BlockId::new();
-    Ok(Plan {
-        cmds: vec![Command::InsertBlock {
-            id: new_id.clone(),
-            parent: n.parent.clone(),
-            after: st.prev_sibling(id, false),
-            text: String::new(),
-            kind: n.kind,
-        }],
-        focus: None,
-    }
+    Ok(Plan::of(vec![Command::InsertBlock {
+        id: new_id.clone(),
+        parent: n.parent.clone(),
+        after: st.prev_sibling(id, false),
+        text: String::new(),
+        kind: n.kind,
+    }])
     .focus(&new_id, 0))
 }
 
 pub fn append_block(st: &PageState, parent: Option<&BlockId>) -> Plan {
     let new_id = BlockId::new();
-    Plan {
-        cmds: vec![Command::InsertBlock {
-            id: new_id.clone(),
-            parent: parent.cloned(),
-            after: st.last_child(parent, false),
-            text: String::new(),
-            kind: BlockKind::Bullet,
-        }],
-        focus: None,
-    }
+    Plan::of(vec![Command::InsertBlock {
+        id: new_id.clone(),
+        parent: parent.cloned(),
+        after: st.last_child(parent, false),
+        text: String::new(),
+        kind: BlockKind::Bullet,
+    }])
     .focus(&new_id, 0)
 }
 
@@ -118,14 +113,11 @@ pub fn indent(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
     let prev = st
         .prev_sibling(id, true)
         .ok_or_else(|| DomainError::NoPreviousSibling(id.clone()))?;
-    Ok(Plan {
-        cmds: vec![Command::MoveBlock {
-            id: id.clone(),
-            parent: Some(prev.clone()),
-            after: st.last_child(Some(&prev), false),
-        }],
-        focus: None,
-    })
+    Ok(Plan::of(vec![Command::MoveBlock {
+        id: id.clone(),
+        parent: Some(prev.clone()),
+        after: st.last_child(Some(&prev), false),
+    }]))
 }
 
 pub fn outdent(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
@@ -134,14 +126,11 @@ pub fn outdent(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
         .parent
         .clone()
         .ok_or_else(|| DomainError::AlreadyRoot(id.clone()))?;
-    Ok(Plan {
-        cmds: vec![Command::MoveBlock {
-            id: id.clone(),
-            parent: st.parent_of(&parent),
-            after: Some(parent),
-        }],
-        focus: None,
-    })
+    Ok(Plan::of(vec![Command::MoveBlock {
+        id: id.clone(),
+        parent: st.parent_of(&parent),
+        after: Some(parent),
+    }]))
 }
 
 pub fn merge_into_previous(
@@ -202,7 +191,7 @@ pub fn merge_into_previous(
         ids: vec![id.clone()],
         deleted_at: Some(now),
     });
-    Ok(Plan { cmds, focus: None }.focus(&prev, prev_len))
+    Ok(Plan::of(cmds).focus(&prev, prev_len))
 }
 
 pub fn move_up(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
@@ -222,10 +211,7 @@ pub fn move_up(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
             }
         }
     };
-    Ok(Plan {
-        cmds: vec![cmd],
-        focus: None,
-    })
+    Ok(Plan::of(vec![cmd]))
 }
 
 pub fn move_down(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
@@ -245,10 +231,7 @@ pub fn move_down(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
             }
         }
     };
-    Ok(Plan {
-        cmds: vec![cmd],
-        focus: None,
-    })
+    Ok(Plan::of(vec![cmd]))
 }
 
 pub fn delete_subtree(st: &PageState, id: &BlockId, now: i64) -> Result<Plan, DomainError> {
@@ -267,13 +250,10 @@ pub fn delete_subtree(st: &PageState, id: &BlockId, now: i64) -> Result<Plan, Do
             .find(|(r, _)| !ids.contains(r))
             .map(|(r, _)| r.clone())
     });
-    let plan = Plan {
-        cmds: vec![Command::SetDeleted {
-            ids,
-            deleted_at: Some(now),
-        }],
-        focus: None,
-    };
+    let plan = Plan::of(vec![Command::SetDeleted {
+        ids,
+        deleted_at: Some(now),
+    }]);
     Ok(match focus {
         Some(f) => {
             let len = st.block(&f).map_or(0, |b| b.text.len());
@@ -286,13 +266,10 @@ pub fn delete_subtree(st: &PageState, id: &BlockId, now: i64) -> Result<Plan, Do
 pub fn set_text(st: &PageState, id: &BlockId, new_text: &str) -> Result<Plan, DomainError> {
     let n = node(st, id)?;
     let edit = diff(&n.text, new_text).ok_or(DomainError::NoOp)?;
-    Ok(Plan {
-        cmds: vec![Command::SetBlockText {
-            id: id.clone(),
-            edit,
-        }],
-        focus: None,
-    })
+    Ok(Plan::of(vec![Command::SetBlockText {
+        id: id.clone(),
+        edit,
+    }]))
 }
 
 pub fn move_to(
@@ -322,14 +299,11 @@ pub fn move_to(
     if after == Some(id) {
         return Err(DomainError::NoOp);
     }
-    Ok(Plan {
-        cmds: vec![Command::MoveBlock {
-            id: id.clone(),
-            parent: parent.cloned(),
-            after: after.cloned(),
-        }],
-        focus: None,
-    })
+    Ok(Plan::of(vec![Command::MoveBlock {
+        id: id.clone(),
+        parent: parent.cloned(),
+        after: after.cloned(),
+    }]))
 }
 
 pub fn paste(
@@ -349,16 +323,13 @@ pub fn paste(
             return Err(DomainError::NoOp);
         }
         let len = line.len();
-        return Ok(Plan {
-            cmds: vec![Command::SetBlockText {
-                id: id.clone(),
-                edit: crate::command::TextEdit {
-                    range: start..end,
-                    insert: line,
-                },
-            }],
-            focus: None,
-        }
+        return Ok(Plan::of(vec![Command::SetBlockText {
+            id: id.clone(),
+            edit: crate::command::TextEdit {
+                range: start..end,
+                insert: line,
+            },
+        }])
         .focus(id, start + len));
     }
     let items: Vec<(usize, String, BlockKind)> = parse_outline(trimmed)
@@ -391,7 +362,7 @@ pub fn paste(
             n.text.len()
         },
     });
-    Ok(Plan { cmds, focus: None }.focus(&focus.block, focus.offset))
+    Ok(Plan::of(cmds).focus(&focus.block, focus.offset))
 }
 
 pub fn append_outline(
@@ -594,13 +565,10 @@ pub fn delete_blocks(
             })
     };
     let focus = find(&rows).or_else(|| find(&st.live_preorder()));
-    let plan = Plan {
-        cmds: vec![Command::SetDeleted {
-            ids,
-            deleted_at: Some(now),
-        }],
-        focus: None,
-    };
+    let plan = Plan::of(vec![Command::SetDeleted {
+        ids,
+        deleted_at: Some(now),
+    }]);
     Ok(match focus {
         Some((block, offset)) => plan.focus(&block, offset),
         None => plan,
@@ -688,7 +656,7 @@ pub fn join_next(
         return Err(DomainError::NoOp);
     }
     let caret = caret.unwrap_or(start.text.len());
-    Ok(Plan { cmds, focus: None }.focus(id, caret))
+    Ok(Plan::of(cmds).focus(id, caret))
 }
 
 pub fn insert_tree_after(
