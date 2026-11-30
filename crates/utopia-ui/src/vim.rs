@@ -8,7 +8,7 @@ use utopia_core::vim::{
 };
 use utopia_core::{BlockId, PageId};
 
-use crate::actions::{VIM_INSERT_CONTEXT, VIM_NORMAL_CONTEXT, VIM_VISUAL_CONTEXT};
+use crate::actions::{VIM_INSERT_CONTEXT, VIM_NORMAL_CONTEXT};
 use crate::editor::{BlockEditor, EditorEvent};
 use crate::field::FieldHost;
 
@@ -17,10 +17,6 @@ pub enum Mode {
     #[default]
     Normal,
     Insert,
-    Visual {
-        anchor: usize,
-        line: bool,
-    },
 }
 
 impl Mode {
@@ -28,13 +24,9 @@ impl Mode {
         match self {
             Self::Normal => VIM_NORMAL_CONTEXT,
             Self::Insert => VIM_INSERT_CONTEXT,
-            Self::Visual { .. } => VIM_VISUAL_CONTEXT,
         }
     }
 }
-
-#[derive(Clone, Debug)]
-pub struct Change;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resume {
@@ -42,25 +34,12 @@ pub struct Resume {
     pub caret: Caret,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct VimState {
     pub mode: Mode,
     pub parser: Parser,
     pub resume: Option<Resume>,
-    pub last_change: Option<Change>,
     pub insert_run: bool,
-}
-
-impl Default for VimState {
-    fn default() -> Self {
-        Self {
-            mode: Mode::Normal,
-            parser: Parser::default(),
-            resume: None,
-            last_change: None,
-            insert_run: false,
-        }
-    }
 }
 
 impl VimState {
@@ -214,6 +193,24 @@ fn motion_once(text: &str, offset: usize, motion: Motion) -> usize {
     }
 }
 
+fn step_on_line(text: &str, from: usize, count: usize, back: bool) -> usize {
+    let mut at = from;
+    for _ in 0..count.max(1) {
+        if back && at <= motion::line_start(text, from) {
+            break;
+        }
+        if !back && at >= motion::line_end_exclusive(text, from) {
+            break;
+        }
+        at = if back {
+            prev_grapheme(text, at)
+        } else {
+            next_grapheme(text, at)
+        };
+    }
+    at
+}
+
 fn find_motion(
     text: &str,
     offset: usize,
@@ -238,9 +235,7 @@ impl BlockEditor {
             return;
         }
         self.close_insert_run(cx);
-        self.vim_mut().leave_insert();
-        self.vim_mut().mode = Mode::Normal;
-        self.vim_mut().parser.reset();
+        self.vim_mut().reset();
     }
 
     pub fn vim_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<BlockEditor>) {
@@ -326,19 +321,13 @@ impl BlockEditor {
                 self.begin_insert_run(cx);
                 match at {
                     InsertAt::Cursor => {}
-                    InsertAt::After => {
-                        let text = self.field().text.clone();
-                        let to = next_grapheme(&text, self.field().cursor());
-                        self.field_mut().move_to(to);
-                    }
-                    InsertAt::LineStart => {
-                        let text = self.field().text.clone();
-                        let to = motion::line_first_non_blank(&text, self.field().cursor());
-                        self.field_mut().move_to(to);
-                    }
-                    InsertAt::LineEnd => {
-                        let text = self.field().text.clone();
-                        let to = motion::line_end_exclusive(&text, self.field().cursor());
+                    InsertAt::After | InsertAt::LineStart | InsertAt::LineEnd => {
+                        let (text, c) = (&self.field().text, self.field().cursor());
+                        let to = match at {
+                            InsertAt::After => next_grapheme(text, c),
+                            InsertAt::LineStart => motion::line_first_non_blank(text, c),
+                            _ => motion::line_end_exclusive(text, c),
+                        };
                         self.field_mut().move_to(to);
                     }
                     InsertAt::BlockBelow => {
@@ -481,28 +470,8 @@ impl BlockEditor {
         }
         let text = self.field().text.clone();
         let cursor = self.field().cursor();
-        let count = count.max(1);
-        let range = if back {
-            let limit = motion::line_start(&text, cursor);
-            let mut start = cursor;
-            for _ in 0..count {
-                if start <= limit {
-                    break;
-                }
-                start = prev_grapheme(&text, start);
-            }
-            start..cursor
-        } else {
-            let limit = motion::line_end_exclusive(&text, cursor);
-            let mut end = cursor;
-            for _ in 0..count {
-                if end >= limit {
-                    break;
-                }
-                end = next_grapheme(&text, end);
-            }
-            cursor..end
-        };
+        let to = step_on_line(&text, cursor, count, back);
+        let range = to.min(cursor)..to.max(cursor);
         self.vim_delete(range, register, false, clamp, window, cx);
     }
 
@@ -554,14 +523,7 @@ impl BlockEditor {
         }
         let text = self.field().text.clone();
         let cursor = self.field().cursor();
-        let limit = motion::line_end_exclusive(&text, cursor);
-        let mut end = cursor;
-        for _ in 0..count.max(1) {
-            if end >= limit {
-                break;
-            }
-            end = next_grapheme(&text, end);
-        }
+        let end = step_on_line(&text, cursor, count, false);
         if end == cursor {
             return;
         }

@@ -128,7 +128,6 @@ pub const AUTOCOMPLETE_CONTEXT: &str = "autocomplete";
 pub const INPUT_CONTEXT: &str = "LineInput";
 pub const VIM_NORMAL_CONTEXT: &str = "VimNormal";
 pub const VIM_INSERT_CONTEXT: &str = "VimInsert";
-pub const VIM_VISUAL_CONTEXT: &str = "VimVisual";
 
 /// Where an action is grouped in the Settings editor and the cheat sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

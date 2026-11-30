@@ -456,11 +456,7 @@ impl FieldHost for BlockEditor {
         !crate::appearance::vim(cx) || self.vim.mode == crate::vim::Mode::Insert
     }
     fn caret_shape(&self, cx: &gpui::App) -> crate::field::CaretShape {
-        let modal = crate::appearance::vim(cx)
-            && matches!(
-                self.vim.mode,
-                crate::vim::Mode::Normal | crate::vim::Mode::Visual { .. }
-            );
+        let modal = crate::appearance::vim(cx) && self.vim.mode == crate::vim::Mode::Normal;
         if modal {
             crate::field::CaretShape::Block
         } else {
@@ -470,13 +466,80 @@ impl FieldHost for BlockEditor {
     fn clamp_cursor(&mut self, cx: &gpui::App) {
         self.clamp_normal_cursor(cx);
     }
+
+    /// Brackets typed at the caret (§13.5). Over a selection, `(`, `[` or `{` surrounds it
+    /// and keeps it selected, so `[` twice turns `word` into `[[word]]` (Roam's link
+    /// idiom). With no selection they pair (`(|)`) and a typed closer steps over the one
+    /// already there; see [`utopia_core::text::auto_pair`]. Each is one text edit, so one
+    /// undo step like any keystroke. Only for plain typing at the selection: never while
+    /// IME text is being composed.
+    fn intercept_typed(
+        &mut self,
+        range: std::ops::Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if crate::appearance::vim(cx) && self.vim.mode != crate::vim::Mode::Insert {
+            for ch in text.chars() {
+                self.vim_key(utopia_core::vim::Key::Char(ch), window, cx);
+            }
+            return true;
+        }
+        if self.target().is_none() || self.field.composing() || range != self.field.sel {
+            return false;
+        }
+        if range.is_empty() {
+            let Some((paired, caret)) =
+                utopia_core::text::auto_pair(&self.field.text, range.start, text)
+            else {
+                return false;
+            };
+            if paired == self.field.text {
+                self.field.move_to(caret);
+                self.moved(cx);
+            } else {
+                self.field.text = paired;
+                self.field.move_to(caret);
+                // `[` + `[` → `[[|]]`: the `]]` is ours, not the user's (AC-3.2).
+                let opened = self.link_at_caret().filter(|_| {
+                    self.field.text[self.field.cursor()..].starts_with("]]")
+                        && self.field.text[..self.field.cursor()].ends_with("[[")
+                });
+                if let Some(e) = self.session.editing_mut() {
+                    if opened.is_some() {
+                        e.open_link = opened;
+                    }
+                }
+                self.after_edit(window, cx);
+            }
+            return true;
+        }
+        let Some((wrapped, sel)) = utopia_core::text::wrap_selection(&self.field.text, range, text)
+        else {
+            return false;
+        };
+        let reversed = self.field.reversed;
+        self.field.text = wrapped;
+        self.field.sel = sel;
+        self.field.reversed = reversed;
+        self.after_edit(window, cx);
+        // `[[word` now looks like a link being typed, but the user just made the link;
+        // a menu here would let Enter swap their word for some other page.
+        self.dismiss_trigger();
+        true
+    }
+
+    fn after_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.field.composing() {
+            return;
+        }
+        let persisted = self.settle(cx);
+        self.after_composition(window, cx, persisted);
+    }
 }
 
-crate::impl_field_input_handler!(
-    BlockEditor,
-    BlockEditor::after_edit,
-    BlockEditor::intercept_typed
-);
+crate::impl_field_input_handler!(BlockEditor);
 
 impl BlockEditor {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
@@ -608,12 +671,7 @@ impl BlockEditor {
         }
         if self.target() != Some(&target) {
             self.commit(cx);
-            let text = self.app.update(cx, |app, _| {
-                app.store
-                    .page_state(&target.page)
-                    .ok()
-                    .and_then(|st| st.block(&target.block).map(|b| b.text.clone()))
-            });
+            let text = self.block_of(&target, cx, |b| b.text.clone());
             let Some(text) = text else {
                 // The block went away between the click and the load: there is nothing to
                 // edit, and keeping the previous target would leave the editor on a block
@@ -652,14 +710,7 @@ impl BlockEditor {
         let was_editing = !matches!(self.session, EditorSession::Idle);
         // Dropping the session drops the idle commit with it: it may not outlive the block
         // it belongs to (machine issue 4).
-        self.session = EditorSession::Idle;
-        self.ac = Autocomplete::Closed;
-        self.close_insert_run(cx);
-        self.vim.reset();
-        if was_editing {
-            cx.emit(EditorEvent::Blurred);
-        }
-        cx.notify();
+        self.detach(was_editing, cx);
     }
 
     fn sync_from_store(&mut self, cx: &mut Context<Self>) {
@@ -689,7 +740,7 @@ impl BlockEditor {
                 cx.notify();
             }
             Some(_) => {}
-            None => self.detach(cx),
+            None => self.detach(true, cx),
         }
         self.clamp_normal_cursor(cx);
     }
@@ -708,22 +759,33 @@ impl BlockEditor {
     /// The target's stored text, or `None` when the block went away (its creation undone,
     /// deleted, merged). `Some("")` is a live empty block.
     fn stored_text(&self, t: &EditTarget, cx: &mut Context<Self>) -> Option<String> {
+        self.block_of(t, cx, |b| b.live.then(|| b.text.clone()))
+            .flatten()
+    }
+
+    fn block_of<R>(
+        &self,
+        t: &EditTarget,
+        cx: &mut gpui::App,
+        f: impl FnOnce(&utopia_core::BlockNode) -> R,
+    ) -> Option<R> {
         self.app.update(cx, |app, _| {
-            app.store.page_state(&t.page).ok().and_then(|st| {
-                st.block(&t.block)
-                    .filter(|b| b.live)
-                    .map(|b| b.text.clone())
-            })
+            app.store
+                .page_state(&t.page)
+                .ok()
+                .and_then(|st| st.block(&t.block).map(f))
         })
     }
 
     /// Stop editing: the block went away (undo of its creation, deletion, merge).
-    fn detach(&mut self, cx: &mut Context<Self>) {
+    fn detach(&mut self, blurred: bool, cx: &mut Context<Self>) {
         self.session = EditorSession::Idle;
         self.ac = Autocomplete::Closed;
         self.close_insert_run(cx);
         self.vim.reset();
-        cx.emit(EditorEvent::Blurred);
+        if blurred {
+            cx.emit(EditorEvent::Blurred);
+        }
         cx.notify();
     }
 
@@ -770,12 +832,7 @@ impl BlockEditor {
             rewrote = true;
         } else if run.changed.contains(&t.page) {
             // The plugin edited this page through the API: show the stored text.
-            let stored = self.app.update(cx, |app, _| {
-                app.store
-                    .page_state(&t.page)
-                    .ok()
-                    .and_then(|st| st.block(&t.block).map(|b| b.text.clone()))
-            });
+            let stored = self.block_of(&t, cx, |b| b.text.clone());
             if let Some(s) = stored.filter(|s| *s != self.field.text) {
                 let len = s.len();
                 self.field.set_text(&s, len);
@@ -834,77 +891,6 @@ impl BlockEditor {
         !markup.is_empty() && self.insert_text(&markup.join(" "), window, cx)
     }
 
-    /// Brackets typed at the caret (§13.5). Over a selection, `(`, `[` or `{` surrounds it
-    /// and keeps it selected, so `[` twice turns `word` into `[[word]]` (Roam's link
-    /// idiom). With no selection they pair (`(|)`) and a typed closer steps over the one
-    /// already there; see [`utopia_core::text::auto_pair`]. Each is one text edit, so one
-    /// undo step like any keystroke. Only for plain typing at the selection: never while
-    /// IME text is being composed.
-    fn intercept_typed(
-        &mut self,
-        range: std::ops::Range<usize>,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if crate::appearance::vim(cx) && self.vim.mode != crate::vim::Mode::Insert {
-            for ch in text.chars() {
-                self.vim_key(utopia_core::vim::Key::Char(ch), window, cx);
-            }
-            return true;
-        }
-        if self.target().is_none() || self.field.composing() || range != self.field.sel {
-            return false;
-        }
-        if range.is_empty() {
-            let Some((paired, caret)) =
-                utopia_core::text::auto_pair(&self.field.text, range.start, text)
-            else {
-                return false;
-            };
-            if paired == self.field.text {
-                self.field.move_to(caret);
-                self.moved(cx);
-            } else {
-                self.field.text = paired;
-                self.field.move_to(caret);
-                // `[` + `[` → `[[|]]`: the `]]` is ours, not the user's (AC-3.2).
-                let opened = self.link_at_caret().filter(|_| {
-                    self.field.text[self.field.cursor()..].starts_with("]]")
-                        && self.field.text[..self.field.cursor()].ends_with("[[")
-                });
-                if let Some(e) = self.session.editing_mut() {
-                    if opened.is_some() {
-                        e.open_link = opened;
-                    }
-                }
-                self.after_edit(window, cx);
-            }
-            return true;
-        }
-        let Some((wrapped, sel)) = utopia_core::text::wrap_selection(&self.field.text, range, text)
-        else {
-            return false;
-        };
-        let reversed = self.field.reversed;
-        self.field.text = wrapped;
-        self.field.sel = sel;
-        self.field.reversed = reversed;
-        self.after_edit(window, cx);
-        // `[[word` now looks like a link being typed, but the user just made the link;
-        // a menu here would let Enter swap their word for some other page.
-        self.dismiss_trigger();
-        true
-    }
-
-    fn after_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.field.composing() {
-            return;
-        }
-        let persisted = self.settle(cx);
-        self.after_composition(window, cx, persisted);
-    }
-
     /// Persist what the buffer holds and look at the store again (§13.5), once the
     /// composition is over whichever way it ended. `true` when the stored text changed.
     fn settle(&mut self, cx: &mut Context<Self>) -> bool {
@@ -926,7 +912,7 @@ impl BlockEditor {
                 // still in the store, so an undo or the trash brings the characters back,
                 // and only emptying the trash loses them.
                 self.persist(cx);
-                self.detach(cx);
+                self.detach(true, cx);
                 return false;
             }
         }
@@ -1399,16 +1385,14 @@ impl BlockEditor {
                 self.field.replace(sel, &link);
                 self.after_edit(window, cx);
             }
-            SlashCmd::Embed => {
+            SlashCmd::Embed | SlashCmd::Query => {
+                let (open, close) = match cmd {
+                    SlashCmd::Embed => ("{{embed: ((", "))}}"),
+                    _ => ("{{query: {and: ", "}}}"),
+                };
                 let c = self.field.cursor();
-                self.field.replace(c..c, "{{embed: (())}}");
-                self.field.move_to(c + "{{embed: ((".len());
-                self.after_edit(window, cx);
-            }
-            SlashCmd::Query => {
-                let c = self.field.cursor();
-                self.field.replace(c..c, "{{query: {and: }}}");
-                self.field.move_to(c + "{{query: {and: ".len());
+                self.field.replace(c..c, &format!("{open}{close}"));
+                self.field.move_to(c + open.len());
                 self.after_edit(window, cx);
             }
             SlashCmd::Attach => {
@@ -1465,12 +1449,7 @@ impl BlockEditor {
         let Some(t) = self.target().cloned() else {
             return;
         };
-        let current = self.app.update(cx, |app, _| {
-            app.store
-                .page_state(&t.page)
-                .ok()
-                .and_then(|st| st.block(&t.block).map(|b| (b.kind, b.checked)))
-        });
+        let current = self.block_of(&t, cx, |b| (b.kind, b.checked));
         let next = match current {
             Some((BlockKind::Todo, false)) => (BlockKind::Todo, true),
             Some((BlockKind::Todo, true)) => (BlockKind::Bullet, false),
@@ -1552,11 +1531,7 @@ impl BlockEditor {
         cx.emit(EditorEvent::Outdent);
     }
 
-    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
-        self.backspace_char(window, cx);
-    }
-
-    fn backspace_char(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn backspace<A>(&mut self, _: &A, window: &mut Window, cx: &mut Context<Self>) {
         // §13.5: Backspace belongs to the input method while it composes (it backs through
         // the candidate); deleting here would remove glyphs it still addresses by offset.
         if self.field.composing() {
@@ -1568,12 +1543,7 @@ impl BlockEditor {
                 // FR-2.13: Enter after a to-do makes another to-do; Backspace at its start
                 // first takes the checkbox off, and only the next one joins the block above.
                 if let Some(t) = self.target().cloned() {
-                    let kind = self.app.update(cx, |app, _| {
-                        app.store
-                            .page_state(&t.page)
-                            .ok()
-                            .and_then(|st| st.block(&t.block).map(|b| b.kind))
-                    });
+                    let kind = self.block_of(&t, cx, |b| b.kind);
                     if kind == Some(BlockKind::Todo) {
                         self.set_kind(&t, BlockKind::Bullet, false, cx);
                         return cx.notify();
@@ -1600,11 +1570,7 @@ impl BlockEditor {
         cx.notify();
     }
 
-    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        self.forward_delete(window, cx);
-    }
-
-    fn forward_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete<A>(&mut self, _: &A, window: &mut Window, cx: &mut Context<Self>) {
         // §13.5: see `backspace`.
         if self.field.composing() {
             return;
@@ -1624,29 +1590,13 @@ impl BlockEditor {
         cx.notify();
     }
 
-    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
-        self.char_left(cx);
-    }
-
-    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
-        self.char_right(cx);
-    }
-
-    fn char_left(&mut self, cx: &mut Context<Self>) {
-        let to = if self.field.sel.is_empty() {
-            self.field.prev_boundary()
-        } else {
-            self.field.sel.start
-        };
+    fn left<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
+        let to = self.field.step_target(true);
         self.move_caret(to, cx);
     }
 
-    fn char_right(&mut self, cx: &mut Context<Self>) {
-        let to = if self.field.sel.is_empty() {
-            self.field.next_boundary()
-        } else {
-            self.field.sel.end
-        };
+    fn right<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
+        let to = self.field.step_target(false);
         self.move_caret(to, cx);
     }
 
@@ -1669,15 +1619,13 @@ impl BlockEditor {
         cx.notify();
     }
 
-    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        self.field.move_to(0);
-        self.moved(cx);
+    fn home<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_caret(0, cx);
     }
 
-    fn end_(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+    fn end_<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         let len = self.field.text.len();
-        self.field.move_to(len);
-        self.moved(cx);
+        self.move_caret(len, cx);
     }
 
     /// Cmd+Left / Cmd+Right: the ends of the wrapped line, as in TextEdit.
@@ -1692,25 +1640,13 @@ impl BlockEditor {
     }
 
     fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        let to = utopia_core::text::prev_word_start(&self.field.text, self.move_origin(true));
+        let to = utopia_core::text::prev_word_start(&self.field.text, self.field.move_origin(true));
         self.move_caret(to, cx);
     }
 
     fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        let to = utopia_core::text::next_word_end(&self.field.text, self.move_origin(false));
+        let to = utopia_core::text::next_word_end(&self.field.text, self.field.move_origin(false));
         self.move_caret(to, cx);
-    }
-
-    /// Where a plain move starts from, macOS style: with a selection it collapses to the
-    /// edge the move heads towards instead of travelling from the far end (§9.1).
-    fn move_origin(&self, leftward: bool) -> usize {
-        if self.field.sel.is_empty() {
-            self.field.cursor()
-        } else if leftward {
-            self.field.sel.start
-        } else {
-            self.field.sel.end
-        }
     }
 
     fn move_caret(&mut self, to: usize, cx: &mut Context<Self>) {
@@ -1773,32 +1709,13 @@ impl BlockEditor {
     }
 
     /// Shift+Home / Shift+End extend to where Home and End go: the ends of the block.
-    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_home<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         self.extend_to(0, cx);
     }
 
-    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_end<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         let len = self.field.text.len();
         self.extend_to(len, cx);
-    }
-
-    fn select_block_start(&mut self, _: &SelectBlockStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.extend_to(0, cx);
-    }
-
-    fn select_block_end(&mut self, _: &SelectBlockEnd, _: &mut Window, cx: &mut Context<Self>) {
-        let len = self.field.text.len();
-        self.extend_to(len, cx);
-    }
-
-    /// Cmd+Up / Cmd+Down: the ends of this block's text, however many lines it has.
-    fn block_start(&mut self, _: &BlockStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_caret(0, cx);
-    }
-
-    fn block_end(&mut self, _: &BlockEnd, _: &mut Window, cx: &mut Context<Self>) {
-        let len = self.field.text.len();
-        self.move_caret(len, cx);
     }
 
     /// Option+Up: to the start of this block, and from there to the start of the one above.
@@ -1873,13 +1790,10 @@ impl BlockEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sel = self.field.sel.clone();
-        let range = if sel.is_empty() {
-            let c = self.field.cursor();
-            utopia_core::text::prev_word_start(&self.field.text, c)..c
-        } else {
-            sel
-        };
+        let text = &self.field.text;
+        let range = self
+            .field
+            .sel_or(|c| utopia_core::text::prev_word_start(text, c)..c);
         self.delete_range(range, window, cx);
     }
 
@@ -1890,13 +1804,10 @@ impl BlockEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sel = self.field.sel.clone();
-        let range = if sel.is_empty() {
-            let c = self.field.cursor();
-            c..utopia_core::text::next_word_end(&self.field.text, c)
-        } else {
-            sel
-        };
+        let text = &self.field.text;
+        let range = self
+            .field
+            .sel_or(|c| c..utopia_core::text::next_word_end(text, c));
         self.delete_range(range, window, cx);
     }
 
@@ -1941,22 +1852,6 @@ impl BlockEditor {
         self.move_caret(to, cx);
     }
 
-    fn emacs_back_char(&mut self, _: &EmacsBackChar, _: &mut Window, cx: &mut Context<Self>) {
-        self.char_left(cx);
-    }
-
-    fn emacs_forward_char(&mut self, _: &EmacsForwardChar, _: &mut Window, cx: &mut Context<Self>) {
-        self.char_right(cx);
-    }
-
-    fn emacs_prev_line(&mut self, _: &EmacsPrevLine, _: &mut Window, cx: &mut Context<Self>) {
-        self.vertical(true, cx);
-    }
-
-    fn emacs_next_line(&mut self, _: &EmacsNextLine, _: &mut Window, cx: &mut Context<Self>) {
-        self.vertical(false, cx);
-    }
-
     /// Ctrl+K: kill to the end of the paragraph and keep the text for Ctrl+Y (Cocoa's
     /// `deleteToEndOfParagraph:`). At a line break inside the block it kills the break; at
     /// the end of the block it kills nothing, so it never joins two blocks.
@@ -1964,16 +1859,11 @@ impl BlockEditor {
         if self.field.composing() {
             return;
         }
-        let sel = self.field.sel.clone();
-        let range = if sel.is_empty() {
-            let c = self.field.cursor();
-            match self.field.line_end() {
-                end if end > c => c..end,
-                end => end..utopia_core::text::next_grapheme(&self.field.text, end),
-            }
-        } else {
-            sel
-        };
+        let (text, end) = (&self.field.text, self.field.line_end());
+        let range = self.field.sel_or(|c| match end {
+            end if end > c => c..end,
+            end => end..utopia_core::text::next_grapheme(text, end),
+        });
         if range.is_empty() {
             // Nothing to kill: the buffer keeps the text it already holds.
             return;
@@ -1993,19 +1883,6 @@ impl BlockEditor {
         }
         let sel = self.field.sel.clone();
         self.discrete_edit(sel, &text, None, window, cx);
-    }
-
-    fn emacs_delete_char(
-        &mut self,
-        _: &EmacsDeleteChar,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forward_delete(window, cx);
-    }
-
-    fn emacs_backspace(&mut self, _: &EmacsBackspace, window: &mut Window, cx: &mut Context<Self>) {
-        self.backspace_char(window, cx);
     }
 
     /// Ctrl+T: swap the graphemes around the caret (see [`utopia_core::text::transpose`]).
@@ -2031,11 +1908,11 @@ impl BlockEditor {
         self.discrete_edit(sel.clone(), "\n", Some(sel.start), window, cx);
     }
 
-    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+    fn up<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         self.vertical(true, cx);
     }
 
-    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+    fn down<A>(&mut self, _: &A, _: &mut Window, cx: &mut Context<Self>) {
         self.vertical(false, cx);
     }
 
@@ -2426,14 +2303,10 @@ impl Render for BlockEditor {
             // DESIGN.md §3.11: a code block's raw text is code, coloured in the language its
             // first line names; markup in it is not a reference. The page is loaded while
             // one of its blocks is edited, so this reads memory, not disk (rule 10).
-            let code = self.target().cloned().is_some_and(|t| {
-                self.app.update(cx, |app, _| {
-                    app.store
-                        .page_state(&t.page)
-                        .ok()
-                        .and_then(|st| st.block(&t.block).map(|b| b.kind))
-                }) == Some(BlockKind::Code)
-            });
+            let code = self
+                .target()
+                .cloned()
+                .is_some_and(|t| self.block_of(&t, cx, |b| b.kind) == Some(BlockKind::Code));
             let mut hl = if code {
                 crate::page_view::code_language(&text)
                     .map_or_else(Vec::new, |(lang, body, skip)| {
@@ -2493,19 +2366,19 @@ impl Render for BlockEditor {
             .on_action(cx.listener(Self::soft_break))
             .on_action(cx.listener(Self::indent))
             .on_action(cx.listener(Self::outdent))
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::up))
-            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::backspace::<Backspace>))
+            .on_action(cx.listener(Self::delete::<Delete>))
+            .on_action(cx.listener(Self::left::<Left>))
+            .on_action(cx.listener(Self::right::<Right>))
+            .on_action(cx.listener(Self::up::<Up>))
+            .on_action(cx.listener(Self::down::<Down>))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
             .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end_))
+            .on_action(cx.listener(Self::home::<Home>))
+            .on_action(cx.listener(Self::end_::<End>))
             .on_action(cx.listener(Self::line_start))
             .on_action(cx.listener(Self::line_end))
             .on_action(cx.listener(Self::word_left))
@@ -2514,27 +2387,27 @@ impl Render for BlockEditor {
             .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_line_start))
             .on_action(cx.listener(Self::select_line_end))
-            .on_action(cx.listener(Self::select_home))
-            .on_action(cx.listener(Self::select_end))
-            .on_action(cx.listener(Self::select_block_start))
-            .on_action(cx.listener(Self::select_block_end))
+            .on_action(cx.listener(Self::select_home::<SelectHome>))
+            .on_action(cx.listener(Self::select_end::<SelectEnd>))
+            .on_action(cx.listener(Self::select_home::<SelectBlockStart>))
+            .on_action(cx.listener(Self::select_end::<SelectBlockEnd>))
             .on_action(cx.listener(Self::delete_word_backward))
             .on_action(cx.listener(Self::delete_word_forward))
             .on_action(cx.listener(Self::delete_to_line_start))
             .on_action(cx.listener(Self::paragraph_up))
             .on_action(cx.listener(Self::paragraph_down))
-            .on_action(cx.listener(Self::block_start))
-            .on_action(cx.listener(Self::block_end))
+            .on_action(cx.listener(Self::home::<BlockStart>))
+            .on_action(cx.listener(Self::end_::<BlockEnd>))
             .on_action(cx.listener(Self::emacs_start_of_line))
             .on_action(cx.listener(Self::emacs_end_of_line))
-            .on_action(cx.listener(Self::emacs_back_char))
-            .on_action(cx.listener(Self::emacs_forward_char))
-            .on_action(cx.listener(Self::emacs_prev_line))
-            .on_action(cx.listener(Self::emacs_next_line))
+            .on_action(cx.listener(Self::left::<EmacsBackChar>))
+            .on_action(cx.listener(Self::right::<EmacsForwardChar>))
+            .on_action(cx.listener(Self::up::<EmacsPrevLine>))
+            .on_action(cx.listener(Self::down::<EmacsNextLine>))
             .on_action(cx.listener(Self::emacs_kill_line))
             .on_action(cx.listener(Self::emacs_yank))
-            .on_action(cx.listener(Self::emacs_delete_char))
-            .on_action(cx.listener(Self::emacs_backspace))
+            .on_action(cx.listener(Self::delete::<EmacsDeleteChar>))
+            .on_action(cx.listener(Self::backspace::<EmacsBackspace>))
             .on_action(cx.listener(Self::emacs_transpose))
             .on_action(cx.listener(Self::emacs_open_line))
             .on_action(cx.listener(Self::move_up))

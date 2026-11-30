@@ -75,6 +75,19 @@ pub struct TextField {
     caret_motion: Option<CaretMotion>,
 }
 
+pub fn utf16_to_utf8(s: &str, offset: usize) -> usize {
+    let mut utf8 = 0;
+    let mut utf16 = 0;
+    for ch in s.chars() {
+        if utf16 >= offset {
+            break;
+        }
+        utf16 += ch.len_utf16();
+        utf8 += ch.len_utf8();
+    }
+    utf8
+}
+
 impl TextField {
     pub fn new(multiline: bool) -> Self {
         Self {
@@ -171,6 +184,33 @@ impl TextField {
         self.reversed = false;
     }
 
+    /// Where a plain move starts from, macOS style: with a selection it collapses to the
+    /// edge the move heads towards instead of travelling from the far end (§9.1).
+    pub fn move_origin(&self, leftward: bool) -> usize {
+        match (self.sel.is_empty(), leftward) {
+            (true, _) => self.cursor(),
+            (false, true) => self.sel.start,
+            (false, false) => self.sel.end,
+        }
+    }
+
+    pub fn step_target(&self, leftward: bool) -> usize {
+        match (self.sel.is_empty(), leftward) {
+            (true, true) => self.prev_boundary(),
+            (true, false) => self.next_boundary(),
+            (false, true) => self.sel.start,
+            (false, false) => self.sel.end,
+        }
+    }
+
+    pub fn sel_or(&self, f: impl FnOnce(usize) -> Range<usize>) -> Range<usize> {
+        if self.sel.is_empty() {
+            f(self.cursor())
+        } else {
+            self.sel.clone()
+        }
+    }
+
     pub fn prev_boundary(&self) -> usize {
         t::prev_grapheme(&self.text, self.cursor())
     }
@@ -248,16 +288,7 @@ impl TextField {
     // ------------------------------------------------------------ UTF-16 mapping
 
     pub fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8 = 0;
-        let mut utf16 = 0;
-        for ch in self.text.chars() {
-            if utf16 >= offset {
-                break;
-            }
-            utf16 += ch.len_utf16();
-            utf8 += ch.len_utf8();
-        }
-        utf8
+        utf16_to_utf8(&self.text, offset)
     }
 
     pub fn offset_to_utf16(&self, offset: usize) -> usize {
@@ -349,23 +380,6 @@ impl TextField {
         Some(self.nearest_index_at(point(p.x, y)))
     }
 
-    pub fn on_first_line(&self) -> bool {
-        match (self.point_for(self.cursor()), self.point_for(0)) {
-            (Some(p), Some(f)) => p.y <= f.y,
-            _ => true,
-        }
-    }
-
-    pub fn on_last_line(&self) -> bool {
-        match (
-            self.point_for(self.cursor()),
-            self.point_for(self.text.len()),
-        ) {
-            (Some(p), Some(l)) => p.y >= l.y,
-            _ => true,
-        }
-    }
-
     /// IME candidate window placement.
     pub fn bounds_for_range(&self, r: Range<usize>) -> Option<Bounds<Pixels>> {
         let a = self.point_for(r.start)?;
@@ -426,6 +440,20 @@ pub trait FieldHost: EntityInputHandler + 'static {
     }
 
     fn clamp_cursor(&mut self, _cx: &App) {}
+
+    fn after_edit(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>);
+
+    /// Sees committed typing first (never IME composition, which arrives through
+    /// `replace_and_mark_text_in_range`) and returns `true` when it applied the edit itself.
+    fn intercept_typed(
+        &mut self,
+        _range: Range<usize>,
+        _text: &str,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        false
+    }
 }
 
 /// How long the caret stays in one state while blinking, and how long it holds steady
@@ -514,29 +542,11 @@ impl Blink {
     }
 }
 
-/// For hosts that take typed text as it comes (see [`impl_field_input_handler`]).
-pub fn no_intercept<T>(
-    _: &mut T,
-    _: Range<usize>,
-    _: &str,
-    _: &mut Window,
-    _: &mut gpui::Context<T>,
-) -> bool {
-    false
-}
-
 /// Implements `EntityInputHandler` for a [`FieldHost`] by delegating to its field and
-/// calling `$after(self, window, cx)` after every committed edit.
-///
-/// `$intercept(self, range, text, window, cx)` sees committed typing first (never IME
-/// composition, which arrives through `replace_and_mark_text_in_range`) and returns
-/// `true` when it applied the edit itself.
+/// calling [`FieldHost::after_edit`] after every committed edit.
 #[macro_export]
 macro_rules! impl_field_input_handler {
-    ($ty:ty, $after:path) => {
-        $crate::impl_field_input_handler!($ty, $after, $crate::field::no_intercept);
-    };
-    ($ty:ty, $after:path, $intercept:path) => {
+    ($ty:ty) => {
         impl gpui::EntityInputHandler for $ty {
             fn text_for_range(
                 &mut self,
@@ -576,7 +586,7 @@ macro_rules! impl_field_input_handler {
 
             fn unmark_text(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
                 $crate::field::FieldHost::field_mut(self).end_composition();
-                $after(self, window, cx);
+                $crate::field::FieldHost::after_edit(self, window, cx);
             }
 
             fn replace_text_in_range(
@@ -597,9 +607,15 @@ macro_rules! impl_field_input_handler {
                 } else {
                     new_text.replace('\n', " ")
                 };
-                if !$intercept(self, range.clone(), &text, window, cx) {
+                if !$crate::field::FieldHost::intercept_typed(
+                    self,
+                    range.clone(),
+                    &text,
+                    window,
+                    cx,
+                ) {
                     $crate::field::FieldHost::field_mut(self).replace(range, &text);
-                    $after(self, window, cx);
+                    $crate::field::FieldHost::after_edit(self, window, cx);
                 }
                 cx.notify();
             }
@@ -639,18 +655,7 @@ macro_rules! impl_field_input_handler {
                     .map(|r| {
                         // The selection is relative to the inserted text.
                         let inserted = &f.text[start..start + new_text.len()];
-                        let to8 = |u: usize| {
-                            let mut u8i = 0;
-                            let mut u16i = 0;
-                            for ch in inserted.chars() {
-                                if u16i >= u {
-                                    break;
-                                }
-                                u16i += ch.len_utf16();
-                                u8i += ch.len_utf8();
-                            }
-                            start + u8i
-                        };
+                        let to8 = |u: usize| start + $crate::field::utf16_to_utf8(inserted, u);
                         to8(r.start)..to8(r.end)
                     })
                     .unwrap_or(start + new_text.len()..start + new_text.len());
@@ -659,7 +664,7 @@ macro_rules! impl_field_input_handler {
                 // Composition is provisional: nothing is persisted until it commits.
                 cx.notify();
                 if !composing {
-                    $after(self, window, cx);
+                    $crate::field::FieldHost::after_edit(self, window, cx);
                 }
             }
 
@@ -869,13 +874,12 @@ impl<V: FieldHost> Element for FieldElement<V> {
             }
         }
         let shape = self.view.read(cx).caret_shape(cx);
-        let block = match shape {
-            CaretShape::Block => caret.map(|at| block_cursor(at, f, pos, lh, &th)),
-            CaretShape::Bar => None,
-        };
-        let cursor = match shape {
-            CaretShape::Bar => caret.map(|p| fill(Bounds::new(p, size(px(2.), lh)), th.link)),
-            CaretShape::Block => None,
+        let (block, cursor) = match shape {
+            CaretShape::Block => (caret.map(|at| block_cursor(at, f, pos, lh, &th)), None),
+            CaretShape::Bar => (
+                None,
+                caret.map(|p| fill(Bounds::new(p, size(px(2.), lh)), th.link)),
+            ),
         };
         Paint {
             selection,

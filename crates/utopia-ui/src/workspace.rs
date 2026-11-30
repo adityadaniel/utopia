@@ -4519,8 +4519,6 @@ impl Workspace {
         match mode {
             crate::vim::Mode::Normal => "NORMAL",
             crate::vim::Mode::Insert => "INSERT",
-            crate::vim::Mode::Visual { line: false, .. } => "VISUAL",
-            crate::vim::Mode::Visual { line: true, .. } => "VISUAL LINE",
         }
     }
 
