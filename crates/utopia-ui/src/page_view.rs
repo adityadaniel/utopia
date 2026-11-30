@@ -1493,9 +1493,7 @@ impl PageView {
                         Ok(Some((_, wrote))) => *wrote,
                         _ => true,
                     };
-                    let b = app.report(r).flatten();
-                    app.changed(vec![page.clone()], structural, cx);
-                    b
+                    app.commit(r, vec![page.clone()], structural, cx).flatten()
                 });
                 self.rebuild(cx);
                 match created {
@@ -2242,9 +2240,8 @@ impl PageView {
                 Ok((_, note)) => note.wrote,
                 Err(_) => true,
             };
-            let t = app.report(r).map(|(page, note)| (page, note.block));
-            app.changed(Vec::new(), structural, cx);
-            t
+            app.commit(r, Vec::new(), structural, cx)
+                .map(|(page, note)| (page, note.block))
         });
         self.rebuild(cx);
         if let Some((page, block)) = target {
@@ -2760,9 +2757,7 @@ impl PageView {
                         Some(&t.block),
                         template,
                     );
-                    let f = app.report(r).flatten();
-                    app.changed(vec![t.page.clone()], true, cx);
-                    f
+                    app.commit(r, vec![t.page.clone()], true, cx).flatten()
                 });
                 self.rebuild(cx);
                 if let Some(f) = first {
@@ -2824,9 +2819,7 @@ impl PageView {
         let page = page.clone();
         let focus = self.app.update(cx, |app, cx| {
             let r = app.store.execute_plan(&page, plan, caret_before);
-            let f = app.report(r).flatten();
-            app.changed(vec![page.clone()], true, cx);
-            f
+            app.commit(r, vec![page.clone()], true, cx).flatten()
         });
         self.rebuild(cx);
         focus
@@ -3024,8 +3017,7 @@ impl PageView {
         self.app.update(cx, |app, cx| {
             let c = app.store.is_collapsed(block);
             let r = app.store.set_collapsed(block, !c);
-            app.report(r);
-            app.changed(Vec::new(), false, cx);
+            app.commit(r, Vec::new(), false, cx);
         });
         self.cycle.invalidate(Invalidation::rows());
         cx.notify();
@@ -3079,19 +3071,10 @@ impl PageView {
     ) {
         match link {
             LinkTarget::Page(title) => {
-                let page = self.app.update(cx, |app, cx| {
-                    let found = app.store.find_page(&title).ok().flatten();
-                    match found {
-                        Some(p) => Some(p),
-                        // An unresolved intent: following it creates the page (FR-4.14).
-                        None => {
-                            let r = app.store.create_page(&title);
-                            let p = app.report(r);
-                            app.changed(Vec::new(), true, cx);
-                            p
-                        }
-                    }
-                });
+                // An unresolved intent: following it creates the page (FR-4.14).
+                let page = self
+                    .app
+                    .update(cx, |app, cx| app.find_or_create_page(&title, cx));
                 if let Some(page) = page {
                     self.editor.update(cx, |e, cx| e.end(cx));
                     self.emit_open(page, None, None, sidebar, window, cx);
@@ -3189,8 +3172,7 @@ impl PageView {
                     parent.as_ref(),
                     Some(&target.block),
                 );
-                app.report(r);
-                app.changed(vec![dp.clone(), tp.clone()], true, cx);
+                app.commit(r, vec![dp.clone(), tp.clone()], true, cx);
             });
             cx.notify();
             return;
@@ -3299,9 +3281,7 @@ impl PageView {
         };
         let survivor = self.app.update(cx, |app, cx| {
             let r = app.store.rename_page(&page, text);
-            let s = app.report(r);
-            app.changed(vec![page.clone()], true, cx);
-            s
+            app.commit(r, vec![page.clone()], true, cx)
         });
         match survivor {
             Some(s) if s != page => cx.emit(PageViewEvent::Open {
@@ -3350,8 +3330,7 @@ impl PageView {
                 "rewrite" => app.store.rewrite_references(&page).map(|_| ()),
                 _ => Ok(()),
             };
-            app.report(r);
-            app.changed(Vec::new(), true, cx);
+            app.commit(r, Vec::new(), true, cx);
         });
         self.cycle.invalidate(Invalidation::rows());
         cx.notify();
@@ -3882,76 +3861,46 @@ impl PageView {
     /// offers for the main page. The main pane does not draw this — its menu is in the top
     /// bar (DESIGN.md §3.3).
     fn page_menu_popup(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let th = theme(cx).clone();
-        let graph = quiet_control("page-menu-graph", "Open in graph", &th)
-            .debug_selector(|| "page-menu-graph".into())
-            .on_click(cx.listener(|this, _, _, cx| {
+        let pinned = self
+            .page()
+            .map(|page| crate::appearance::is_pinned(cx, &page));
+        page_menu_popup(
+            self.header.kind,
+            !self.header.aliases.is_empty(),
+            pinned,
+            |this, item, window, cx| {
                 this.page_menu = false;
-                this.request_open_graph(cx);
-                cx.notify();
-            }));
-        let export = quiet_control("page-menu-export", "Export", &th)
-            .debug_selector(|| "page-menu-export".into())
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.page_menu = false;
-                this.export_graph(window, cx);
-            }));
-        // Daily titles are display-only (rule 6): `start_rename` would open the calendar
-        // for them, so Rename is only offered on ordinary pages.
-        let rename = (self.header.kind != PageKind::Daily).then(|| {
-            quiet_control("page-menu-rename", "Rename", &th)
-                .debug_selector(|| "page-menu-rename".into())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.page_menu = false;
-                    this.start_rename(window, cx);
-                }))
-        });
-        // FR-3.6: after a rename the old title stays an alias, and this rewrites every
-        // reference to it. It only applies when there is an alias to rewrite.
-        let rewrite =
-            (!self.header.aliases.is_empty() && self.header.kind == PageKind::Page).then(|| {
-                quiet_control("page-menu-rewrite", "Rewrite references", &th)
-                    .debug_selector(|| "page-menu-rewrite".into())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.page_menu = false;
-                        this.page_action("rewrite", cx);
-                    }))
-            });
-        let pin = self.page().map(|page| {
-            let pinned = crate::appearance::is_pinned(cx, &page);
-            quiet_control(
-                "page-menu-pin",
-                if pinned {
-                    "Unpin from sidebar"
-                } else {
-                    "Pin to sidebar"
-                },
-                &th,
-            )
-            .debug_selector(|| "page-menu-pin".into())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.page_menu = false;
-                cx.emit(PageViewEvent::TogglePin { page: page.clone() });
-            }))
-        });
-        let delete = quiet_danger("page-menu-delete", "Delete page", &th)
-            .debug_selector(|| "page-menu-delete".into())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.page_menu = false;
-                this.page_action("delete", cx);
-            }));
-        page_menu_surface("page-menu-popup", &th)
-            .child(graph.w_full().justify_start())
-            .child(export.w_full().justify_start())
-            .children(rename.map(|r| r.w_full().justify_start()))
-            .children(rewrite.map(|r| r.w_full().justify_start()))
-            .children(pin.map(|p| p.w_full().justify_start()))
-            .child(menu_divider(&th))
-            .child(delete.w_full().justify_start())
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.page_menu_act(item, window, cx);
+                if item == PageMenuItem::Graph {
+                    cx.notify();
+                }
+            },
+            |this, cx| {
                 this.page_menu = false;
                 cx.notify();
-            }))
+            },
+            cx,
+        )
+    }
+
+    pub(crate) fn page_menu_act(
+        &mut self,
+        item: PageMenuItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match item {
+            PageMenuItem::Graph => self.request_open_graph(cx),
+            PageMenuItem::Export => self.export_graph(window, cx),
+            PageMenuItem::Rename => self.start_rename(window, cx),
+            PageMenuItem::Rewrite => self.page_action("rewrite", cx),
+            PageMenuItem::Pin => {
+                if let Some(page) = self.page() {
+                    cx.emit(PageViewEvent::TogglePin { page });
+                }
+            }
+            PageMenuItem::Delete => self.page_action("delete", cx),
+        }
     }
 
     // ---------------------------------------------------------------- properties bar
@@ -4397,8 +4346,7 @@ impl PageView {
                     ..Default::default()
                 },
             );
-            app.report(r);
-            app.changed(vec![page.clone()], true, cx);
+            app.commit(r, vec![page.clone()], true, cx);
         });
         self.pending_property = Some(id.clone());
         self.edit_property_at(id, Some(0), None, window, cx);
@@ -4439,8 +4387,7 @@ impl PageView {
                 .and_then(|st| outline::delete_subtree(st, &block, now).ok());
             if let Some(plan) = plan {
                 let r = app.store.execute_plan(&page, plan, None);
-                app.report(r);
-                app.changed(vec![page.clone()], true, cx);
+                app.commit(r, vec![page.clone()], true, cx);
             }
         });
         self.cycle.invalidate(Invalidation::rows());
@@ -4677,8 +4624,7 @@ impl PageView {
         };
         self.app.update(cx, |app, cx| {
             let r = app.store.remove_alias(&page, alias);
-            app.report(r);
-            app.changed(vec![page.clone()], true, cx);
+            app.commit(r, vec![page.clone()], true, cx);
         });
         self.cycle.invalidate(Invalidation::rows());
         cx.notify();
@@ -4691,8 +4637,7 @@ impl PageView {
         };
         self.app.update(cx, |app, cx| {
             let r = app.store.promote_mention(&m.block, m.range.clone(), &page);
-            app.report(r);
-            app.changed(vec![m.page.clone(), page.clone()], true, cx);
+            app.commit(r, vec![m.page.clone(), page.clone()], true, cx);
         });
         self.unlinked = None;
         if self.unlinked_open {
@@ -4713,8 +4658,7 @@ impl PageView {
         }
         self.app.update(cx, |app, cx| {
             let linked = app.store.promote_all_mentions(&page);
-            app.report(linked);
-            app.changed(vec![page.clone()], true, cx);
+            app.commit(linked, vec![page.clone()], true, cx);
         });
         self.unlinked = None;
         if self.unlinked_open {
@@ -4731,8 +4675,7 @@ impl PageView {
             let res = app
                 .store
                 .set_block_kind(&page, &block, BlockKind::Todo, checked);
-            app.report(res);
-            app.changed(vec![page.clone()], true, cx);
+            app.commit(res, vec![page.clone()], true, cx);
         });
         self.cycle.invalidate(Invalidation::rows());
         cx.notify();
@@ -6391,6 +6334,72 @@ fn human_size(n: u64) -> String {
         1024..1_048_576 => format!("{:.0} KB", n as f64 / 1024.),
         _ => format!("{:.1} MB", n as f64 / 1_048_576.),
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageMenuItem {
+    Graph,
+    Export,
+    Rename,
+    Rewrite,
+    Pin,
+    Delete,
+}
+
+pub(crate) fn page_menu_popup<V: 'static>(
+    kind: PageKind,
+    has_aliases: bool,
+    pinned: Option<bool>,
+    act: fn(&mut V, PageMenuItem, &mut Window, &mut Context<V>),
+    close: fn(&mut V, &mut Context<V>),
+    cx: &mut Context<V>,
+) -> gpui::Stateful<gpui::Div> {
+    let th = theme(cx).clone();
+    let item = |id: &'static str, label: &'static str, it: PageMenuItem| {
+        let control = if it == PageMenuItem::Delete {
+            quiet_danger(id, label, &th)
+        } else {
+            quiet_control(id, label, &th)
+        };
+        control
+            .debug_selector(move || id.into())
+            .on_click(cx.listener(move |v, _, window, cx| act(v, it, window, cx)))
+            .w_full()
+            .justify_start()
+    };
+    let graph = item("page-menu-graph", "Open in graph", PageMenuItem::Graph);
+    let export = item("page-menu-export", "Export", PageMenuItem::Export);
+    // Daily titles are display-only (rule 6): `start_rename` would open the calendar
+    // for them, so Rename is only offered on ordinary pages.
+    let rename =
+        (kind != PageKind::Daily).then(|| item("page-menu-rename", "Rename", PageMenuItem::Rename));
+    // FR-3.6: after a rename the old title stays an alias, and this rewrites every
+    // reference to it. It only applies when there is an alias to rewrite.
+    let rewrite = (has_aliases && kind == PageKind::Page).then(|| {
+        item(
+            "page-menu-rewrite",
+            "Rewrite references",
+            PageMenuItem::Rewrite,
+        )
+    });
+    let pin = pinned.map(|pinned| {
+        let label = if pinned {
+            "Unpin from sidebar"
+        } else {
+            "Pin to sidebar"
+        };
+        item("page-menu-pin", label, PageMenuItem::Pin)
+    });
+    let delete = item("page-menu-delete", "Delete page", PageMenuItem::Delete);
+    page_menu_surface("page-menu-popup", &th)
+        .child(graph)
+        .child(export)
+        .children(rename)
+        .children(rewrite)
+        .children(pin)
+        .child(menu_divider(&th))
+        .child(delete)
+        .on_mouse_down_out(cx.listener(move |v, _, _, cx| close(v, cx)))
 }
 
 #[cfg(test)]

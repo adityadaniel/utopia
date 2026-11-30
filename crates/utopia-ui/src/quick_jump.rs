@@ -578,9 +578,7 @@ impl JumpPalette {
                 .store
                 .create_page(title)
                 .and_then(|p| app.store.ensure_first_block(&p).map(|b| (p, b)));
-            let p = app.report(r);
-            app.changed(Vec::new(), true, cx);
-            p
+            app.commit(r, Vec::new(), true, cx)
         });
         if let Some((page, block)) = created {
             cx.emit(QuickJumpEvent::Chosen {

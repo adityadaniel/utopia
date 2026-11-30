@@ -146,22 +146,6 @@ fn weeks<E: IntoElement>(cells: impl IntoIterator<Item = E>) -> Vec<Div> {
         .collect()
 }
 
-/// The callbacks the sidebar's mini calendar needs, bundled so the render signature stays
-/// readable: open a day, move a month.
-pub struct StripActions<V> {
-    pub pick: fn(&mut V, NaiveDate, bool, &mut Window, &mut Context<V>),
-    pub shift: fn(&mut V, i32, &mut Context<V>),
-}
-
-// Function pointers are `Copy` whatever `V` is, so each listener can take its own copy.
-impl<V> Clone for StripActions<V> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<V> Copy for StripActions<V> {}
-
 /// The sidebar's mini calendar (DESIGN.md §3.2): month label with prev/next buttons, a
 /// Sunday-first 7-column grid, mono weekday labels, 30 px day cells. Today is a solid
 /// `link` cell with `paper` text; a day with an entry carries a 4 px `link` dot under its
@@ -172,7 +156,8 @@ pub fn render_month_strip<V: 'static>(
     month: NaiveDate,
     today: NaiveDate,
     existing: &HashSet<NaiveDate>,
-    actions: StripActions<V>,
+    pick: fn(&mut V, NaiveDate, bool, &mut Window, &mut Context<V>),
+    shift: fn(&mut V, i32, &mut Context<V>),
 ) -> Div {
     let th = theme(cx).clone();
     let header = div()
@@ -182,7 +167,7 @@ pub fn render_month_strip<V: 'static>(
         .child(
             ghost_icon("cal-prev", Icon::ChevronLeft, &th)
                 .tooltip(cal_tip("Previous month"))
-                .on_click(cx.listener(move |v, _, _, cx| (actions.shift)(v, -1, cx))),
+                .on_click(cx.listener(move |v, _, _, cx| shift(v, -1, cx))),
         )
         .child(
             div()
@@ -195,7 +180,7 @@ pub fn render_month_strip<V: 'static>(
         .child(
             ghost_icon("cal-next", Icon::ChevronRight, &th)
                 .tooltip(cal_tip("Next month"))
-                .on_click(cx.listener(move |v, _, _, cx| (actions.shift)(v, 1, cx))),
+                .on_click(cx.listener(move |v, _, _, cx| shift(v, 1, cx))),
         );
     let names = div()
         .flex()
@@ -259,7 +244,7 @@ pub fn render_month_strip<V: 'static>(
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |v, e: &MouseDownEvent, w, cx| {
-                    (actions.pick)(v, d, e.modifiers.shift, w, cx)
+                    pick(v, d, e.modifiers.shift, w, cx)
                 }),
             )
     });

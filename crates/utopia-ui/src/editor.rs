@@ -1332,8 +1332,7 @@ impl BlockEditor {
         if let AcItem::Create(title) = &item {
             self.app.update(cx, |app, cx| {
                 let r = app.store.create_page(title);
-                app.report(r);
-                app.changed(Vec::new(), true, cx);
+                app.commit(r, Vec::new(), true, cx);
             });
         }
         // The range the menu was opened for, not the caret now: selecting or clicking
@@ -2148,9 +2147,7 @@ impl BlockEditor {
             } else {
                 app.store.redo()
             };
-            let caret = app.report(r).flatten();
-            app.changed(Vec::new(), true, cx);
-            caret
+            app.commit(r, Vec::new(), true, cx).flatten()
         });
         let open = self.app.update(cx, |app, _| app.store.in_undo_run());
         self.vim.insert_run = open;

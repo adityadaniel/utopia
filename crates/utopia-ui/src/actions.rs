@@ -12,9 +12,31 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-actions!(
-    utopia,
-    [
+macro_rules! catalog_actions {
+    ($($namespace:ident: [$($action:ident),* $(,)?]),* $(,)?) => {
+        $(actions!($namespace, [$($action),*]);)*
+
+        /// The action a catalog name names, so Quick jump can run a command through the same
+        /// dispatch path as its keystroke (QJ-5). `None` for a name the catalog does not know;
+        /// [`CATALOG`] and this match are kept in step by a test.
+        pub fn action_for(name: &str) -> Option<Box<dyn gpui::Action>> {
+            match name {
+                $($(stringify!($action) => Some(Box::new($action)),)*)*
+                _ => None,
+            }
+        }
+
+        fn named_binding(name: &str, keys: &str, context: Option<&str>) -> Option<KeyBinding> {
+            match name {
+                $($(stringify!($action) => Some(KeyBinding::new(keys, $action, context)),)*)*
+                _ => None,
+            }
+        }
+    };
+}
+
+catalog_actions!(
+    utopia: [
         Quit,
         QuickJump,
         GoDailyNotes,
@@ -29,12 +51,8 @@ actions!(
         OpenSettings,
         ShowShortcuts,
         UtopiaHelp,
-    ]
-);
-
-actions!(
-    editing,
-    [
+    ],
+    editing: [
         Newline,
         SoftBreak,
         InsertAbove,
@@ -103,12 +121,8 @@ actions!(
         ToggleTodo,
         AcceptCompletion,
         VimNormalMode,
-    ]
-);
-
-actions!(
-    utopia,
-    [
+    ],
+    utopia: [
         FullSearch,
         QuickCapture,
         ShowGraph,
@@ -119,7 +133,7 @@ actions!(
         FocusPaneRight,
         ToggleViewMode,
         ToggleVimMode,
-    ]
+    ],
 );
 
 pub const EDITOR_CONTEXT: &str = "BlockEditor";
@@ -945,108 +959,6 @@ pub fn doc(action: &str) -> Option<&'static ActionDoc> {
     CATALOG.iter().find(|d| d.action == action)
 }
 
-/// The action a catalog name names, so Quick jump can run a command through the same
-/// dispatch path as its keystroke (QJ-5). `None` for a name the catalog does not know;
-/// [`CATALOG`] and this match are kept in step by a test.
-pub fn action_for(name: &str) -> Option<Box<dyn gpui::Action>> {
-    let action: Box<dyn gpui::Action> = match name {
-        "GoDailyNotes" => Box::new(GoDailyNotes),
-        "GoToday" => Box::new(GoToday),
-        "GoYesterday" => Box::new(GoYesterday),
-        "PrevDay" => Box::new(PrevDay),
-        "NextDay" => Box::new(NextDay),
-        "QuickJump" => Box::new(QuickJump),
-        "FullSearch" => Box::new(FullSearch),
-        "ZoomIn" => Box::new(ZoomIn),
-        "ZoomOut" => Box::new(ZoomOut),
-        "Newline" => Box::new(Newline),
-        "InsertAbove" => Box::new(InsertAbove),
-        "SoftBreak" => Box::new(SoftBreak),
-        "Indent" => Box::new(Indent),
-        "Outdent" => Box::new(Outdent),
-        "MoveBlockUp" => Box::new(MoveBlockUp),
-        "MoveBlockDown" => Box::new(MoveBlockDown),
-        "ToggleCollapse" => Box::new(ToggleCollapse),
-        "ToggleCollapseAll" => Box::new(ToggleCollapseAll),
-        "ToggleTodo" => Box::new(ToggleTodo),
-        "DeleteBlock" => Box::new(DeleteBlock),
-        "CopyBlockRef" => Box::new(CopyBlockRef),
-        "Bold" => Box::new(Bold),
-        "Italic" => Box::new(Italic),
-        "Code" => Box::new(Code),
-        "Undo" => Box::new(Undo),
-        "Redo" => Box::new(Redo),
-        "Copy" => Box::new(Copy),
-        "Cut" => Box::new(Cut),
-        "Paste" => Box::new(Paste),
-        "SelectAll" => Box::new(SelectAll),
-        "Backspace" => Box::new(Backspace),
-        "Delete" => Box::new(Delete),
-        "Left" => Box::new(Left),
-        "Right" => Box::new(Right),
-        "Up" => Box::new(Up),
-        "Down" => Box::new(Down),
-        "SelectLeft" => Box::new(SelectLeft),
-        "SelectRight" => Box::new(SelectRight),
-        "SelectUp" => Box::new(SelectUp),
-        "SelectDown" => Box::new(SelectDown),
-        "WordLeft" => Box::new(WordLeft),
-        "WordRight" => Box::new(WordRight),
-        "SelectWordLeft" => Box::new(SelectWordLeft),
-        "SelectWordRight" => Box::new(SelectWordRight),
-        "LineStart" => Box::new(LineStart),
-        "LineEnd" => Box::new(LineEnd),
-        "SelectLineStart" => Box::new(SelectLineStart),
-        "SelectLineEnd" => Box::new(SelectLineEnd),
-        "SelectHome" => Box::new(SelectHome),
-        "SelectEnd" => Box::new(SelectEnd),
-        "DeleteWordBackward" => Box::new(DeleteWordBackward),
-        "DeleteWordForward" => Box::new(DeleteWordForward),
-        "DeleteToLineStart" => Box::new(DeleteToLineStart),
-        "ParagraphUp" => Box::new(ParagraphUp),
-        "ParagraphDown" => Box::new(ParagraphDown),
-        "SelectBlockStart" => Box::new(SelectBlockStart),
-        "SelectBlockEnd" => Box::new(SelectBlockEnd),
-        "BlockStart" => Box::new(BlockStart),
-        "BlockEnd" => Box::new(BlockEnd),
-        "EmacsStartOfLine" => Box::new(EmacsStartOfLine),
-        "EmacsEndOfLine" => Box::new(EmacsEndOfLine),
-        "EmacsBackChar" => Box::new(EmacsBackChar),
-        "EmacsForwardChar" => Box::new(EmacsForwardChar),
-        "EmacsPrevLine" => Box::new(EmacsPrevLine),
-        "EmacsNextLine" => Box::new(EmacsNextLine),
-        "EmacsKillLine" => Box::new(EmacsKillLine),
-        "EmacsYank" => Box::new(EmacsYank),
-        "EmacsDeleteChar" => Box::new(EmacsDeleteChar),
-        "EmacsBackspace" => Box::new(EmacsBackspace),
-        "EmacsTranspose" => Box::new(EmacsTranspose),
-        "EmacsOpenLine" => Box::new(EmacsOpenLine),
-        "Home" => Box::new(Home),
-        "End" => Box::new(End),
-        "Escape" => Box::new(Escape),
-        "VimNormalMode" => Box::new(VimNormalMode),
-        "AcceptCompletion" => Box::new(AcceptCompletion),
-        "ShowCharacterPalette" => Box::new(ShowCharacterPalette),
-        "ToggleLeftSidebar" => Box::new(ToggleLeftSidebar),
-        "ClosePane" => Box::new(ClosePane),
-        "FocusPaneLeft" => Box::new(FocusPaneLeft),
-        "FocusPaneRight" => Box::new(FocusPaneRight),
-        "ToggleViewMode" => Box::new(ToggleViewMode),
-        "ToggleVimMode" => Box::new(ToggleVimMode),
-        "ToggleRightSidebar" => Box::new(ToggleRightSidebar),
-        "ToggleReferences" => Box::new(ToggleReferences),
-        "ShowGraph" => Box::new(ShowGraph),
-        "GoTasks" => Box::new(GoTasks),
-        "QuickCapture" => Box::new(QuickCapture),
-        "OpenSettings" => Box::new(OpenSettings),
-        "ShowShortcuts" => Box::new(ShowShortcuts),
-        "UtopiaHelp" => Box::new(UtopiaHelp),
-        "Quit" => Box::new(Quit),
-        _ => return None,
-    };
-    Some(action)
-}
-
 /// The actions of one category, in catalog order.
 pub fn by_category(c: Category) -> impl Iterator<Item = &'static ActionDoc> {
     CATALOG.iter().filter(move |d| d.category == c)
@@ -1162,15 +1074,6 @@ fn key_name(key: &str) -> String {
     }
 }
 
-macro_rules! binding_for {
-    ($name:expr, $keys:expr, $ctx:expr, [$($action:ident),* $(,)?]) => {
-        match $name {
-            $(stringify!($action) => Some(KeyBinding::new($keys, $action, $ctx)),)*
-            _ => None,
-        }
-    };
-}
-
 /// Why `keys` cannot become a binding, if they cannot: the one validation [`binding`] applies,
 /// shared with [`Override::parse`] so the editor can say what is wrong instead of only that
 /// something is (rule 11).
@@ -1191,107 +1094,7 @@ pub fn binding(name: &str, keys: &str, context: Option<&str>) -> Option<KeyBindi
     if keys_problem(keys).is_some() {
         return None;
     }
-    let keys = keys.to_string();
-    let keys = keys.as_str();
-    binding_for!(
-        name,
-        keys,
-        context,
-        [
-            Quit,
-            QuickJump,
-            GoDailyNotes,
-            GoToday,
-            GoYesterday,
-            PrevDay,
-            NextDay,
-            ToggleRightSidebar,
-            ToggleReferences,
-            Undo,
-            Redo,
-            OpenSettings,
-            ShowShortcuts,
-            UtopiaHelp,
-            FullSearch,
-            QuickCapture,
-            ShowGraph,
-            GoTasks,
-            ToggleLeftSidebar,
-            ClosePane,
-            FocusPaneLeft,
-            FocusPaneRight,
-            ToggleViewMode,
-            ToggleVimMode,
-            ToggleTodo,
-            Newline,
-            SoftBreak,
-            InsertAbove,
-            Indent,
-            Outdent,
-            Backspace,
-            Delete,
-            Left,
-            Right,
-            Up,
-            Down,
-            SelectLeft,
-            SelectRight,
-            SelectUp,
-            SelectDown,
-            SelectAll,
-            Home,
-            End,
-            WordLeft,
-            WordRight,
-            SelectWordLeft,
-            SelectWordRight,
-            LineStart,
-            LineEnd,
-            SelectLineStart,
-            SelectLineEnd,
-            SelectHome,
-            SelectEnd,
-            DeleteWordBackward,
-            DeleteWordForward,
-            DeleteToLineStart,
-            ParagraphUp,
-            ParagraphDown,
-            SelectBlockStart,
-            SelectBlockEnd,
-            BlockStart,
-            BlockEnd,
-            EmacsStartOfLine,
-            EmacsEndOfLine,
-            EmacsBackChar,
-            EmacsForwardChar,
-            EmacsPrevLine,
-            EmacsNextLine,
-            EmacsKillLine,
-            EmacsYank,
-            EmacsDeleteChar,
-            EmacsBackspace,
-            EmacsTranspose,
-            EmacsOpenLine,
-            MoveBlockUp,
-            MoveBlockDown,
-            ToggleCollapse,
-            ToggleCollapseAll,
-            ZoomIn,
-            ZoomOut,
-            Bold,
-            Italic,
-            Code,
-            Copy,
-            Cut,
-            Paste,
-            CopyBlockRef,
-            DeleteBlock,
-            Escape,
-            VimNormalMode,
-            ShowCharacterPalette,
-            AcceptCompletion,
-        ]
-    )
+    named_binding(name, keys, context)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
