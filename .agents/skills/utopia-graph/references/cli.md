@@ -24,8 +24,8 @@ What is in the folder:
 - `graph.json`, the stable form: every page with `title`, `kind` (`page` or `daily`),
   `daily_date`, `aliases` and a `blocks` tree whose blocks have `id`, `text`, `kind`
   (`bullet`, `numbered`, `todo`, `heading`, `quote`, `code`), `checked` and `children`.
-- `graph.opml`, and `blobs/` when pages reference attachments (holding those whose bytes are on
-  this device).
+- `graph.opml`, and a subfolder with the attachments the pages reference (those whose bytes
+  are on this device).
 
 The three are written one after another, so an edit made meanwhile can be in one and not
 another. A page is often reached through links: search for `[[Title]]`, `#title` and its
