@@ -93,7 +93,7 @@ The same binary runs without a window, which is how scripts and agents work on a
 
 ```bash
 utopia doctor Notes.utopia               # check the §10.4 invariants
-utopia export Notes.utopia out/          # Markdown, graph.json and graph.opml
+utopia export Notes.utopia out/          # an Obsidian vault, graph.json and graph.opml
 utopia import-roam Notes.utopia roam.json
 utopia capture "a line for today's note"  # goes to the open app when it owns the graph
 utopia mcp --graph Notes.utopia          # MCP server on stdio for Claude Code, Claude Desktop, Codex

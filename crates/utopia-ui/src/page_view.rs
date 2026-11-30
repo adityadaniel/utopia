@@ -6315,86 +6315,7 @@ fn drag_handle(
     .into_any_element()
 }
 
-/// Language names a code block may announce on its first line (PG-5). A Roam/Markdown
-/// fence imports as `"rust\nfn main() { … }"` (see `docs/unslop-audit.md`), so a first line
-/// that is exactly one of these names is drawn as the card's label rather than as code.
-/// The list is closed: a single word that happens to be code (`return`, `fn`) stays code.
-const CODE_LANGUAGES: &[&str] = &[
-    "bash",
-    "c",
-    "c#",
-    "c++",
-    "clojure",
-    "cpp",
-    "cs",
-    "css",
-    "dart",
-    "diff",
-    "elixir",
-    "erlang",
-    "f#",
-    "go",
-    "golang",
-    "haskell",
-    "html",
-    "ini",
-    "java",
-    "javascript",
-    "js",
-    "json",
-    "jsx",
-    "julia",
-    "kotlin",
-    "lua",
-    "makefile",
-    "markdown",
-    "md",
-    "nim",
-    "nix",
-    "objc",
-    "objective-c",
-    "ocaml",
-    "perl",
-    "php",
-    "plaintext",
-    "py",
-    "python",
-    "r",
-    "ruby",
-    "rust",
-    "scala",
-    "sh",
-    "shell",
-    "sql",
-    "swift",
-    "tex",
-    "text",
-    "toml",
-    "ts",
-    "tsx",
-    "typescript",
-    "vb",
-    "xml",
-    "yaml",
-    "yml",
-    "zig",
-    "zsh",
-];
-
-/// `(language, the rest of the block, bytes skipped)` when a code block's first line names
-/// its language (PG-5). The block keeps its text; this only decides what is drawn.
-pub(crate) fn code_language(text: &str) -> Option<(String, &str, usize)> {
-    let (first, rest) = text.split_once('\n')?;
-    let word = first.trim();
-    if word.is_empty()
-        || word.len() > 16
-        || !CODE_LANGUAGES.iter().any(|l| l.eq_ignore_ascii_case(word))
-    {
-        return None;
-    }
-    let skip = first.len() + 1;
-    Some((word.to_string(), rest, skip))
-}
+pub(crate) use utopia_core::markdown::code_language;
 
 /// Uids of `{{embed: ((uid))}}` blocks, which always render expanded (P1 block embeds).
 fn embed_uids(text: &str) -> Vec<String> {
@@ -6817,7 +6738,7 @@ mod tests {
         ] {
             assert_eq!(code_language(text), None, "{text:?}");
         }
-        assert!(!CODE_LANGUAGES.is_empty());
+        assert!(!utopia_core::markdown::CODE_LANGUAGES.is_empty());
     }
 
     /// DESIGN.md §3.5: the label is the weekday alone, upper case (the Today pill says

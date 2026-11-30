@@ -4,6 +4,81 @@ use crate::tree::PageState;
 
 const INDENT: &str = "  ";
 
+pub const CODE_LANGUAGES: &[&str] = &[
+    "bash",
+    "c",
+    "c#",
+    "c++",
+    "clojure",
+    "cpp",
+    "cs",
+    "css",
+    "dart",
+    "diff",
+    "elixir",
+    "erlang",
+    "f#",
+    "go",
+    "golang",
+    "haskell",
+    "html",
+    "ini",
+    "java",
+    "javascript",
+    "js",
+    "json",
+    "jsx",
+    "julia",
+    "kotlin",
+    "lua",
+    "makefile",
+    "markdown",
+    "md",
+    "nim",
+    "nix",
+    "objc",
+    "objective-c",
+    "ocaml",
+    "perl",
+    "php",
+    "plaintext",
+    "py",
+    "python",
+    "r",
+    "ruby",
+    "rust",
+    "scala",
+    "sh",
+    "shell",
+    "sql",
+    "swift",
+    "tex",
+    "text",
+    "toml",
+    "ts",
+    "tsx",
+    "typescript",
+    "vb",
+    "xml",
+    "yaml",
+    "yml",
+    "zig",
+    "zsh",
+];
+
+pub fn code_language(text: &str) -> Option<(String, &str, usize)> {
+    let (first, rest) = text.split_once('\n')?;
+    let word = first.trim();
+    if word.is_empty()
+        || word.len() > 16
+        || !CODE_LANGUAGES.iter().any(|l| l.eq_ignore_ascii_case(word))
+    {
+        return None;
+    }
+    let skip = first.len() + 1;
+    Some((word.to_string(), rest, skip))
+}
+
 pub fn parse_outline(src: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut widths: Vec<usize> = Vec::new();
@@ -83,10 +158,6 @@ pub fn blocks_to_markdown(st: &PageState, roots: &[BlockId]) -> String {
 
 pub fn subtree_to_markdown(st: &PageState, id: &BlockId) -> String {
     blocks_to_markdown(st, std::slice::from_ref(id))
-}
-
-pub fn page_to_markdown(st: &PageState, title: &str) -> String {
-    format!("# {title}\n\n{}", blocks_to_markdown(st, &st.live_roots()))
 }
 
 fn xml_escape(s: &str) -> String {
@@ -187,6 +258,40 @@ mod tests {
         assert_eq!(
             parse_outline("  x\n    y\n  z"),
             vec![(0, "x".into()), (1, "y".into()), (0, "z".into())]
+        );
+    }
+
+    #[test]
+    fn ex_9_the_outline_format_is_unchanged() {
+        use crate::command::{BlockKind, Command, PageMeta};
+        let mut st = PageState::new("p".into(), PageMeta::default());
+        let rows: [(&str, Option<&str>, &str, BlockKind); 7] = [
+            ("a", None, "Plain [[Link]]", BlockKind::Bullet),
+            ("b", Some("a"), "two\nlines", BlockKind::Todo),
+            ("c", Some("a"), "Head", BlockKind::Heading(2)),
+            ("d", None, "said", BlockKind::Quote),
+            ("e", None, "rust\nfn x() {}", BlockKind::Code),
+            ("f", None, "first", BlockKind::Numbered),
+            ("g", Some("f"), "#tag", BlockKind::Bullet),
+        ];
+        let mut last: std::collections::HashMap<Option<&str>, &str> = Default::default();
+        for (id, parent, text, kind) in rows {
+            st.apply(
+                &Command::InsertBlock {
+                    id: id.into(),
+                    parent: parent.map(Into::into),
+                    after: last.get(&parent).map(|a| (*a).into()),
+                    text: text.into(),
+                    kind,
+                },
+                0,
+            )
+            .unwrap();
+            last.insert(parent, id);
+        }
+        assert_eq!(
+            blocks_to_markdown(&st, &st.live_roots()),
+            "- Plain [[Link]]\n  - [ ] two\n    lines\n  - ## Head\n- > said\n- rust\n  fn x() {}\n- first\n  - #tag\n"
         );
     }
 }

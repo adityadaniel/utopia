@@ -1133,10 +1133,7 @@ fn export_markdown_and_json() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(s.export_markdown(dir.path()).unwrap(), 2);
     let md = std::fs::read_to_string(dir.path().join("2026-11-02.md")).unwrap();
-    assert_eq!(
-        md,
-        "# November 2nd, 2026\n\n- Woke up thinking about [[Alpha]]\n  - nested\n"
-    );
+    assert_eq!(md, "Woke up thinking about [[Alpha]]\n- nested\n");
     let json = s.export_json_value().unwrap();
     let pages = json["pages"].as_array().unwrap();
     assert_eq!(pages.len(), 2);

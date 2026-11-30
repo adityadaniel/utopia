@@ -111,8 +111,8 @@ not know.
 Headless commands (`cargo run -p utopia-app -- <cmd>`, or the standalone `ut` from
 `cargo run -p utopia-cli -- <cmd>`; both go through `utopia_cli::dispatch`, so add a command
 there, never in one binary only): `doctor <file> [--rebuild]` checks
-the §10.4 invariants (exit 1 on problems); `export <file> <dir>` writes Markdown (attachments in
-`blobs/`), `graph.json` and `graph.opml`; `import-roam <file> <roam.json>` imports a Roam export;
+the §10.4 invariants (exit 1 on problems); `export <file> <dir>` writes an Obsidian vault (one Markdown document per page,
+attachments in `attachments/`, PRD Appendix B.1, ADR 0016), `graph.json` and `graph.opml`; `import-roam <file> <roam.json>` imports a Roam export;
 `capture <text…>` appends to today's note (when another process owns the graph and runs the
 API, it sends the text to that owner instead, see below); `encrypt` / `decrypt <file>` switch encryption at rest
 (`UTOPIA_DB_PASSPHRASE`, `UTOPIA_DB_NEW_PASSPHRASE`, keychain service `utopia-db`, or a
@@ -450,7 +450,7 @@ Implemented:
   column of readable width (760 px). Outliner, backlinks (linked references, "Scheduled for this
   day"), reference nodes (page/block refs, transclusion, inspector, unresolved intents),
   tags-as-pages, date links, rename/merge, right sidebar, local persistence, undo/redo, quick
-  jump, Markdown/JSON export, rolling backups. Relative date links: `[[tomorrow]]`,
+  jump, Markdown export as an Obsidian vault (PRD Appendix B.1) and JSON export, rolling backups. Relative date links: `[[tomorrow]]`,
   `[[next sunday]]`, `[[2 weeks ago]]` (`utopia_core::date::relative_date`) are offered in `[[`
   autocomplete and rewritten to the day's title when the block commits; the resolver never sees
   them (their meaning changes daily, §10.3.1) and a real page with that title wins. The left
@@ -558,6 +558,12 @@ Known limits (pick these up deliberately, don't paper over them):
   links sent with `open` and AppleScript `open location` against a scratch graph, then the bundle
   was unregistered (`lsregister -u`). A link brings the window to the front, so anything typed
   meanwhile lands in the focused block.
+- Markdown export (ADR 0016) was checked with a CommonMark renderer and a link walk over the
+  exported folder, not in Obsidian itself: `^id` on a heading, `* [ ]` tasks (used only where
+  a top-level to-do would otherwise join the list above it) and `#page=N` on a PDF wikilink
+  rest on Obsidian's documented syntax. Queries keep their Utopia text, a PDF highlight is a
+  link to its page (the rectangles stay in `graph.json`), and `#tag` is an Obsidian tag, not a
+  backlink to `tag.md`.
 - Plugins run in an interpreter (wasmi): fine for commands, slow for heavy computation.
 - Query `{attr: …}` matches the attribute block itself, not the page or parent that owns it.
 - LAN direct uses the HTTP relay protocol over TCP, not QUIC as sketched in §12.7.4.

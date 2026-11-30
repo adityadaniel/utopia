@@ -865,6 +865,120 @@ fn insert_tree_after(
     Ok(ids)
 }
 
+fn seed_export_graph(path: &Path) -> Result<()> {
+    use BlockKind::{Bullet, Code, Heading, Numbered, Quote, Todo};
+    let mut s = Store::open(path)?;
+    let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).context("a day in November 2026");
+    let fmt = s.date_format().clone();
+
+    let ana = s.create_page("Ana Lovelace")?;
+    let ana_ids = insert_tree(
+        &mut s,
+        &ana,
+        &[
+            (0, Bullet, "role:: reviewer on [[the board]]"),
+            (0, Bullet, "Prefers a written summary before a call"),
+        ],
+    )?;
+    let summary = ana_ids[1].clone();
+
+    let cat = s.add_blob("cat.png", b"\x89PNG\r\n\x1a\nmeow")?;
+    let paper = s.add_blob("paper.pdf", b"%PDF-1.4\n%mock\n")?;
+    let notes = s.add_blob("meeting notes.txt", b"plain notes")?;
+    let cat_md = utopia_core::attach::markup(&cat.name, &cat.hash, &cat.mime);
+    let notes_md = utopia_core::attach::markup(&notes.name, &notes.hash, &notes.mime);
+    let pdf_md = format!("{{{{pdf: blob:{}}}}}", paper.hash);
+    let highlight = utopia_core::attach::highlight_markup(&paper.hash, 2, &[[0.1, 0.2, 0.5, 0.05]]);
+    let quoted = format!("Merges commute {highlight}");
+    let summary_ref = format!("As (({summary})) says");
+    let summary_embed = format!("{{{{embed: (({summary}))}}}}");
+
+    let atlas = s.create_page("Atlas Launch")?;
+    insert_tree(
+        &mut s,
+        &atlas,
+        &[
+            (0, Bullet, "status:: in progress"),
+            (0, Bullet, "owner:: [[Ana Lovelace]]"),
+            (0, Heading(2), "Scope"),
+            (1, Bullet, "A beta for twenty testers, invited by hand"),
+            (2, Bullet, "Keep the import path unchanged"),
+            (1, Todo, "Draft the release notes"),
+            (0, Heading(2), "Risks"),
+            (1, Quote, "Ship the small thing that works."),
+            (0, Bullet, "Open questions for the beta"),
+            (1, Bullet, "Do we invite by hand or by form?"),
+            (1, Todo, "Ask [[ana lovelace]] about the form"),
+            (0, Todo, "Book the room"),
+            (0, Numbered, "Freeze the scope"),
+            (0, Numbered, "Cut the beta"),
+            (
+                0,
+                Code,
+                "rust\nfn main() {\n    println!(\"[[not a link]]\");\n}",
+            ),
+            (
+                0,
+                Bullet,
+                "A block on two lines\n- whose second line looks like a list",
+            ),
+            (0, Bullet, "Highlights ^^matter^^, **bold** and _italic_"),
+            (0, Bullet, "#beta #2026 #[[Multi Word]] #[[atlas]]"),
+            (0, Bullet, "{{query: {and: [[Atlas Launch]] [[Reading]]}}}"),
+            (0, Bullet, summary_ref.as_str()),
+            (0, Bullet, summary_embed.as_str()),
+        ],
+    )?;
+    s.add_alias(&atlas, "the board")?;
+    s.create_page("beta")?;
+    s.create_page("Multi Word")?;
+
+    let qa1 = s.create_page("Q&A?")?;
+    insert_tree(&mut s, &qa1, &[(0, Bullet, "Questions, sanitized to Q&A-")])?;
+    let qa2 = s.create_page("Q&A*")?;
+    insert_tree(&mut s, &qa2, &[(0, Bullet, "The same file name, so (2)")])?;
+
+    let reading = s.create_page("Reading")?;
+    insert_tree(
+        &mut s,
+        &reading,
+        &[
+            (0, Bullet, "See [[Q&A?]] and [[Q&A*]], and [[Someday]]"),
+            (0, Bullet, pdf_md.as_str()),
+            (1, Quote, quoted.as_str()),
+            (0, Bullet, cat_md.as_str()),
+            (0, Bullet, notes_md.as_str()),
+        ],
+    )?;
+
+    let earlier = s.ensure_daily_page(day(28)?)?;
+    insert_tree(
+        &mut s,
+        &earlier,
+        &[(0, Bullet, "Sketched the [[Atlas Launch]] scope")],
+    )?;
+    let earlier_link = format!("Follow-up from [[{}]]", fmt.format(day(28)?));
+    let later_link = format!(
+        "Plan the demo for [[{}]]",
+        fmt.format(day(30)? + chrono::Duration::days(11))
+    );
+    let today = s.ensure_daily_page(day(30)?)?;
+    insert_tree(
+        &mut s,
+        &today,
+        &[
+            (0, Bullet, "Met [[Ana Lovelace]] about [[Atlas Launch]]"),
+            (1, Bullet, "She wants the beta in testers' hands this month"),
+            (1, Todo, "Send her the migration notes"),
+            (0, Bullet, earlier_link.as_str()),
+            (0, Bullet, later_link.as_str()),
+        ],
+    )?;
+    s.sync_index()?;
+    println!("seeded {}", path.display());
+    Ok(())
+}
+
 fn seed_phone_graph(path: &Path) -> Result<()> {
     use BlockKind::{Bullet, Quote, Todo};
     let mut s = Store::open(path)?;
@@ -1802,6 +1916,7 @@ fn main() -> Result<()> {
             seed_page_view(Path::new(args.get(1).context("graph path to seed")?))
         }
         Some("seed-daily") => seed_daily_feed(Path::new(args.get(1).context("graph path")?)),
+        Some("seed-export") => seed_export_graph(Path::new(args.get(1).context("graph path")?)),
         Some("seed-tasks") => seed_tasks_graph(Path::new(args.get(1).context("graph path")?)),
         Some("seed-phone") => seed_phone_graph(Path::new(args.get(1).context("graph path")?)),
         Some("seed-panes") => seed_panes_graph(
@@ -1811,6 +1926,7 @@ fn main() -> Result<()> {
         _ => {
             println!(
                 "usage: cargo run -p xtask --release -- bench [--ui]\n       cargo run -p xtask -- comments [--update|--list|--strip <path…>|--total]   (comment ratchet, ADR 0001)\n       cargo run -p xtask -- bundle [--debug]   (target/Utopia.app, registers utopia://)\n       cargo run -p xtask -- mobile [--ios]     (Swift bindings, checks, iOS shell)\n       cargo run -p xtask -- help-shots         (regenerate Settings -> Help screenshots)\n       cargo run -p xtask -- readme-shots       (regenerate docs/images for the README)\n       cargo run -p xtask -- seed-refs <graph>  (demo graph for the reference screenshots)\n       cargo run -p xtask -- seed-daily <graph>  (a scratch graph for the Daily Notes shots)\n       cargo run -p xtask -- seed-tasks <graph>  (the help graph plus dated to-dos, Tasks shots)
+       cargo run -p xtask -- seed-export <graph>  (every case the Markdown export maps)
        cargo run -p xtask -- seed-phone <graph>  (the scratch graph for the iPhone app)\n       cargo run -p xtask -- seed-page-view <file.utopia>   (scratch graph for page-view shots)\n       cargo run -p xtask -- seed-panes <graph> [depth]  (stacked panes shots, SP-8)\n       cargo run -p xtask --release -- profile-merge   (loop for sampling with `sample`)"
             );
             Ok(())
