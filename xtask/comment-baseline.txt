@@ -1,6 +1,6 @@
 # Comment ratchet: comment lines each file may still hold (docs/adr/0001-no-code-comments.md).
 # A count may only go down. Regenerate with `cargo run -p xtask -- comments --update`.
-# total 10660
+# total 10655
 34 crates/utopia-api/src/access.rs
 25 crates/utopia-api/src/client.rs
 301 crates/utopia-api/src/lib.rs
@@ -44,7 +44,7 @@
 260 crates/utopia-store/src/lib.rs
 41 crates/utopia-store/src/owner.rs
 12 crates/utopia-store/src/pagegraph.rs
-242 crates/utopia-store/src/pages.rs
+241 crates/utopia-store/src/pages.rs
 50 crates/utopia-store/src/project.rs
 136 crates/utopia-store/src/query.rs
 62 crates/utopia-store/src/schema.rs
@@ -93,9 +93,9 @@
 107 crates/utopia-ui/src/field.rs
 7 crates/utopia-ui/src/field/caret_motion.rs
 38 crates/utopia-ui/src/fonts.rs
-73 crates/utopia-ui/src/graph_view.rs
+72 crates/utopia-ui/src/graph_view.rs
 26 crates/utopia-ui/src/help.rs
-31 crates/utopia-ui/src/icons.rs
+29 crates/utopia-ui/src/icons.rs
 19 crates/utopia-ui/src/kill.rs
 1 crates/utopia-ui/src/lib.rs
 50 crates/utopia-ui/src/line_input.rs
@@ -113,7 +113,7 @@
 16 crates/utopia-ui/src/sync_setup.rs
 29 crates/utopia-ui/src/syntax.rs
 30 crates/utopia-ui/src/tasks_view.rs
-272 crates/utopia-ui/src/theme.rs
+271 crates/utopia-ui/src/theme.rs
 547 crates/utopia-ui/src/workspace.rs
 28 crates/utopia-ui/tests/glyph_bounds.rs
 385 crates/utopia-ui/tests/layout.rs
