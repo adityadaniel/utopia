@@ -111,8 +111,10 @@ that the code does not show and that are easy to undo by mistake.
   the bar caret's `Blink`, which still does not run in Normal or Visual: the hold restarts
   from a keystroke interceptor, so a count or an operator that moves nothing holds it too, and
   it rests solid after `VIM_CURSOR_BLINKS` cycles because each ramp frame redraws the window.
-  `VIM_CURSOR_MIN_WIDTH` keeps it visible where there is no cell to fill: a line break, or
-  the space that ends a wrapped row. An empty block's cell is the placeholder's first letter,
+  `VIM_CURSOR_MIN_WIDTH` applies only where nothing follows the cursor on its row: a line
+  break, the end of the text, or the space that ends a wrapped row. Anywhere else the cell is
+  the grapheme's advance exactly, because an opaque cell wider than a narrow letter would hide
+  the start of the next one, which is not redrawn. An empty block's cell is the placeholder's first letter,
   and a grapheme that starts a wrapped row takes its cell on that row.
 - A count of `j` or `k` first walks the wrapped lines inside the block, then the host moves
   the rest as whole blocks. An upward count clamps at the first body row when there is no

@@ -4904,3 +4904,128 @@ fn vim_block_cursor_redraws_its_letter_with_smooth_caret_on(cx: &mut TestAppCont
         "a Vim motion lands at once, so the cell is settled on its letter"
     );
 }
+
+#[gpui::test]
+fn vim_block_cursor_on_a_narrow_letter_or_a_space_ends_where_the_next_grapheme_starts(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = vim_block_setup(cx, "will it");
+    let mut cells = Vec::new();
+    for _ in 0..6 {
+        cx.simulate_keystrokes("l");
+        cx.run_until_parked();
+        cells.push(cursor_cell(&ws, cx).bounds);
+    }
+    for (name, pair) in [
+        ("i then l", &cells[0..2]),
+        ("l then l", &cells[1..3]),
+        ("the space then i", &cells[3..5]),
+    ] {
+        let (a, b) = (pair[0], pair[1]);
+        assert!(
+            a.origin.x + a.size.width <= b.origin.x + px(0.5),
+            "{name}: the cell must not reach into the next grapheme: {a:?} {b:?}"
+        );
+        assert!(
+            (a.origin.x + a.size.width - b.origin.x).abs() < px(0.5),
+            "{name}: the cell is exactly its grapheme's advance: {a:?} {b:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn vim_block_cursor_stops_blinking_while_its_row_is_scrolled_out_of_view(cx: &mut TestAppContext) {
+    use utopia_ui::field::{Fade, Wake, BLINK_INTERVAL};
+    use utopia_ui::motion::{set_reduce_motion, ReduceMotion};
+    cx.update(|cx| {
+        cx.set_global(Theme::light());
+        install_keymap(cx, None);
+        utopia_ui::appearance::set_vim(cx, true, std::path::Path::new("")).unwrap();
+        set_reduce_motion(cx, ReduceMotion::Off);
+    });
+    let mut store = Store::open_in_memory().unwrap();
+    store.set_today(Some(today()));
+    let (p, b) = store.open_daily(today()).unwrap();
+    store
+        .set_block_text(&p, &b, "the edited row", None, None)
+        .unwrap();
+    store.commit_block(&p, &b).unwrap();
+    for i in 0..80 {
+        let plan = outline::append_block(store.page_state(&p).unwrap(), None);
+        let id = store.execute_plan(&p, plan, None).unwrap().unwrap().block;
+        store
+            .set_block_text(&p, &id, &format!("row {i}"), None, None)
+            .unwrap();
+        store.commit_block(&p, &id).unwrap();
+    }
+    store.sync_index().unwrap();
+    let app = cx.new(|_| AppState::new(store));
+    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(app, window, cx));
+    cx.simulate_resize(size(px(W), px(H)));
+    ws.update_in(cx, |w, window, cx| w.open_launch_page(window, cx));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let fade = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| w.editor().read(cx).block_cursor_fade())
+    };
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    assert_eq!(
+        fade(&ws, cx).map(|f| f.wake),
+        Some(Wake::After(BLINK_INTERVAL)),
+        "in view: the hold runs"
+    );
+    scroll_main(cx, -6000.);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(
+        fade(&ws, cx),
+        Some(Fade::SOLID),
+        "scrolled out of view: solid, no timer and no frames"
+    );
+    scroll_main(cx, 6000.);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(
+        fade(&ws, cx).map(|f| f.wake),
+        Some(Wake::After(BLINK_INTERVAL)),
+        "back in view: a new hold starts"
+    );
+}
+
+#[gpui::test]
+fn vim_block_cursor_stops_blinking_when_its_row_leaves_view_in_a_tall_block(
+    cx: &mut TestAppContext,
+) {
+    use utopia_ui::field::{Fade, Wake, BLINK_INTERVAL};
+    use utopia_ui::motion::{set_reduce_motion, ReduceMotion};
+    let tall = "words that wrap ".repeat(400);
+    let (ws, cx) = vim_block_setup(cx, tall.trim_end());
+    cx.update(|window, cx| {
+        set_reduce_motion(cx, ReduceMotion::Off);
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    let fade = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| w.editor().read(cx).block_cursor_fade())
+    };
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    assert_eq!(
+        fade(&ws, cx).map(|f| f.wake),
+        Some(Wake::After(BLINK_INTERVAL))
+    );
+    scroll_main(cx, -600.);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let cell = cursor_cell(&ws, cx).bounds;
+    assert!(
+        cell.origin.y + cell.size.height < px(0.),
+        "the cursor's row is above the window: {cell:?}"
+    );
+    assert_eq!(
+        fade(&ws, cx),
+        Some(Fade::SOLID),
+        "the block still shows its later rows, but the cursor's row is out of view"
+    );
+}

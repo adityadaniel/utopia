@@ -816,6 +816,23 @@ fn starts_wrapped_row(layout: &TextLayout, text: &str, ix: usize) -> bool {
     })
 }
 
+fn row_continues(layout: &TextLayout, shown: &str, ix: usize, next: usize) -> bool {
+    next > ix
+        && next < shown.len()
+        && !shown[ix..next].contains('\n')
+        && !shown[next..].starts_with('\n')
+        && !starts_wrapped_row(layout, shown, next)
+}
+
+fn cell_width(advance: Pixels, row_continues: bool) -> (Pixels, bool) {
+    let min = px(VIM_CURSOR_MIN_WIDTH);
+    match (row_continues, advance > px(0.)) {
+        (true, true) => (advance, false),
+        (true, false) => (min, true),
+        (false, _) => (advance.max(min), false),
+    }
+}
+
 struct CellSpec<'a> {
     at: Point<Pixels>,
     ix: usize,
@@ -842,14 +859,14 @@ fn block_cursor(spec: CellSpec, line_height: Pixels, th: &Theme) -> BlockCell {
         at
     };
     let end = (next > ix).then(|| pos(next)).flatten();
-    let width = match end {
+    let advance = match end {
         Some(e) if (e.y - at.y).abs() < px(1.) => (e.x - at.x).max(px(0.)),
         _ => px(0.),
-    }
-    .max(px(VIM_CURSOR_MIN_WIDTH));
+    };
+    let (width, no_cell) = cell_width(advance, row_continues(layout, shown, ix, next));
     let bounds = Bounds::new(at, size(width, line_height));
     let blank = shown[ix..next].chars().all(char::is_whitespace);
-    let glyphs = if !settled {
+    let glyphs = if !settled || no_cell {
         CellGlyphs::Unshaped
     } else if blank {
         CellGlyphs::Redraw(Vec::new())
@@ -869,18 +886,26 @@ fn block_cursor(spec: CellSpec, line_height: Pixels, th: &Theme) -> BlockCell {
     }
 }
 
-fn blink_block_cursor<V: FieldHost>(
-    view: &Entity<V>,
+struct CellFrame {
     live: bool,
+    focused: bool,
+    line_height: Pixels,
+}
+
+fn block_cell<V: FieldHost>(
+    view: &Entity<V>,
+    spec: CellSpec,
+    frame: CellFrame,
     window: &mut Window,
     cx: &mut App,
-) -> f32 {
+) -> BlockCell {
     let now = cx.background_executor().now();
+    let th = theme(cx).clone();
     view.update(cx, |v, cx| {
         let fade = v
             .field_mut()
             .cursor_blink
-            .sample(now, live, || crate::motion::reduce_motion(cx));
+            .sample(now, frame.live, || crate::motion::reduce_motion(cx));
         match fade.wake {
             Wake::NextFrame => window.request_animation_frame(),
             Wake::After(wait) => {
@@ -900,7 +925,16 @@ fn blink_block_cursor<V: FieldHost>(
             }
             Wake::Never => {}
         }
-        fade.opacity
+        let cell = block_cursor(
+            CellSpec {
+                opacity: fade.opacity,
+                ..spec
+            },
+            frame.line_height,
+            &th,
+        );
+        v.field_mut().cursor_cell = Some(cell.cell).filter(|_| frame.focused);
+        cell
     })
 }
 
@@ -1005,17 +1039,36 @@ impl<V: FieldHost> Element for FieldElement<V> {
                 caret
             }
         });
-        let (blinks, live) = {
-            let host = self.view.read(cx);
-            let focused = host.focus_handle_ref().is_focused(window);
-            let block = caret.is_some() && host.caret_shape(cx) == CaretShape::Block;
-            let visible = window.content_mask().bounds.intersects(&bounds);
-            (block, focused && visible && window.is_window_active())
-        };
-        let blink = if blinks {
-            blink_block_cursor(&self.view, live, window, cx)
-        } else {
-            1.
+        let host = self.view.read(cx);
+        let focused = host.focus_handle_ref().is_focused(window);
+        let block_at = caret.filter(|_| host.caret_shape(cx) == CaretShape::Block);
+        let block = match block_at {
+            Some(at) => {
+                let row = Bounds::new(point(bounds.left(), at.y), size(bounds.size.width, lh * 2.));
+                let visible = window.content_mask().bounds.intersects(&row);
+                let frame = CellFrame {
+                    live: focused && visible && window.is_window_active(),
+                    focused,
+                    line_height: lh,
+                };
+                let real = self.shown == host.field().text;
+                let spec = CellSpec {
+                    at,
+                    ix: if real { host.field().cursor() } else { 0 },
+                    opacity: 1.,
+                    shown: &self.shown,
+                    layout: &layout,
+                };
+                Some(block_cell(&self.view, spec, frame, window, cx))
+            }
+            None => {
+                let f = host.field();
+                if f.cursor_cell.is_some() || f.cursor_blink.painted().is_some() {
+                    self.view
+                        .update(cx, |v, _| v.field_mut().clear_cursor_blink());
+                }
+                None
+            }
         };
         let th = theme(cx).clone();
         let f = self.view.read(cx).field();
@@ -1057,26 +1110,10 @@ impl<V: FieldHost> Element for FieldElement<V> {
             }
         }
         let shape = self.view.read(cx).caret_shape(cx);
-        let block = match (shape, caret) {
-            (CaretShape::Block, Some(at)) => {
-                let spec = CellSpec {
-                    at,
-                    ix: if real { f.cursor() } else { 0 },
-                    opacity: blink,
-                    shown: &self.shown,
-                    layout: &layout,
-                };
-                Some(block_cursor(spec, lh, &th))
-            }
-            _ => None,
-        };
         let cursor = match shape {
             CaretShape::Bar => caret.map(|p| fill(Bounds::new(p, size(px(2.), lh)), th.link)),
             CaretShape::Block => None,
         };
-        let cell = block.as_ref().map(|b| b.cell);
-        self.view
-            .update(cx, |v, _| v.field_mut().cursor_cell = cell);
         Paint {
             selection,
             block,
@@ -1157,6 +1194,33 @@ mod tests {
         f.replace(f.sel.clone(), "bye");
         assert_eq!(f.text, "bye world");
         assert_eq!(f.cursor(), 3);
+    }
+
+    #[test]
+    fn a_cell_followed_on_its_row_is_exactly_its_grapheme_advance() {
+        let min = px(VIM_CURSOR_MIN_WIDTH);
+        assert_eq!(
+            cell_width(px(4.2), true),
+            (px(4.2), false),
+            "an i before an l"
+        );
+        assert_eq!(cell_width(px(4.4), true), (px(4.4), false), "a word space");
+        assert_eq!(cell_width(px(9.6), true), (px(9.6), false), "a wide letter");
+        assert_eq!(
+            cell_width(px(0.), true),
+            (min, true),
+            "no advance but a neighbour: the minimum, drawn as the under-text fallback"
+        );
+        assert_eq!(
+            cell_width(px(0.), false),
+            (min, false),
+            "a line break, the end"
+        );
+        assert_eq!(
+            cell_width(px(4.4), false),
+            (min, false),
+            "the space that ends a wrapped row"
+        );
     }
 
     #[test]
