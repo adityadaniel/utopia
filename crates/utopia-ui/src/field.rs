@@ -880,7 +880,7 @@ fn blink_block_cursor<V: FieldHost>(
         let fade = v
             .field_mut()
             .cursor_blink
-            .sample(now, live, crate::motion::reduce_motion);
+            .sample(now, live, || crate::motion::reduce_motion(cx));
         match fade.wake {
             Wake::NextFrame => window.request_animation_frame(),
             Wake::After(wait) => {
@@ -991,11 +991,10 @@ impl<V: FieldHost> Element for FieldElement<V> {
                 let motion = f
                     .caret_motion
                     .get_or_insert_with(|| CaretMotion::new(target));
-                let (position, moving) = motion.update(
-                    target,
-                    cx.background_executor().now(),
-                    crate::motion::reduce_motion,
-                );
+                let (position, moving) =
+                    motion.update(target, cx.background_executor().now(), || {
+                        crate::motion::reduce_motion(cx)
+                    });
                 if !moving {
                     return Some(laid_out);
                 }

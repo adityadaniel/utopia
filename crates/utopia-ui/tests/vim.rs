@@ -12,6 +12,7 @@ use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::editor::BlockEditor;
 use utopia_ui::field::{Fade, Wake};
+use utopia_ui::motion::{set_reduce_motion, ReduceMotion};
 use utopia_ui::theme::Theme;
 use utopia_ui::vim::{Mode, Register, Resume};
 use utopia_ui::workspace::Workspace;
@@ -2855,7 +2856,10 @@ fn vm_block_cursor_holds_solid_after_a_key_then_fades_and_rests_when_inactive(
     let (_app, ws, cx) = setup_seeded(cx, true, |s| {
         seed_roots(s, &["alpha beta"]);
     });
-    cx.update(|window, _| window.activate_window());
+    cx.update(|window, cx| {
+        set_reduce_motion(cx, ReduceMotion::Off);
+        window.activate_window();
+    });
     cx.run_until_parked();
     assert!(cx.update(|window, _| window.is_window_active()));
     assert_eq!(mode(&ws, cx), Mode::Normal);
@@ -2916,7 +2920,10 @@ fn vm_block_cursor_hold_ends_by_its_own_timer_without_a_forced_repaint(cx: &mut 
     let (_app, ws, cx) = setup_seeded(cx, true, |s| {
         seed_roots(s, &["alpha beta"]);
     });
-    cx.update(|window, _| window.activate_window());
+    cx.update(|window, cx| {
+        set_reduce_motion(cx, ReduceMotion::Off);
+        window.activate_window();
+    });
     cx.run_until_parked();
     cx.simulate_keystrokes("l");
     cx.run_until_parked();
@@ -2942,5 +2949,53 @@ fn vm_block_cursor_hold_ends_by_its_own_timer_without_a_forced_repaint(cx: &mut 
             wake: Wake::NextFrame
         }),
         "the timer drew a frame at the end of the hold, which starts the ramp"
+    );
+}
+
+#[gpui::test]
+fn vm_block_cursor_under_reduce_motion_snaps_on_timers_and_asks_for_no_frames(
+    cx: &mut TestAppContext,
+) {
+    use utopia_ui::field::BLINK_INTERVAL;
+    use utopia_ui::theme::{VIM_CURSOR_FADE, VIM_CURSOR_HIDDEN};
+    let (_app, ws, cx) = setup_seeded(cx, true, |s| {
+        seed_roots(s, &["alpha beta"]);
+    });
+    cx.update(|window, cx| {
+        set_reduce_motion(cx, ReduceMotion::On);
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    let held = |opacity: f32, wait| {
+        Some(Fade {
+            opacity,
+            wake: Wake::After(wait),
+        })
+    };
+    assert_eq!(cursor_fade(&ws, cx), held(1., BLINK_INTERVAL), "the hold");
+    cx.executor().advance_clock(BLINK_INTERVAL);
+    cx.run_until_parked();
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        held(1., VIM_CURSOR_FADE / 2),
+        "still solid where the fade would start; the next wake is the snap off"
+    );
+    cx.executor().advance_clock(VIM_CURSOR_FADE / 2);
+    cx.run_until_parked();
+    let gone = VIM_CURSOR_FADE / 2 + VIM_CURSOR_HIDDEN + VIM_CURSOR_FADE / 2;
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        held(0., gone),
+        "off at once at the ramp's midpoint"
+    );
+    cx.executor().advance_clock(gone);
+    cx.run_until_parked();
+    let period = VIM_CURSOR_FADE * 2 + VIM_CURSOR_HIDDEN + utopia_ui::theme::VIM_CURSOR_SOLID;
+    assert_eq!(
+        cursor_fade(&ws, cx),
+        held(1., period - VIM_CURSOR_FADE / 2 - gone),
+        "on at once at the next midpoint, by timer, with no animation frame asked for"
     );
 }
