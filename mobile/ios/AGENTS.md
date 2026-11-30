@@ -54,6 +54,12 @@ make clean                # remove the project, Generated/ and target/xcode
   library for the platform and configuration Xcode builds for, into
   `target/xcode/<platform>-<configuration>/`. Debug builds of the iOS library have no Rust
   debug info (disk); Release builds it with `--release`.
+- Xcode runs that phase only when one of its inputs changed. The script writes
+  `target/xcode/<platform>-<configuration>/build-core.d`, a dependency file with every Rust
+  source of the core, the manifests of its crates and `Cargo.lock` (`discoveredDependencyFile`
+  in `project.yml`). A Swift-only build does not start cargo. A change to a crate that the core
+  does not use (`utopia-ui`, `utopia-app`) does not run it either. `make clean` deletes the file,
+  and the next build runs the phase again.
 - The script runs cargo in a clean environment (`env -i`), because Xcode's `SDKROOT` breaks
   the build scripts that cargo runs on the Mac.
 - Signing is automatic with team `9H8AZ8D28D` and bundle id `app.utopia.mobile`.

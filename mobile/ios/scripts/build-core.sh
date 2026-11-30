@@ -7,6 +7,7 @@
 #   mobile/ios/Generated/utopia_ffi.swift            the Swift bindings (compiled into the app)
 #   mobile/ios/Generated/include/                    the C header and module.modulemap
 #   target/xcode/<platform>-<configuration>/libutopia_ffi.a   the library the app links
+#   target/xcode/<platform>-<configuration>/build-core.d      the inputs of this phase, for Xcode
 set -euo pipefail
 
 IOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -65,3 +66,26 @@ fi
 OUT="$ROOT/target/xcode/$PLATFORM-$CONFIG"
 mkdir -p "$OUT"
 sync_file "$BUILT" "$OUT/libutopia_ffi.a"
+
+# 3. The dependency file of the phase (`discoveredDependencyFile` in project.yml). It names
+#    every Rust source that cargo compiled into the library and the bindings, and the
+#    manifests of their crates, so Xcode skips this phase until one of them changes.
+perl -e '
+    my ($root, $target, @dep_info) = @ARGV;
+    ($root, $target) = map { s/ /\\ /gr } $root, $target;
+    my %inputs = ("$root/Cargo.toml" => 1, "$root/Cargo.lock" => 1);
+    for my $file (@dep_info) {
+        open my $fh, "<", $file or die "build-core.sh: cannot read $file: $!\n";
+        while (my $line = <$fh>) {
+            chomp $line;
+            $line =~ s/^.*?(?<!\\):\s*// or next;
+            for my $path (grep { length } split /(?<!\\)\s+/, $line) {
+                $inputs{$path} = 1;
+                $inputs{"$1/Cargo.toml"} = 1 if $path =~ m{^(\Q$root\E/crates/[^/]+)/};
+            }
+        }
+    }
+    print "$target: ", join(" \\\n  ", sort keys %inputs), "\n";
+' "$ROOT" "$OUT/libutopia_ffi.a" "$ROOT/target/debug/libutopia_ffi.d" "${BUILT%.a}.d" \
+    > "$OUT/build-core.d.tmp"
+mv "$OUT/build-core.d.tmp" "$OUT/build-core.d"
