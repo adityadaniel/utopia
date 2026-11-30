@@ -46,16 +46,25 @@ export from the snapshot.
      previous block's children. That run uses `*` (`* [ ]`) or `1)` instead, which starts
      a new list. Obsidian's documented task syntax and its Tasks plugin accept any bullet
      marker, so `* [ ]` should still be a task; this is not verified in Obsidian (below).
-   - Each line of a block's text loses its leading and trailing spaces and tabs, and blank
-     lines at the start and end of a block are dropped. Leading spaces mean nothing in
+   - A carriage return (`\r\n` or a lone `\r`, which an API write, an import or a synced
+     edit can carry) is a line break, as CommonMark reads it. Each line of a block's text
+     loses its leading and trailing spaces and tabs, and blank lines at the start and end
+     of a block are dropped. Leading spaces mean nothing in
      Utopia's rendering, but in Markdown they nest a paragraph into the list above it or
      make an indented code block.
    - A line that would then start a Markdown construct gets a backslash before its
      marker, so a block's text never changes the document's structure. The constructs
      are: `# `, `> `, `- `, `* `, `+ `, `1. `, `1) `, a thematic break, a `===` or `-`
-     underline, a fence, a link reference or footnote definition (`[1]:`, `[^1]:`), an
-     HTML block start (`<` followed by a letter, `/`, `!` or `?`), and a table delimiter
-     row (`--- | ---`). A heading that ends in ` #` keeps it (`## Issue \#`), since a
+     underline, a fence, a link reference or footnote definition (`[1]:`, `[^1]:`, and a
+     label opened on one line and closed with `]:` on a later one), an HTML block start
+     as CommonMark defines it, and a table delimiter row (`--- | ---`). The HTML starts
+     are `<!--`, `<?`, `<!` and a letter, `<![CDATA[`, `<pre`, `<script`, `<style` or
+     `<textarea`, a block-level tag (`<details>`, `</div>`, …), and a line holding only
+     one tag. An autolink (`<https://…>`, `<a@b.co>`) and inline HTML inside a line
+     (`<b>bold</b> text`) are not block starts and are left alone.
+   - A bullet or numbered child whose text starts with `[ ]`, `[x]` or `[X]` and a space
+     gets `\[`, since GFM would make it a task. At top level it is a paragraph, which
+     needs nothing. A heading that ends in ` #` keeps it (`## Issue \#`), since a
      trailing `#` run is a closing sequence.
    - A single newline inside a block is kept. Obsidian shows it as a line break by default
      ("Strict line breaks" off), which is how Utopia shows it. A strict CommonMark
@@ -86,11 +95,13 @@ export from the snapshot.
    (`[[2026-11-30|November 30th, 2026]]`). A link Utopia leaves unresolved keeps its text.
    It becomes the day's file name when it parses as a date, so a click in Obsidian
    creates the right daily note, and otherwise its sanitized text, with the original as
-   the display text. If that name is already a file in the vault, it gets the first free
-   ` (n)`, so an unresolved link never lands on another page (`[[Q&A:]]` beside a page
+   the display text. If that name is already a file in the vault and the file is not the
+   page the link names (same title key, or same day), it gets the first free ` (n)`, so
+   an unresolved link never lands on another page (`[[Q&A:]]` beside a page
    `Q&A*` → `[[Q&A- (2)|Q&A:]]`). A `!` right before any link becomes `\!`, so it is
    not read as Obsidian's embed syntax (`Done![[Page]]` is a `!` and a link in Utopia). A missing `ref` row, for example a damaged index, makes a resolved
-   link fall back to those rules. That is right for every link whose text is its title.
+   link fall back to those rules, and the file it lands on is the page whose title key or
+   day matches. That is right for every link whose text is its title.
    The page text itself still comes from the shards, so §15.3 holds for the content.
 6. **Tags.** A `#tag` stays a tag when Obsidian accepts it: tag characters with at least
    one non-digit. `#[[x]]` is the same edge as `#x` (FR-2.15), so it is written `#x`
@@ -101,7 +112,7 @@ export from the snapshot.
    pane and search find, but it is not a link: the note `beta.md` does not list `#beta`
    among its backlinks.
 7. **Block references.** `((id))` becomes `[[File#^id|label]]`. The label is the
-   referenced block's first line as plain text, at most 80 characters, without
+   referenced block's first non-blank line as plain text, at most 80 characters, without
    `[ ] | # ^`, so the line reads as it does in Utopia. `{{embed: ((id))}}` becomes
    `![[File#^id]]`. Only blocks that something references get an anchor. The anchor goes
    at the end of the block's own text: on a list item it goes on the item's line, before
@@ -158,8 +169,21 @@ other caller and is gone. The outline format, `graph.json` and `graph.opml` are 
   - the separate-line `^id` for quotes and code, including `> q\n\n^id` directly
     followed by the quote's child list with no blank line;
   - `text ^id` directly followed by the paragraph's child list;
-  - `- > quoted ^id`, and a nested code block's `^id` on the line after its fence.
+  - `- > quoted ^id`, and a nested code block's `^id` on the line after its fence;
+  - `\![[Page]]` read as text plus a link (CommonMark says so);
+  - a block `%%draft%%` (an Obsidian comment) or a line `$$` (a math block) is written as
+    is and may hide text;
+  - a block ending in ` ^2` (`area in m ^2`) may be read as a block id;
+  - a referenced block with an interior blank line writes `a\n\nb ^id`, so the id names
+    only the second paragraph;
+  - an attachment named `notes.md` becomes a note at `attachments/notes.md`, and an
+    unresolved `[[notes]]` may land on it; a page titled `cat.png` beside an attachment
+    `cat.png` may do the same;
+  - an empty to-do is `- [ ]` with nothing after it, which may show as text rather than
+    a checkbox.
 - Known gaps: inline HTML in the middle of a line is rendered by Obsidian (only a line
   that starts an HTML block is escaped). A `|` or `]` inside a link's display text is
   written as is. `==` in a block's text becomes a highlight. Collapse state is not
-  exported (it is local UI state, rule 9).
+  exported (it is local UI state, rule 9). A file name is cut at 120 characters, not
+  bytes, so a title of about 86 or more CJK characters passes the 255-byte file-name
+  limit and the export stops with an error; this is the same on `main`.

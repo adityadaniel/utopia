@@ -458,3 +458,25 @@ fn ex_7_an_extension_is_letters_and_survives_a_long_name() {
     assert!(out.join("attachments").join(&short).is_file());
     assert!(dangling(&out).is_empty());
 }
+
+#[test]
+fn ex_4_a_missing_ref_row_still_names_the_page_it_means() {
+    let (mut s, dir) = store();
+    let atlas = s.create_page("Atlas Launch").unwrap();
+    write(&mut s, &atlas, "body");
+    let d = s.ensure_daily_page(day(2)).unwrap();
+    write(&mut s, &d, "the day");
+    let p = s.create_page("Notes").unwrap();
+    write(
+        &mut s,
+        &p,
+        "[[Atlas Launch]] [[atlas launch]] [[November 2nd, 2026]]",
+    );
+    s.sync_index().unwrap();
+    s.conn().execute("DELETE FROM ref", []).unwrap();
+    let out = export(&mut s, &dir);
+    assert_eq!(
+        read(&out, "Notes.md"),
+        "[[Atlas Launch]] [[Atlas Launch|atlas launch]] [[2026-11-02|November 2nd, 2026]]\n"
+    );
+}

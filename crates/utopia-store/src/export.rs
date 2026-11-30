@@ -156,7 +156,7 @@ fn split_extension(name: &str) -> Option<(&str, &str)> {
 
 struct Vault<'a> {
     snapshot: &'a ExportSnapshot,
-    used: HashSet<String>,
+    by_file: HashMap<String, usize>,
     files: Vec<String>,
     by_page: HashMap<&'a PageId, usize>,
     blocks: HashMap<&'a str, usize>,
@@ -274,9 +274,14 @@ impl<'a> Vault<'a> {
             attachments.push((hash, file));
         }
 
+        let by_file = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.to_lowercase(), i))
+            .collect();
         Vault {
             snapshot,
-            used,
+            by_file,
             files,
             by_page,
             blocks,
@@ -312,15 +317,23 @@ impl VaultLinks for Vault<'_> {
         {
             return self.files[*i].clone();
         }
-        let base = match parse_unambiguous_date(target, &self.snapshot.date_format) {
-            Some(d) => iso(d),
-            None => sanitize(target),
+        let day = parse_unambiguous_date(target, &self.snapshot.date_format);
+        let base = day.map_or_else(|| sanitize(target), iso);
+        let names_target = |i: usize| {
+            let st = &self.snapshot.pages[i].1;
+            match day {
+                Some(d) => st.meta.daily_date == Some(d),
+                None => st.meta.daily_date.is_none() && normalize_title(&st.meta.title) == key,
+            }
         };
         let mut name = base.clone();
-        let mut i = 2;
-        while self.used.contains(&name.to_lowercase()) {
-            name = format!("{base} ({i})");
-            i += 1;
+        let mut n = 2;
+        while let Some(&i) = self.by_file.get(&name.to_lowercase()) {
+            if names_target(i) {
+                return self.files[i].clone();
+            }
+            name = format!("{base} ({n})");
+            n += 1;
         }
         name
     }

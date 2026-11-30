@@ -22,8 +22,16 @@ pub trait VaultLinks {
 
 const LABEL_CHARS: usize = 80;
 
+fn split_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split(['\n', '\r'])
+}
+
 pub fn block_label(text: &str) -> String {
-    let first = plain_text(text.lines().next().unwrap_or(""));
+    let first = plain_text(
+        split_lines(text)
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or(""),
+    );
     let clean: String = first
         .chars()
         .map(|c| {
@@ -176,6 +184,108 @@ fn is_table_delimiter(rest: &str) -> bool {
         && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
+const HTML_BLOCK_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+const HTML_RAW_TAGS: &[&str] = &["pre", "script", "style", "textarea"];
+
+fn is_html_block_start(rest: &str) -> bool {
+    let lower = rest.to_ascii_lowercase();
+    if lower.starts_with("<!--") || lower.starts_with("<?") || lower.starts_with("<![cdata[") {
+        return true;
+    }
+    let b = lower.as_bytes();
+    if b.len() > 2 && b[1] == b'!' && b[2].is_ascii_alphabetic() {
+        return true;
+    }
+    let closing = lower.starts_with("</");
+    let name_at = if closing { 2 } else { 1 };
+    let name_len = lower[name_at..]
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-')
+        .count();
+    if name_len == 0 || !b[name_at].is_ascii_alphabetic() {
+        return false;
+    }
+    let name = &lower[name_at..name_at + name_len];
+    let after = &lower[name_at + name_len..];
+    let ends_tag =
+        after.is_empty() || after.starts_with([' ', '\t', '>']) || after.starts_with("/>");
+    if !ends_tag {
+        return false;
+    }
+    if !closing && HTML_RAW_TAGS.contains(&name) {
+        return true;
+    }
+    if HTML_BLOCK_TAGS.contains(&name) {
+        return true;
+    }
+    let line = lower.trim_end();
+    line.ends_with('>') && !line[1..].contains('<')
+}
+
 fn block_marker_at(rest: &str) -> Option<usize> {
     let b = rest.as_bytes();
     let spaced = |i: usize| i == b.len() || matches!(b[i], b' ' | b'\t');
@@ -187,10 +297,7 @@ fn block_marker_at(rest: &str) -> Option<usize> {
             .find(']')
             .is_some_and(|close| close > 1 && rest[close + 1..].starts_with(':'))
             .then_some(0),
-        b'<' => b
-            .get(1)
-            .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?'))
-            .then_some(0),
+        b'<' => is_html_block_start(rest).then_some(0),
         b'#' => {
             let n = b.iter().take_while(|c| **c == b'#').count();
             (n <= 6 && spaced(n)).then_some(0)
@@ -299,9 +406,8 @@ impl Doc<'_> {
     }
 
     fn content_lines(&self, text: &str) -> Vec<String> {
-        let rewritten = rewrite_inline(text, self.links);
-        let lines: Vec<&str> = rewritten
-            .split('\n')
+        let rewritten = rewrite_inline(text, self.links).replace("\r\n", "\n");
+        let lines: Vec<&str> = split_lines(&rewritten)
             .map(|l| l.trim_matches([' ', '\t']))
             .collect();
         let start = lines.iter().position(|l| !l.is_empty());
@@ -313,9 +419,20 @@ impl Doc<'_> {
     }
 
     fn text_lines(&self, text: &str) -> Vec<String> {
-        self.content_lines(text)
+        let lines = self.content_lines(text);
+        lines
             .iter()
-            .map(|l| escape_line(l))
+            .enumerate()
+            .map(|(i, l)| {
+                let open_label = l.starts_with('[')
+                    && !l.contains(']')
+                    && lines[i + 1..].iter().any(|later| later.contains("]:"));
+                if open_label {
+                    format!("\\{l}")
+                } else {
+                    escape_line(l)
+                }
+            })
             .collect()
     }
 
@@ -390,6 +507,14 @@ impl Doc<'_> {
                     BlockKind::Quote => self.quote_lines(&b.text),
                     _ => self.text_lines(&b.text),
                 };
+                let looks_checked = ["[ ]", "[x]", "[X]"].iter().any(|box_| {
+                    lines[0]
+                        .strip_prefix(box_)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+                });
+                if matches!(kind, BlockKind::Bullet | BlockKind::Numbered) && looks_checked {
+                    lines[0].insert(0, '\\');
+                }
                 if kind == BlockKind::Todo {
                     let check = if b.checked { "[x]" } else { "[ ]" };
                     let head = &mut lines[0];
@@ -772,6 +897,14 @@ mod tests {
             ("</div>", "\\</div>"),
             ("<!-- c -->", "\\<!-- c -->"),
             ("< 3", "< 3"),
+            ("<https://e.com>", "<https://e.com>"),
+            ("<a@b.co>", "<a@b.co>"),
+            ("<b>bold</b> text", "<b>bold</b> text"),
+            ("<b>", "\\<b>"),
+            ("<summary> is neat", "\\<summary> is neat"),
+            ("<pre class=\"x\">", "\\<pre class=\"x\">"),
+            ("<?php", "\\<?php"),
+            ("<!DOCTYPE html>", "\\<!DOCTYPE html>"),
             ("--- | ---", "\\--- | ---"),
             ("|:-|-:|", "\\|:-|-:|"),
             ("a | b", "a | b"),
@@ -953,6 +1086,14 @@ mod tests {
             "Top\n- a\n  - foo\n"
         );
         assert_eq!(doc(&[(0, Bullet, "\n\nlead\n  tail  \n")]), "lead\ntail\n");
+        for child in ["\r\nfoo", "\rfoo", " \r\n foo\r\n"] {
+            assert_eq!(
+                doc(&[(0, Bullet, "Parent"), (1, Bullet, child)]),
+                "Parent\n- foo\n",
+                "{child:?}"
+            );
+        }
+        assert_eq!(doc(&[(0, Bullet, "***\r")]), "\\***\n");
     }
 
     #[test]
@@ -1041,5 +1182,34 @@ mod tests {
             page_document(&st, &[], &f),
             "```md\n[[the board]] ((LIVE)) [[November 30th, 2026]] ^^hi^^ #[[a b]]\n```\n\n`[[the board]] ((LIVE))` but [[Atlas|the board]] and [[Ana#^LIVE|x]]\n"
         );
+    }
+
+    #[test]
+    fn ex_2_a_definition_label_across_lines_stays_text() {
+        assert_eq!(
+            doc(&[(0, Bullet, "[foo\nbar]: /url")]),
+            "\\[foo\nbar]: /url\n"
+        );
+        assert_eq!(doc(&[(0, Bullet, "[foo\nbar]")]), "[foo\nbar]\n");
+    }
+
+    #[test]
+    fn ex_2_a_bullet_that_reads_like_a_box_is_not_a_task() {
+        assert_eq!(
+            doc(&[
+                (0, Bullet, "[x] top level is a paragraph"),
+                (1, Bullet, "[x] done"),
+                (1, Numbered, "[ ] open"),
+                (1, Bullet, "[X]"),
+                (1, Bullet, "[x]done"),
+                (1, Todo, "[x] in a to-do"),
+            ]),
+            "[x] top level is a paragraph\n- \\[x] done\n1. \\[ ] open\n- \\[X]\n- [x]done\n- [ ] [x] in a to-do\n"
+        );
+    }
+
+    #[test]
+    fn ex_6_a_label_skips_blank_first_lines() {
+        assert_eq!(block_label("\n  \r\n**foo** bar"), "foo bar");
     }
 }
