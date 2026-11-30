@@ -164,6 +164,7 @@ fn block_marker_at(rest: &str) -> Option<usize> {
             (n <= 6 && spaced(n)).then_some(0)
         }
         b'>' => Some(0),
+        b'-' if rest.trim_end().bytes().all(|c| c == b'-') => Some(0),
         b'-' | b'*' | b'+' => (spaced(1) || is_thematic_break(rest)).then_some(0),
         b'_' => is_thematic_break(rest).then_some(0),
         b'=' => rest.trim_end().bytes().all(|c| c == b'=').then_some(0),
@@ -249,6 +250,22 @@ fn push_lines(out: &mut String, first_prefix: &str, cont: &str, lines: &[String]
 }
 
 impl Doc<'_> {
+    fn visible(&self, ids: &[BlockId]) -> Vec<BlockId> {
+        let mut out = Vec::new();
+        for id in ids {
+            let Some(b) = self.st.block(id) else { continue };
+            let hollow = b.kind != BlockKind::Todo
+                && b.text.trim().is_empty()
+                && self.links.anchor(id).is_none();
+            if hollow {
+                out.extend(self.visible(&self.st.live_children(Some(id))));
+            } else {
+                out.push(id.clone());
+            }
+        }
+        out
+    }
+
     fn text_lines(&self, text: &str) -> Vec<String> {
         rewrite_inline(text, self.links)
             .split('\n')
@@ -334,7 +351,7 @@ impl Doc<'_> {
                 push_lines(out, &first, &cont, &lines);
             }
         }
-        let kids = self.st.live_children(Some(id));
+        let kids = self.visible(&self.st.live_children(Some(id)));
         if !kids.is_empty() {
             out.push('\n');
             self.list(out, &kids, &cont);
@@ -343,7 +360,7 @@ impl Doc<'_> {
 
     fn list(&self, out: &mut String, ids: &[BlockId], indent: &str) {
         let mut number = 0;
-        for (i, id) in ids.iter().enumerate() {
+        for (i, id) in self.visible(ids).iter().enumerate() {
             let Some(b) = self.st.block(id) else { continue };
             if i > 0 {
                 out.push('\n');
@@ -377,14 +394,14 @@ impl Doc<'_> {
     }
 
     fn section(&mut self, ids: &[BlockId]) {
-        for id in ids {
-            self.section_block(id);
+        for id in self.visible(ids) {
+            self.section_block(&id);
         }
     }
 
     fn section_block(&mut self, id: &BlockId) {
         let Some(b) = self.st.block(id) else { return };
-        let kids = self.st.live_children(Some(id));
+        let kids = self.visible(&self.st.live_children(Some(id)));
         let anchor = self.links.anchor(id);
         match b.kind {
             BlockKind::Heading(l) => {
@@ -423,9 +440,6 @@ impl Doc<'_> {
                 self.run = Some(run);
             }
             kind => {
-                if b.text.trim().is_empty() && kids.is_empty() && anchor.is_none() {
-                    return;
-                }
                 let mut out = String::new();
                 match kind {
                     BlockKind::Code | BlockKind::Quote => {
@@ -684,6 +698,7 @@ mod tests {
             ("- a", "\\- a"),
             ("-", "\\-"),
             ("-x", "-x"),
+            ("--", "\\--"),
             ("* a", "\\* a"),
             ("**bold**", "**bold**"),
             ("---", "\\---"),
@@ -712,9 +727,28 @@ mod tests {
     }
 
     #[test]
-    fn ex_2_empty_blocks_without_children_are_dropped() {
+    fn ex_2_empty_blocks_vanish_and_their_children_take_their_place() {
         assert_eq!(doc(&[(0, Bullet, "a"), (0, Bullet, "  ")]), "a\n");
         assert_eq!(doc(&[]), "");
+        assert_eq!(
+            doc(&[
+                (0, Bullet, "Parent"),
+                (1, Bullet, ""),
+                (1, Bullet, "after an empty child"),
+                (0, Bullet, "Nested"),
+                (1, Bullet, "a"),
+                (2, Numbered, ""),
+                (2, Bullet, ""),
+                (3, Bullet, "under an empty one"),
+                (0, Todo, "task"),
+                (0, Bullet, ""),
+                (1, Todo, "hoisted to the top"),
+                (0, Heading(2), ""),
+                (1, Bullet, "under an empty heading"),
+            ]),
+            "Parent\n- after an empty child\n\nNested\n- a\n  - under an empty one\n\n* [ ] task\n* [ ] hoisted to the top\n\nunder an empty heading\n"
+        );
+        assert_eq!(doc(&[(0, Bullet, "x"), (1, Todo, "")]), "x\n- [ ]\n");
     }
 
     #[test]

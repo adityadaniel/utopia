@@ -44,7 +44,8 @@ export from the snapshot.
    - When a top-level to-do or numbered run would directly follow such a list, the blank
      line between them does not end the list in CommonMark: the run would join the
      previous block's children. That run uses `*` (`* [ ]`) or `1)` instead, which starts
-     a new list. Obsidian and its Tasks plugin read `* [ ]` as a task.
+     a new list. Obsidian's documented task syntax and its Tasks plugin accept any bullet
+     marker, so `* [ ]` should still be a task; this is not verified in Obsidian (below).
    - A line inside a block that would start a Markdown construct (`# `, `> `, `- `, `* `,
      `+ `, `1. `, `1) `, a thematic break, a `===` underline, a fence) gets a backslash
      before its marker, so a block's text never changes its structure.
@@ -52,7 +53,10 @@ export from the snapshot.
      ("Strict line breaks" off), which is how Utopia shows it. A strict CommonMark
      renderer joins the lines with a space. A trailing two spaces or `\` would force the
      break everywhere, but editors strip the first and Obsidian shows the second.
-   - An empty block with no children, and no anchor, is left out.
+   - An empty block that is not a to-do and carries no anchor is left out, and its
+     children take its place. A bare `-` line under paragraph text is a setext heading
+     underline in CommonMark, so an empty list item would turn its parent into an H2. A
+     line made only of `-` inside a block's text is escaped for the same reason.
 4. **The file name is the title**, at the vault root, with no `# Title` line. `sanitize`
    turns every character Obsidian refuses in a file name or that breaks a link
    (`* " \ / < > : | ? # ^ [ ]`, and control characters) into `-`. It also drops leading
