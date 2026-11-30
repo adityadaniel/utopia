@@ -1,0 +1,53 @@
+# `ut` details
+
+## Export
+
+`ut export "$graph" <folder>` prints `exported N pages to <folder>`. It writes into the
+folder you give it, overwriting files of the same name, so give it the empty folder the user
+named. Opening an older graph can upgrade the graph file; no note changes.
+
+To search or read a snapshot (only when the user asked for one), run the export and every
+read of it in **one** shell command, so the copy is removed even when a step fails:
+
+```bash
+snap=$(mktemp -d) || exit 1; trap 'rm -rf "$snap"' EXIT
+ut export "$graph" "$snap" >/dev/null || exit 1
+grep -ril -- 'atlas' "$snap"/*.md
+cat "$snap/Atlas Launch.md"
+```
+
+What is in the folder:
+
+- One Markdown file per live page, named after its title (made safe for the file system,
+  shortened, and suffixed when two names differ only in case; daily notes as
+  `2026-11-30.md`). The Markdown is for reading; its layout may change.
+- `graph.json`, the stable form: every page with `title`, `kind` (`page` or `daily`),
+  `daily_date`, `aliases` and a `blocks` tree whose blocks have `id`, `text`, `kind`
+  (`bullet`, `numbered`, `todo`, `heading`, `quote`, `code`), `checked` and `children`.
+- `graph.opml`, and `blobs/` when there are attachments whose bytes are on this device.
+
+The three are written one after another, so an edit made meanwhile can be in one and not
+another. A page is often reached through links: search for `[[Title]]`, `#title` and its
+aliases too. Open to-dos:
+
+```bash
+jq -r '.pages[] | .title as $p | .blocks[] | recurse(.children[])
+       | select(.kind == "todo" and (.checked | not)) | "\($p): \(.text)"' "$snap/graph.json"
+```
+
+## Sync
+
+- `ut sync status --graph "$graph"`: mode, target, graph id, whether secrets are stored, last
+  sync, `pending` changes (with sync Off they wait for sync to be turned on; that is normal)
+  and `owner:` (`free`, or another process).
+- `ut sync inspect --graph "$graph"` compares this device with the destination. Exit 0: they
+  agree. Exit 1: it found something, or could not reach the destination (read which).
+  Exit 2: sync is Off for this graph.
+- `ut sync --graph "$graph"`, only when the user asks: exit 0 synced, 1 failed, 2 sync is Off,
+  3 another process holds the graph (the app syncs it if its sync is on; a plain `serve-api`
+  does not), so nothing was synced by this command.
+- `ut sync setup` and `config` change the sync settings; `ut sync repair` makes the next sync
+  compare every page with the destination. All three only on request. A token or E2E
+  passphrase is typed by the user at the prompt, never put in the command.
+- Status creates the graph's `.owner` file if it is missing, and inspect of a shared folder
+  can create its `pages/` folder; neither changes a note.
