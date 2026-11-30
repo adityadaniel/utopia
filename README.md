@@ -133,6 +133,11 @@ directory (`$UTOPIA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/utopia`, else `~/.config
 file only you can read (mode 0600); `ut` refuses the file if others can read it. `UTOPIA_SYNC_TOKEN` and `UTOPIA_SYNC_PASSPHRASE` still override
 both for one run. `ut` exits 64 for a command it does not know.
 
+[`skills/utopia-graph`](skills/utopia-graph/SKILL.md) is an agent skill (Claude Code, Codex) for
+working on a graph through `ut` and `utopia mcp`: what each path can do and the rules that keep
+the graph safe. To use it outside this repository, copy `.agents/skills/utopia-graph` (the folder
+the `skills/` link points to) into `~/.claude/skills/`.
+
 ## Keyboard essentials
 
 These are the defaults. Change any of them in Settings → Keybindings; Cmd+/ shows the full
