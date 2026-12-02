@@ -1126,6 +1126,7 @@ impl Workspace {
                     let log = log.0.clone();
                     let line = log.entry(&report, &app.read(cx).store, sync_target.as_deref());
                     if let Some(line) = line {
+                        crate::sync_log::push(&line, cx);
                         cx.background_executor()
                             .spawn(async move {
                                 if let Err(e) = log.append(&line) {
