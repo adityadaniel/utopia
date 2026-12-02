@@ -212,7 +212,9 @@ impl Workspace {
     }
 }
 
-fn tip(text: &'static str) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+pub(crate) fn tip(
+    text: &'static str,
+) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
     move |_, cx| cx.new(|_| Tip::new(text)).into()
 }
 
@@ -4352,24 +4354,15 @@ impl Workspace {
                 .id(key)
                 .debug_selector(move || format!("mode-{key}{}", if on { "-on" } else { "" }))
                 .h_full()
+                .w(px(crate::theme::GHOST_BUTTON))
                 .flex()
                 .items_center()
-                .gap_1()
-                .px(px(crate::theme::BUTTON_PADDING_X))
-                .text_size(px(SMALL.size))
+                .justify_center()
                 .cursor_pointer()
-                .when(on, |d| {
-                    d.bg(th.selected)
-                        .text_color(th.ink)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .when(!on, |d| {
-                    d.bg(th.paper)
-                        .text_color(th.ink_3)
-                        .hover(|d| d.bg(th.hover))
-                })
+                .when(on, |d| d.bg(th.selected))
+                .when(!on, |d| d.bg(th.paper).hover(|d| d.bg(th.hover)))
+                .tooltip(tip(label))
                 .child(icon(glyph, ICON_SIZE, if on { th.ink } else { th.ink_3 }))
-                .child(label)
         };
         // The inner corners follow the hairline's radius, less its width.
         let inner = px(RADIUS_INPUT - 1.);
@@ -4383,20 +4376,30 @@ impl Workspace {
             .border_1()
             .border_color(th.line_strong)
             .child(
-                seg(ViewMode::Panes, Icon::Columns, "Panes", th)
-                    .rounded_l(inner)
-                    .border_r_1()
-                    .border_color(th.line_strong)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.set_mode(ViewMode::Panes, window, cx)
-                    })),
+                seg(
+                    ViewMode::Panes,
+                    Icon::Columns,
+                    "Panes: pages side by side",
+                    th,
+                )
+                .rounded_l(inner)
+                .border_r_1()
+                .border_color(th.line_strong)
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.set_mode(ViewMode::Panes, window, cx)),
+                ),
             )
             .child(
-                seg(ViewMode::Single, Icon::Page, "Single", th)
-                    .rounded_r(inner)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.set_mode(ViewMode::Single, window, cx)
-                    })),
+                seg(
+                    ViewMode::Single,
+                    Icon::Page,
+                    "Single: one page at a time",
+                    th,
+                )
+                .rounded_r(inner)
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.set_mode(ViewMode::Single, window, cx)),
+                ),
             )
             .into_any_element()
     }

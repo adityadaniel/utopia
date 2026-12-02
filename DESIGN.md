@@ -265,7 +265,7 @@ Back and forward icon buttons (forward is `--disabled` when there's nothing to g
 | **Ghost icon button** (`ghost_icon`) | 32 × 32, radius 6 | — | transparent, icon `--ink-3` | `--hover` | icon `--disabled` |
 | **Ghost text button** (`ghost_text`): top bar and toolbars | 32 tall, padding 0 10, radius 6 | 13px `--ink-3` | transparent | `--hover`, text `--ink` | text `--muted` |
 | **Quiet control** (`quiet_control`): inside rows and panels ("Write", "Add property", "Add alias", "Link") | 28 tall, padding 0 8, radius 6 | 13px `--ink-3` | transparent | `--hover`, text `--ink`; **`--selected` when the row around it has its own hover** (`quiet_control_in_row`) | text `--muted` |
-| **Outline button** (`outline_button`): "Filter", "Close other panes" | 32 tall, padding 0 10, radius 6 | 13px `--ink-3` | `--paper` fill, 1px `--line-strong` border | `--hover` | text `--muted` |
+| **Outline button** (`outline_button`): "Close other panes" | 32 tall, padding 0 10, radius 6 | 13px `--ink-3` | `--paper` fill, 1px `--line-strong` border | `--hover` | text `--muted` |
 | **Today pill** | 20 tall, padding 0 7, round | Mono 12 500 `--link` | `--link-tint` | — | — |
 | **Count badge** | padding 1 8, round | Mono 12 `--ink-3` | `--line-soft` | — | — |
 
@@ -308,7 +308,7 @@ Every row of a group has the same height and the same gap, including the first: 
 Spacing in this panel says what belongs together: a group title is close to its own references and far from the group above it. The references are the content; the chrome stays small.
 
 - Container: 1px `--line` border, radius 10, `--well` fill.
-- Header row (padding 8px 16px, about 45px tall): "Linked references" heading in UI 14/600 `--ink`, plus a count badge. On a page view, an outline "Filter" button sits on the right. Inside Daily Notes, the header is a full-width button with a chevron that collapses the panel.
+- Header row (padding 8px 16px, about 45px tall): "Linked references" heading in UI 14/600 `--ink`, plus a count badge. On a page view, a Filter button sits on the right: a ghost icon button (§3.4) with the filter icon and the tooltip "Filter references". Inside Daily Notes, the header is a full-width button with a chevron that collapses the panel.
 - **Controls only when asked for.** The filter field, the date menu ("Any time"), the sort menu and the co-reference chips are hidden until Filter is pressed. Filter opens them and puts the caret in the field; pressed again it closes them. While a filter is in force (text, a date range, a co-reference or a sort other than the default), they stay open, so a filter is never hidden. Filter has the `--selected` fill while they are open.
 - **Sort names say what the order is:** "Days, then A–Z" (daily pages newest first, then other pages by title; the default) and "Last edited".
 - **Co-reference chips are labelled.** The chip row starts with "Also mentions" in Caption `--ink-3`. A chip's number is how many references it would keep, which is not the same as a group's count, so the label is needed.
@@ -317,7 +317,7 @@ Spacing in this panel says what belongs together: a group title is close to its 
 - Referenced blocks render with the Reference block text style. Children keep their thread line. The current page's name inside a reference is shown as **bold `--ink` text, not a link** (linking to the page you're already on is pointless). Inside a day of the feed, the current page is that day: a link to the day is bold `--ink` too, in any date form that resolves to it.
 - A path above a nested reference names its parent blocks, in Caption `--muted`; each part is a link. It does not start with the page: the group title right above already names it. A part longer than 40 characters is cut at the last whole word and ends with "…"; it is never cut in the middle of a word without one. The path wraps when it is wider than the panel.
 - **More references than the group shows** (more than 3): a row of its own at the group's level, after the last reference: a chevron-down and "Show 2 more from Atlas Launch" in 13px `--ink-3`, 28px tall, radius 6, `--hover` fill and `--ink` text on hover. It names the group, so it does not read as a child of the last reference.
-- **Unlinked references** is the other half of "who mentions this page", so it is the same kind of panel, 8px below the linked one: the same well and border. Its top corners are 2px, like the Linked panel's bottom ones, and its bottom corners are 10px (`RADIUS_PANEL_JOIN`, `RADIUS_PANEL`), so the two panels read as one stack. It has a 44px header with a chevron, the heading "Unlinked references" in UI 14/600 `--ink`, and its count badge once it has been searched. It starts collapsed and is searched only when it is opened, so a closed panel has no count. Open, its rows (source page link in Caption `--link`, the mention with its `--highlight-bg` fill, a small "Link" button: Caption `--link`, 1px `--line` border, radius 4) sit inside the panel with 16px side padding, and "Link all" sits on the header's right edge.
+- **Unlinked references** is the other half of "who mentions this page", so it is the same kind of panel, 8px below the linked one: the same well and border. Every corner of both panels is 10px (`RADIUS_PANEL`): the Linked panel closes with a 20px strip, because gpui rounds a corner by at most half the element's height. (Chosen 2026-12-02 over 2px corners where the panels meet: with the 8px gap between them, the small corners read as a mistake, not as one stack.) It has a 44px header with a chevron, the heading "Unlinked references" in UI 14/600 `--ink`, and its count badge once it has been searched. It starts collapsed and is searched only when it is opened, so a closed panel has no count. Open, its rows (source page link in Caption `--link`, the mention with its `--highlight-bg` fill, a small "Link" button: Caption `--link`, 1px `--line` border, radius 4) sit inside the panel with 16px side padding, and "Link all" sits on the header's right edge.
 
 | State | Look |
 |---|---|
@@ -360,6 +360,7 @@ Used for the view mode (Panes | Single, §4.4) and the Tasks filter (Open | Done
 
 - Height 32, 1px `--line-strong` border, radius 8, segments separated by the same border.
 - Each segment: optional 16px icon, 13px label, optional count in Mono 12: `--muted` at rest and `--ink-3` in the selected segment (`--muted` on `--selected` fails, §2.1).
+- **Icon only** (the view mode): each segment is 32 wide with its 16px icon centred (`--ink-3`, `--ink` when selected) and a tooltip that names it, because the icon alone has no label. (Chosen 2026-12-02: the labels made the top bar crowded.)
 
 | State | Look |
 |---|---|
@@ -610,7 +611,7 @@ Behavior:
 
 ### 4.4 View mode toggle: Panes or Single
 
-A segmented control (§3.9) in the top bar, just left of "Close other panes": Panes (three-column icon) | Single (page icon). Remember the choice across app launches (`view_mode` in `settings.json`, not per page).
+A segmented control (§3.9) in the top bar, just left of "Close other panes": Panes (three-column icon, tooltip "Panes: pages side by side") | Single (page icon, tooltip "Single: one page at a time"), icon only (§3.9). Remember the choice across app launches (`view_mode` in `settings.json`, not per page).
 
 Both modes share one list: the pane stack. Single mode just shows its last item.
 
