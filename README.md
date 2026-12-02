@@ -78,7 +78,7 @@ export DEVELOPER_DIR="$(xcode-select -p)"
 
 make dev       # debug build on a throwaway graph in target/scratch (first build takes minutes)
 make run       # debug build on your usual graph
-make install   # release build of Utopia.app, ad-hoc signed, copied into /Applications
+make install   # release build of Utopia.app, signed, copied into /Applications
 make check     # fmt, build, test, clippy: what CI runs
 ```
 
@@ -180,7 +180,10 @@ to drive the app for screenshots. [`PRD.md`](PRD.md) is the spec.
 - Mobile: the Rust core builds for iOS, and the SwiftUI shell type-checks against the iOS SDK,
   but it has not been run on a device or a simulator. Android has generated Kotlin bindings
   and no app.
-- `make app` / `make install` produce an ad-hoc signed bundle. It is not notarized.
+- `make app` / `make install` sign the bundle with the first Apple Development identity in
+  your keychain (`SIGN_IDENTITY=<hash or name>` picks another), or ad hoc when there is none.
+  It is not notarized. With an ad-hoc signature, the Keychain asks for your password again
+  after each rebuild, because its "Always Allow" is stored against the binary's hash.
 - The PDF viewer needs macOS (PDFKit). Plugins run in an interpreter, so they are fine for
   commands but slow for heavy computation.
 - The rest of the known limits are listed in `AGENTS.md` → *Known limits*.

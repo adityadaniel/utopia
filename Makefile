@@ -16,6 +16,12 @@ ZIP := target/Utopia-$(VERSION)-$(ARCH).zip
 INSTALL_DIR ?= /Applications
 PREFIX ?= $(HOME)/.local
 SCRATCH ?= $(CURDIR)/target/scratch
+# The identity `make app` signs with. Keychain "Always Allow" is stored against the app's
+# designated requirement: an ad-hoc signature makes that the binary's hash, so every rebuild
+# asks for the login password again. A certificate keeps the requirement the same across
+# rebuilds. The default is the first Apple Development identity in the keychain; with none,
+# or with `SIGN_IDENTITY=-`, the bundle is signed ad hoc.
+SIGN_IDENTITY ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $$2; exit}')
 
 .DEFAULT_GOAL := help
 .PHONY: help run dev check build test clippy fmt fmt-check comments bench relay-check sync-fuzz app zip install install-ut doctor clean-debug
@@ -67,9 +73,10 @@ bench: ## Performance budgets (release build; opens a window for under a second)
 	$(CARGO) build --release -p utopia-app
 	$(CARGO) run -p xtask --release -- bench --ui
 
-app: ## Release build of target/Utopia.app, ad-hoc signed
+app: ## Release build of target/Utopia.app, signed with your Apple Development identity (else ad hoc)
 	$(CARGO) run -q -p xtask -- bundle
-	codesign --force --deep --sign - "$(APP)"
+	codesign --force --deep --sign "$(or $(SIGN_IDENTITY),-)" "$(APP)"
+	@codesign -d -r- "$(APP)" 2>&1 | sed -n 's/^designated => /Signed: /p'
 
 zip: app ## target/Utopia-<version>-<arch>.zip, to copy to another Mac
 	rm -f "$(ZIP)"
