@@ -258,8 +258,8 @@ npx wrangler deploy
    and a manifest request without the token answers 401.
 
 The first deploy applies the `v1` migration. The output prints the Worker's URL, usually
-`https://utopia-relay.<your-subdomain>.workers.dev`. A custom domain works too (Routes →
-Custom Domains); the client only needs an HTTPS origin.
+`https://utopia-relay.<your-subdomain>.workers.dev`. A custom domain works too
+([below](#custom-domain)); the client only needs an HTTPS origin.
 
 Then, on each device, either:
 
@@ -280,6 +280,35 @@ The token and passphrase only ever reach the Keychain (or, for a run, the enviro
 they are never written into the graph or the settings file (§15.6). Every device that
 should share data needs **the same graph id**, which `sync setup --graph-id` or Settings →
 Sync → "Connect another device" gives you.
+
+### Custom domain
+
+The repository's `wrangler.jsonc` names the maintainer's relay domain in `routes`. In a fork,
+change `pattern` to a host on a zone in your own Cloudflare account, or remove `routes`: a
+deploy to a zone the account does not own fails.
+
+```jsonc
+"workers_dev": true,
+"routes": [{ "pattern": "sync.example.com", "custom_domain": true }],
+```
+
+- **Why a custom domain.** Some mobile carriers block `*.workers.dev` by DNS, also for
+  queries sent to 1.1.1.1. The name resolves to the carrier's block page, and the client's
+  sync log shows a TLS error such as `invalid peer certificate: certificate not valid for
+  name "utopia-relay.….workers.dev"; certificate is only valid for DnsName("…")`. The
+  relay is fine (a DNS-over-HTTPS lookup gives Cloudflare's addresses, and a request to one
+  of them answers); the network is not. A host on your own zone is not on such a list.
+- **Keep it in the file, not only in the dashboard.** `wrangler deploy` replaces the routes
+  and domains set in the dashboard with the file's, so a domain added only in the dashboard
+  can go away with the next deploy.
+- **Keep `"workers_dev": true` while devices move.** With `routes` set and no
+  `workers_dev`, a deploy turns the `workers.dev` address off, and a device still set to it
+  stops syncing. Set it to `false` once every device uses the new origin.
+- **Moving a device costs nothing.** Settings → Sync → Relay URL, the new origin, blank
+  token and passphrase (blank keeps the saved ones), Apply. It is the same Worker and the
+  same Durable Object, so the relay's instance id is unchanged and the device does not
+  republish the graph (`Store::prepare_sync_destination` compares the instance id before
+  the URL).
 
 ## Deliberate differences from `utopia-syncd`
 

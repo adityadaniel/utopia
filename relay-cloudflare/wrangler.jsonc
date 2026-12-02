@@ -1,11 +1,20 @@
 {
-  // Cloudflare relay for Utopia sync (PRD §12.8). Local development and tests only in this
-  // repo: `npm test` runs the real workerd runtime through @cloudflare/vitest-pool-workers,
-  // and `npm run dev` (`wrangler dev --local`) serves it on 127.0.0.1.
+  // Cloudflare relay for Utopia sync (PRD §12.8). `npm test` runs the real workerd runtime
+  // through @cloudflare/vitest-pool-workers, and `npm run dev` (`wrangler dev --local`) serves
+  // it on 127.0.0.1. `wrangler deploy` from here also deploys the maintainer's relay, so
+  // `routes` names that relay's domain: a fork changes or removes it, because a deploy to a
+  // zone the account does not own fails (docs/self-host-relay-cloudflare.md, "Custom domain").
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "utopia-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-15",
+  // Some carriers block `*.workers.dev` by DNS: the answer is their block page, so the client's
+  // TLS check fails with a certificate for another name. The relay is served on a custom
+  // domain as well. A deploy replaces routes set in the dashboard with these, so the domain
+  // lives here. With `routes` set and no `workers_dev`, a deploy turns `workers.dev` off,
+  // which would cut off a device still set to it.
+  "workers_dev": true,
+  "routes": [{ "pattern": "utopia-sync.adityadaniel.com", "custom_domain": true }],
   // `node:zlib` is what the tests use to build zstd request bodies; nothing in `src/` needs
   // it, and it costs nothing measurable at start-up.
   "compatibility_flags": ["nodejs_compat"],
