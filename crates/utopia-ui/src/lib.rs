@@ -25,6 +25,7 @@ pub mod rich;
 pub mod settings;
 #[cfg(test)]
 pub mod sources;
+pub mod sync_log;
 pub mod sync_runner;
 pub mod sync_setup;
 pub mod syntax;

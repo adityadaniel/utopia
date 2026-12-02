@@ -51,7 +51,7 @@ use crate::sync_runner;
 use crate::theme::{quiet_control, settings_switch, theme, Theme};
 
 /// Every pane is set in one readable column (ST-1), like the page column does.
-const CONTENT_WIDTH: f32 = 720.;
+pub(crate) const CONTENT_WIDTH: f32 = 720.;
 /// The tab list down the left side, as System Settings has it (ST-5).
 const RAIL_WIDTH: f32 = 220.;
 /// The children a key list draws before its first category card: the toolbar, the filter
@@ -294,6 +294,9 @@ impl SettingsView {
             // user being gone.
             crate::sync_runner::report_presence(cx);
         }));
+        if tab == Tab::Sync {
+            crate::sync_log::reload(cx);
+        }
         Self {
             config_dir,
             overrides,
@@ -315,14 +318,15 @@ impl SettingsView {
     }
 
     pub fn show(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.tab = tab;
-        self.cancel_capture();
-        cx.notify();
+        self.set_tab(tab, cx);
     }
 
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.cancel_capture();
+        if tab == Tab::Sync {
+            crate::sync_log::reload(cx);
+        }
         cx.notify();
     }
 
@@ -1953,9 +1957,13 @@ impl SettingsView {
     fn render_sync(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let live = self.render_live_updates(cx);
         if let Some(setup) = cx.try_global::<crate::sync_setup::SetupHandle>() {
+            let log = cx
+                .try_global::<crate::sync_log::SyncLogPanel>()
+                .map(|panel| panel.0.clone());
             return pane("settings-sync-pane", "settings-sync-pane")
                 .child(setup.0.clone())
                 .child(live)
+                .when_some(log, |pane, log| pane.child(log))
                 .into_any_element();
         }
         let th = theme(cx).clone();

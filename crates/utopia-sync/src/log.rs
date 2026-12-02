@@ -50,6 +50,29 @@ impl SyncLog {
         self.dir.join(FILE)
     }
 
+    pub fn recent_lines_newest_first(&self, limit: usize) -> std::io::Result<Vec<Value>> {
+        let mut newest_first = Vec::new();
+        for file in
+            std::iter::once(FILE.to_string()).chain((1..=KEEP).map(|i| format!("sync.{i}.jsonl")))
+        {
+            if newest_first.len() >= limit {
+                break;
+            }
+            let text = match std::fs::read_to_string(self.dir.join(file)) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            let of_this_graph = text
+                .lines()
+                .rev()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|line| line["graph"].as_str() == Some(self.graph.as_str()));
+            newest_first.extend(of_this_graph.take(limit - newest_first.len()));
+        }
+        Ok(newest_first)
+    }
+
     /// The line for a round, or `None` when it would only repeat a quiet state.
     /// `destination` names where the round went (a relay URL, a folder), never a secret.
     /// Cheap: a
@@ -236,6 +259,46 @@ mod tests {
         assert!(
             log.entry(&quiet, &store, None).is_some(),
             "back online is a change of state"
+        );
+    }
+
+    #[test]
+    fn recent_lines_are_this_graphs_newest_first_across_rotated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = |graph: &str, ts: i64| format!("{}\n", json!({ "graph": graph, "ts": ts }));
+        std::fs::write(
+            dir.path().join("sync.1.jsonl"),
+            [line("key", 1), line("key", 2), line("other", 3)].concat(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("sync.jsonl"),
+            [
+                line("key", 4),
+                "not json\n".into(),
+                line("other", 5),
+                line("key", 6),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        let log = SyncLog::new(dir.path(), "key", "app");
+        let ts = |lines: Vec<Value>| {
+            lines
+                .iter()
+                .map(|l| l["ts"].as_i64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ts(log.recent_lines_newest_first(10).unwrap()),
+            vec![6, 4, 2, 1]
+        );
+        assert_eq!(ts(log.recent_lines_newest_first(3).unwrap()), vec![6, 4, 2]);
+        let empty = tempfile::tempdir().unwrap();
+        let none = SyncLog::new(empty.path(), "key", "app");
+        assert!(
+            none.recent_lines_newest_first(10).unwrap().is_empty(),
+            "no file is no rounds"
         );
     }
 

@@ -2179,3 +2179,124 @@ fn mc_12_each_copy_control_copies_its_client_entry(cx: &mut TestAppContext) {
         assert!(copied.contains(marker), "{client:?}: {copied}");
     }
 }
+
+fn open_sync_tab_with_log<'a>(
+    cx: &'a mut TestAppContext,
+    lines: &[serde_json::Value],
+) -> (
+    tempfile::TempDir,
+    gpui::Entity<utopia_ui::sync_log::SyncLogView>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("logs");
+    if !lines.is_empty() {
+        std::fs::create_dir_all(&logs).unwrap();
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(logs.join("sync.jsonl"), text).unwrap();
+    }
+    let log = utopia_sync::log::SyncLog::new(&logs, "key", "app");
+    let view = cx.update(|cx| {
+        cx.set_global(Theme::light());
+        install_keymap(cx, None);
+        let setup = cx.new(|cx| utopia_ui::sync_setup::SyncSetup::new("g".into(), true, cx));
+        cx.set_global(utopia_ui::sync_setup::SetupHandle(setup));
+        let view = cx.new(|_| utopia_ui::sync_log::SyncLogView::new(log));
+        cx.set_global(utopia_ui::sync_log::SyncLogPanel(view.clone()));
+        view
+    });
+    let path = dir.path().to_path_buf();
+    let (_settings, cx) =
+        cx.add_window_view(|window, cx| SettingsView::new(path, Tab::Sync, window, cx));
+    cx.simulate_resize(size(px(1100.), px(2400.)));
+    cx.run_until_parked();
+    (dir, view, cx)
+}
+
+fn loaded_ts(
+    view: &gpui::Entity<utopia_ui::sync_log::SyncLogView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<i64> {
+    view.read_with(cx, |v, _| match v.lines() {
+        utopia_ui::sync_log::Lines::Loaded(lines) => {
+            lines.iter().map(|l| l["ts"].as_i64().unwrap()).collect()
+        }
+        _ => panic!("the log is not loaded"),
+    })
+}
+
+#[gpui::test]
+fn st_sync_log_lists_this_graphs_rounds_newest_first_and_copies_them(cx: &mut TestAppContext) {
+    let cert = "transport: https://r.example/v1/graphs/g/manifest: Connection Failed: tls connection init failed: invalid peer certificate: certificate not valid for name \"r.example\"; certificate is only valid for DnsName(\"blockpage.example\")";
+    let lines = [
+        serde_json::json!({"ts": 1, "graph": "key", "source": "app", "outcome": "synced", "queued": 0, "waiting": [], "pushed": 2, "failed": []}),
+        serde_json::json!({"ts": 2, "graph": "another", "source": "app", "outcome": "synced", "queued": 0, "waiting": []}),
+        serde_json::json!({"ts": 3, "graph": "key", "source": "app", "outcome": "offline", "queued": 59, "waiting": [], "error": cert}),
+    ];
+    let (_dir, view, cx) = open_sync_tab_with_log(cx, &lines);
+
+    assert_eq!(
+        loaded_ts(&view, cx),
+        vec![3, 1],
+        "this graph's rounds, newest first"
+    );
+    assert!(cx.debug_bounds("settings-sync-log").is_some());
+    assert!(cx.debug_bounds("settings-sync-log-error-0").is_some());
+    assert!(
+        cx.debug_bounds("settings-sync-log-hint-0").is_some(),
+        "a certificate for another name gets a hint"
+    );
+    assert!(cx.debug_bounds("settings-sync-log-row-1").is_some());
+    assert!(
+        cx.debug_bounds("settings-sync-log-error-1").is_none(),
+        "a synced round has no error line"
+    );
+    let error = cx.debug_bounds("settings-sync-log-error-0").unwrap();
+    let card = cx.debug_bounds("settings-sync-log").unwrap();
+    assert!(
+        error.right() <= card.right() && error.size.height > px(20.),
+        "the long error wraps inside the card: {error:?} in {card:?}"
+    );
+
+    let fresh = serde_json::json!({"ts": 4, "graph": "key", "source": "app", "outcome": "synced", "queued": 0, "waiting": [], "pushed": 1, "failed": []});
+    cx.update(|_, cx| utopia_ui::sync_log::push(&fresh, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        loaded_ts(&view, cx),
+        vec![4, 3, 1],
+        "a round from the app joins the top"
+    );
+
+    let copy = cx.debug_bounds("settings-sync-log-copy").unwrap();
+    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.copied()));
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    let copied_ts: Vec<i64> = copied
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l).unwrap()["ts"]
+                .as_i64()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        copied_ts,
+        vec![1, 3, 4],
+        "the copy is JSON lines, oldest first"
+    );
+}
+
+#[gpui::test]
+fn st_sync_log_says_when_there_are_no_rounds_yet(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = open_sync_tab_with_log(cx, &[]);
+    assert!(loaded_ts(&view, cx).is_empty());
+    assert!(cx.debug_bounds("settings-sync-log-empty").is_some());
+    assert!(
+        cx.debug_bounds("settings-sync-log-copy").is_none(),
+        "nothing to copy, so no Copy"
+    );
+}

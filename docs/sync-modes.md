@@ -436,6 +436,12 @@ in `inspect`.
    the counts (`pushed`, `pulled_pages`, `imported`, `resent`, …), failed pages, queued
    changes and waiting pages with their peers and counters. The log rotates at 1 MB and
    keeps three files. Example: `tail -f …/sync.jsonl | jq -c '{ts, source, outcome, waiting}'`.
+   In the app, **Settings → Sync → Sync log** shows the last 20 lines of the open graph,
+   newest first, with the raw error and a hint for the errors it knows (a refused token, an
+   old protocol, a name that did not resolve, a certificate for another name, a timeout).
+   "Copy" puts those lines on the clipboard as JSON lines, oldest first. A certificate for
+   another name usually means that the network sent the relay's name to a different server
+   (a carrier's block page); see "Custom domain" in `docs/self-host-relay-cloudflare.md`.
 5. **`utopia sync repair --graph <file>`** on the device that has more. The next sync
    compares every page with the destination and sends what it lacks.
 6. **The relay itself.** For the Cloudflare relay, `npx wrangler tail` in
