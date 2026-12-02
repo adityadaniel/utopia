@@ -1378,8 +1378,8 @@ fn references_panel_is_a_bordered_well(cx: &mut TestAppContext) {
         "Filter is a 32 x 32 ghost icon button: {filter:?}"
     );
     assert!(
-        approx(end.size.height, 20.),
-        "the bottom edge is tall enough for a real 10 px radius: {end:?}"
+        approx(end.size.height, 2.),
+        "the Linked panel closes with a 2 px strip, so its join corners match the Unlinked panel's: {end:?}"
     );
     assert!(
         cx.debug_bounds("refs-control-row").is_none(),
