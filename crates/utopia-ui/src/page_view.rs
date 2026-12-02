@@ -24,16 +24,16 @@ use crate::line_input::{LineInput, LineInputEvent};
 use crate::pane_stack::Click;
 use crate::rich::{self, LinkTarget};
 use crate::theme::{
-    label_mono, menu_divider, outline_button, page_menu_surface, quiet_control, quiet_danger,
-    quiet_menu, ref_type_label, theme, today_pill, AVATAR_SIZE, AVATAR_TEXT, BLOCK_TEXT_LEFT,
-    BULLET_SIZE, BULLET_SLOT, CARET_SIZE, CARET_SLOT, COLLAPSED_RING, COMPACT_INDENT,
-    CONTENT_MAX_WIDTH, CONTENT_PADDING_BOTTOM, CONTENT_PADDING_TOP, CONTENT_PADDING_TOP_PAGE,
-    CONTENT_PADDING_X, DAY_CAPTION_LINE, DAY_DIVIDER_BELOW, DAY_GAP, DAY_HEADER_GAP, DAY_TITLE,
-    EMPTY_DAY_GAP, EMPTY_DAY_HEIGHT, EMPTY_DAY_WEEKDAY_WIDTH, LABEL, MAX_VISUAL_DEPTH, MENU_OFFSET,
-    PAGE_REFS_GAP, PROPERTY_GAP_BELOW_TITLE, PROPERTY_HOVER_BLEED, PROPERTY_ICON,
-    PROPERTY_KEY_WIDTH, PROPERTY_KEY_WIDTH_COMPACT, PROPERTY_PADDING_Y, PROPERTY_ROW_MIN_HEIGHT,
-    ROW_GUTTER, ROW_HOVER_BLEED, STATUS_DOT, STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X,
-    THREAD_OFFSET, TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE, UNLINKED_ROW_HEIGHT,
+    label_mono, menu_divider, page_menu_surface, quiet_control, quiet_danger, quiet_menu,
+    ref_type_label, theme, today_pill, AVATAR_SIZE, AVATAR_TEXT, BLOCK_TEXT_LEFT, BULLET_SIZE,
+    BULLET_SLOT, CARET_SIZE, CARET_SLOT, COLLAPSED_RING, COMPACT_INDENT, CONTENT_MAX_WIDTH,
+    CONTENT_PADDING_BOTTOM, CONTENT_PADDING_TOP, CONTENT_PADDING_TOP_PAGE, CONTENT_PADDING_X,
+    DAY_CAPTION_LINE, DAY_DIVIDER_BELOW, DAY_GAP, DAY_HEADER_GAP, DAY_TITLE, EMPTY_DAY_GAP,
+    EMPTY_DAY_HEIGHT, EMPTY_DAY_WEEKDAY_WIDTH, LABEL, MAX_VISUAL_DEPTH, MENU_OFFSET, PAGE_REFS_GAP,
+    PROPERTY_GAP_BELOW_TITLE, PROPERTY_HOVER_BLEED, PROPERTY_ICON, PROPERTY_KEY_WIDTH,
+    PROPERTY_KEY_WIDTH_COMPACT, PROPERTY_PADDING_Y, PROPERTY_ROW_MIN_HEIGHT, ROW_GUTTER,
+    ROW_HOVER_BLEED, STATUS_DOT, STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X, THREAD_OFFSET,
+    TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE, UNLINKED_ROW_HEIGHT,
 };
 
 /// Transclusions stop expanding at this depth (FR-4.5).
@@ -5692,7 +5692,8 @@ impl PageView {
                                 // pressed again it closes them, unless a filter is in force
                                 // (then it only focuses the field, which shows the filter).
                                 let open = self.controls_shown();
-                                outline_button("refs-filter-button", "Filter", &th)
+                                crate::theme::ghost_icon("refs-filter-button", Icon::Filter, &th)
+                                    .tooltip(crate::workspace::tip("Filter references"))
                                     .debug_selector(move || {
                                         format!(
                                             "refs-filter-button-{}",
@@ -5738,7 +5739,7 @@ impl PageView {
                 div()
                     .debug_selector(|| "refs-end".into())
                     .mx(px(pad))
-                    .h(px(crate::theme::SPACING[1]))
+                    .h(px(crate::theme::RADIUS_CHIP / 2.0))
                     .bg(th.well)
                     .border_l_1()
                     .border_r_1()
@@ -5930,13 +5931,14 @@ impl PageView {
                 .id("unlinked-header")
                 .debug_selector(|| "unlinked-header".into())
                 .mt(px(crate::theme::SPACING[1]))
+                .mb(px(crate::theme::SPACING[3]))
                 .mx(px(self.refs_pad()))
                 .h(px(UNLINKED_ROW_HEIGHT))
                 .px(px(crate::theme::SPACING[3]))
                 .bg(th.well)
                 .border_1()
                 .border_color(th.line)
-                .rounded_t(px(crate::theme::RADIUS_PANEL_JOIN))
+                .rounded_t(px(crate::theme::RADIUS_CHIP / 2.0))
                 .when(!open, |d| d.rounded_b(px(crate::theme::RADIUS_PANEL)))
                 .when(open, |d| d.border_b_0())
                 .flex()

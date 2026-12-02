@@ -1374,6 +1374,14 @@ fn references_panel_is_a_bordered_well(cx: &mut TestAppContext) {
         "the Filter button is at the header's right edge: {filter:?} {header:?}"
     );
     assert!(
+        approx(filter.size.width, 32.) && approx(filter.size.height, 32.),
+        "Filter is a 32 x 32 ghost icon button: {filter:?}"
+    );
+    assert!(
+        approx(end.size.height, 2.),
+        "the Linked panel closes with a 2 px strip, so its join corners match the Unlinked panel's: {end:?}"
+    );
+    assert!(
         cx.debug_bounds("refs-control-row").is_none(),
         "the controls stay closed until Filter is pressed (DESIGN.md §3.7)"
     );
@@ -2270,6 +2278,31 @@ fn vim_mode_label_sits_in_the_top_bar(cx: &mut TestAppContext) {
     assert!(
         label.origin.x + label.size.width <= toggle.origin.x,
         "the mode label is left of the view-mode control: {label:?} {toggle:?}"
+    );
+}
+
+#[gpui::test]
+fn the_view_mode_toggle_is_two_square_icon_segments(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    let toggle = bounds(cx, "mode-toggle");
+    let side = |cx: &mut VisualTestContext, key: &str| {
+        let on: &'static str = Box::leak(format!("mode-{key}-on").into_boxed_str());
+        let off: &'static str = Box::leak(format!("mode-{key}").into_boxed_str());
+        cx.debug_bounds(on)
+            .or_else(|| cx.debug_bounds(off))
+            .unwrap_or_else(|| panic!("the {key} segment is drawn"))
+    };
+    let panes = side(cx, "panes");
+    let single = side(cx, "single");
+    for segment in [panes, single] {
+        assert!(
+            approx(segment.size.width, 32.),
+            "a segment is one 32 px icon cell, with no label: {segment:?}"
+        );
+    }
+    assert!(
+        f32::from(toggle.size.width) <= 32. * 2. + 3.,
+        "the toggle is two icon cells and its hairlines: {toggle:?}"
     );
 }
 
