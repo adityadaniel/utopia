@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod block_selection;
+
 use chrono::{NaiveDate, TimeZone};
 use gpui::{
     anchored, deferred, div, list, point, prelude::*, px, AnyElement, Context, Corner, Div, Entity,
@@ -35,6 +37,7 @@ use crate::theme::{
     ROW_HOVER_BLEED, STATUS_DOT, STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X, THREAD_OFFSET,
     TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE, UNLINKED_ROW_HEIGHT,
 };
+use block_selection::BlockSelection;
 
 /// Transclusions stop expanding at this depth (FR-4.5).
 const MAX_EMBED_DEPTH: u8 = 3;
@@ -734,6 +737,10 @@ pub struct PageView {
     /// The row the pointer is over, so its bullet can read as a drag handle and its
     /// collapse arrow can appear (PG-4). Local UI state, never persisted (rule 9).
     hovered_row: Option<BlockId>,
+    block_selection: Option<BlockSelection>,
+    selected_rows: HashSet<BlockId>,
+    selection_focus: FocusHandle,
+    press: Option<BlockId>,
     /// How attribute blocks are drawn (PG-1), mirrored from `settings.json` so a change
     /// made in Settings rebuilds this page's rows.
     /// What store changes this view's rows depend on, recomputed from the rows it just
@@ -877,7 +884,11 @@ impl PageView {
         cx: &mut Context<Self>,
     ) -> Self {
         let filter = cx.new(|cx| LineInput::new("Filter references…", cx));
+        let selection_focus = cx.focus_handle();
         let subs = vec![
+            cx.on_focus_out(&selection_focus, window, |this, _, _, cx| {
+                this.clear_block_selection(cx)
+            }),
             cx.subscribe(&app, |this, _, e: &Changed, cx| {
                 let shown = this.page().is_some_and(|p| e.pages.contains(&p))
                     || this
@@ -999,6 +1010,10 @@ impl PageView {
             page_menu: false,
             collapsed_ref_days: HashSet::new(),
             hovered_row: None,
+            block_selection: None,
+            selected_rows: HashSet::new(),
+            selection_focus,
+            press: None,
             interest: Interest::ThisPage,
             focused_rows: 0,
             cycle: RebuildCycle::new(),
@@ -1403,6 +1418,7 @@ impl PageView {
         // here, while the old page is still the one this view shows (§3.8).
         self.editor.update(cx, |e, cx| e.end(cx));
         self.finish_property_edit(cx);
+        self.clear_block_selection(cx);
         let prev = std::mem::replace(&mut self.mode, next);
         // Every opening of the feed counts as a page change: it starts a fresh window of
         // days and builds them from the default query, so the view it replaces must not
@@ -1630,6 +1646,7 @@ impl PageView {
         // A live composition defers `begin` (editor.rs §13.5): the editor still targets
         // the old row, so its store text may be empty without the row being finished. The
         // deferred `begin` emits `Switched`, which finishes it then (see on_editor_event).
+        self.clear_block_selection(cx);
         let composing = self.editor.read(cx).composing();
         let previous = self.property_edit.take();
         self.property_edit = self.is_property_block(&block).then(|| block.clone());
@@ -1834,6 +1851,7 @@ impl PageView {
         self.sync_preferences(cx);
         let store = self.app.read(cx).version;
         self.rebuild_rows(cx);
+        self.refresh_block_selection(cx);
         self.interest = self.interest_after_build();
         // Every path through `rebuild_rows` ends with the list spliced, including the
         // early returns for a missing page or header: clear the whole reason set here, in
@@ -2855,6 +2873,8 @@ impl PageView {
                     self.edit(t.page.clone(), f, None, None, window, cx);
                 }
             }
+            EditorEvent::SelectBlocks { up } => self.select_from_editor(&t, *up, window, cx),
+            EditorEvent::SelectAllBlocks => self.select_all_blocks(&t.page, window, cx),
             EditorEvent::Restore(_)
             | EditorEvent::Blurred
             | EditorEvent::Switched { .. }
@@ -3639,6 +3659,10 @@ impl PageView {
                         }
                     }
                     if let Some(r) = &row2 {
+                        if e.modifiers.shift && this.shift_click_row(r, window, cx) {
+                            cx.stop_propagation();
+                            return;
+                        }
                         // The click is answered in the rendered text; the caret goes into
                         // the source, which markup makes longer (`[[Ana]]` shows `Ana`).
                         let (Ok(i) | Err(i)) = ix;
@@ -3837,9 +3861,30 @@ impl PageView {
             CONTENT_PADDING_X
         };
         let row_gutter = if self.compact { 0. } else { ROW_GUTTER };
+        let selected = self.is_block_selected(r);
+        let pressed = r.clone();
+        let dragged = r.clone();
         div()
             .id(("row", ix))
             .debug_selector(move || format!("row-{ix}"))
+            .when(selected, |d| {
+                d.bg(th.selection).child(
+                    div()
+                        .absolute()
+                        .size_0()
+                        .debug_selector(move || format!("row-selected-{ix}")),
+                )
+            })
+            .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                if e.button == MouseButton::Left {
+                    this.press_row(&pressed);
+                }
+            }))
+            .on_mouse_move(
+                cx.listener(move |this, e: &gpui::MouseMoveEvent, window, cx| {
+                    this.drag_over_row(&dragged, e, window, cx)
+                }),
+            )
             .relative()
             .ml(px(row_gutter))
             .mr(px(pad_x))
@@ -6484,6 +6529,7 @@ impl Render for PageView {
             // the listener cannot read the list here (its state is borrowed during the
             // scroll), so `render` reads the new offset.
             .on_scroll_wheel(cx.listener(|_, _: &gpui::ScrollWheelEvent, _, cx| cx.notify()))
+            .child(self.render_selection_keys(cx))
             .child(
                 list(self.list.clone(), move |ix, window, cx| {
                     // List items are laid out as roots, which shrink to their content; a

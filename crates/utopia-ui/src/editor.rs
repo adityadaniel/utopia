@@ -93,6 +93,10 @@ pub enum EditorEvent {
     },
     Blurred,
     VimChanged,
+    SelectBlocks {
+        up: bool,
+    },
+    SelectAllBlocks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1710,6 +1714,10 @@ impl BlockEditor {
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        let len = self.field.text.len();
+        if self.field.sel == (0..len) && !self.field.composing() {
+            return self.emit_after_commit(EditorEvent::SelectAllBlocks, cx);
+        }
         self.field.move_to(0);
         let len = self.field.text.len();
         self.field.select_to(len);
@@ -2114,6 +2122,9 @@ impl BlockEditor {
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         let to = self.field.vertical(true).unwrap_or(0);
+        if to == 0 && self.field.cursor() == 0 && !self.field.composing() {
+            return self.emit_after_commit(EditorEvent::SelectBlocks { up: true }, cx);
+        }
         self.field.select_to(to);
         cx.notify();
     }
@@ -2121,6 +2132,9 @@ impl BlockEditor {
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
         let len = self.field.text.len();
         let to = self.field.vertical(false).unwrap_or(len);
+        if to == len && self.field.cursor() == len && !self.field.composing() {
+            return self.emit_after_commit(EditorEvent::SelectBlocks { up: false }, cx);
+        }
         self.field.select_to(to);
         cx.notify();
     }
@@ -2372,6 +2386,9 @@ impl BlockEditor {
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.field.selecting = false;
+        }
         if self.field.selecting {
             let ix = self.field.index_at(e.position);
             self.field.select_to(ix);

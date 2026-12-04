@@ -463,7 +463,9 @@ Implemented:
   + one-click Link, co-reference and date filters, attributes + page metadata header, aliases UI,
   journal and page templates (`templates/<name>` pages), extract block to page, drag across
   pages, block embeds (`{{embed: ((uid))}}`), quick capture (in-app and system-wide hotkey,
-  plus `utopia capture`), stacked panes (DESIGN.md §4.3/§4.4, PRD §9.2.1; replaced split panes), Roam JSON import, OPML export.
+  plus `utopia capture`), block selection (FR-2.21: Shift+↑/↓ past a block's edge, Shift+Click,
+  a drag across rows, or Cmd+A twice selects whole blocks; Cmd+C copies them as nested Markdown,
+  Cmd+X and Backspace delete them in one undo step; `page_view/block_selection.rs`), stacked panes (DESIGN.md §4.3/§4.4, PRD §9.2.1; replaced split panes), Roam JSON import, OPML export.
   Tasks view (PRD §9.2.2, DESIGN.md §4.5, `GoTasks` ⇧⌘X): every to-do grouped by page, Open /
   Done / All, ticks through the page's own command; it covers the stack like the graph view
   and gives it back when a page opens. `cargo run -p xtask -- seed-tasks <graph>` seeds its shots.

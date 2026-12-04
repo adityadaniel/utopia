@@ -129,6 +129,7 @@ pub const INPUT_CONTEXT: &str = "LineInput";
 pub const VIM_NORMAL_CONTEXT: &str = "VimNormal";
 pub const VIM_INSERT_CONTEXT: &str = "VimInsert";
 pub const VIM_VISUAL_CONTEXT: &str = "VimVisual";
+pub const BLOCK_SELECTION_CONTEXT: &str = "BlockSelection";
 
 /// Where an action is grouped in the Settings editor and the cheat sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,6 +182,8 @@ pub struct ActionDoc {
 
 const EDITOR: Option<&str> = Some("BlockEditor");
 const TEXT: Option<&str> = Some("BlockEditor || LineInput");
+const TEXT_OR_BLOCKS: Option<&str> = Some("BlockEditor || LineInput || BlockSelection");
+const EDITOR_OR_BLOCKS: Option<&str> = Some("BlockEditor || BlockSelection");
 /// The main window, outside any text field (its fields' contexts are deeper and win).
 const WORKSPACE: Option<&str> = Some("Workspace");
 /// Only while a `[[`, `#`, `((` or `/` menu is open, so the same key can keep its
@@ -414,7 +417,7 @@ pub const CATALOG: &[ActionDoc] = &[
         label: "Copy",
         category: Category::Editing,
         keys: "cmd-c",
-        context: TEXT,
+        context: TEXT_OR_BLOCKS,
         help: "",
     },
     ActionDoc {
@@ -422,7 +425,7 @@ pub const CATALOG: &[ActionDoc] = &[
         label: "Cut",
         category: Category::Editing,
         keys: "cmd-x",
-        context: TEXT,
+        context: TEXT_OR_BLOCKS,
         help: "",
     },
     ActionDoc {
@@ -438,15 +441,15 @@ pub const CATALOG: &[ActionDoc] = &[
         label: "Select All",
         category: Category::Editing,
         keys: "cmd-a",
-        context: TEXT,
-        help: "Select everything in the block.",
+        context: TEXT_OR_BLOCKS,
+        help: "Select everything in the block; again, every block on the page.",
     },
     ActionDoc {
         action: "Backspace",
         label: "Backspace",
         category: Category::Editing,
         keys: "backspace",
-        context: TEXT,
+        context: TEXT_OR_BLOCKS,
         help: "Delete backwards; at the start of a block it joins with the one above.",
     },
     ActionDoc {
@@ -454,7 +457,7 @@ pub const CATALOG: &[ActionDoc] = &[
         label: "Forward Delete",
         category: Category::Editing,
         keys: "delete",
-        context: TEXT,
+        context: TEXT_OR_BLOCKS,
         help: "Delete the character after the caret.",
     },
     ActionDoc {
@@ -510,16 +513,16 @@ pub const CATALOG: &[ActionDoc] = &[
         label: "Select Up",
         category: Category::Editing,
         keys: "shift-up",
-        context: EDITOR,
-        help: "Extend the selection up.",
+        context: EDITOR_OR_BLOCKS,
+        help: "Extend the selection up; from the start of a block, select whole blocks.",
     },
     ActionDoc {
         action: "SelectDown",
         label: "Select Down",
         category: Category::Editing,
         keys: "shift-down",
-        context: EDITOR,
-        help: "Extend the selection down.",
+        context: EDITOR_OR_BLOCKS,
+        help: "Extend the selection down; from the end of a block, select whole blocks.",
     },
     ActionDoc {
         action: "WordLeft",
@@ -794,7 +797,7 @@ pub const CATALOG: &[ActionDoc] = &[
         label: "Cancel",
         category: Category::Editing,
         keys: "escape",
-        context: TEXT,
+        context: TEXT_OR_BLOCKS,
         help: "Close the open menu or panel, or leave the block.",
     },
     ActionDoc {
