@@ -574,7 +574,30 @@ pub fn delete_blocks(
     zoom: Option<&BlockId>,
     collapsed: &dyn Fn(&BlockId) -> bool,
 ) -> Result<Plan, DomainError> {
-    let ids = block_ids(st, id, count)?;
+    delete_roots(st, &block_roots(st, id, count)?, now, zoom, collapsed)
+}
+
+pub fn selection_roots(st: &PageState, selected: &[BlockId]) -> Vec<BlockId> {
+    selected
+        .iter()
+        .filter(|id| st.is_live(id) && !st.ancestors(id).iter().any(|a| selected.contains(a)))
+        .cloned()
+        .collect()
+}
+
+pub fn delete_roots(
+    st: &PageState,
+    roots: &[BlockId],
+    now: i64,
+    zoom: Option<&BlockId>,
+    collapsed: &dyn Fn(&BlockId) -> bool,
+) -> Result<Plan, DomainError> {
+    let id = roots.first().ok_or(DomainError::NoOp)?;
+    let mut ids = Vec::new();
+    for r in roots {
+        node(st, r)?;
+        ids.extend(st.subtree(r, true));
+    }
     if ids.is_empty() {
         return Err(DomainError::NoOp);
     }
@@ -1518,6 +1541,44 @@ mod tests {
         assert_eq!(
             restore_after(&st, std::slice::from_ref(&missing), &ids[0], false),
             Err(DomainError::BlockNotFound(missing))
+        );
+    }
+
+    #[test]
+    fn fr_2_21_selection_roots_drop_blocks_whose_ancestor_is_selected() {
+        let (st, ids) = page_with(&[("a", 0), ("b", 1), ("c", 2), ("d", 0)]);
+        assert_eq!(
+            selection_roots(&st, &ids),
+            vec![ids[0].clone(), ids[3].clone()]
+        );
+        assert_eq!(
+            selection_roots(&st, &ids[1..]),
+            vec![ids[1].clone(), ids[3].clone()]
+        );
+    }
+
+    #[test]
+    fn fr_2_21_a_selection_from_a_child_to_its_uncle_copies_each_root_from_the_margin() {
+        let (st, ids) = page_with(&[("a", 0), ("b", 1), ("c", 2), ("d", 0)]);
+        let roots = selection_roots(&st, &ids[1..]);
+        assert_eq!(
+            crate::markdown::blocks_to_markdown(&st, &roots),
+            "- b\n  - c\n- d\n"
+        );
+    }
+
+    #[test]
+    fn fr_2_21_delete_roots_tombstones_every_subtree_in_one_command() {
+        let (mut st, ids) = page_with(&[("a", 0), ("b", 1), ("c", 0), ("d", 0)]);
+        let plan =
+            delete_roots(&st, &[ids[1].clone(), ids[2].clone()], 10, None, &|_| false).unwrap();
+        assert_eq!(plan.cmds.len(), 1);
+        assert_eq!(plan.focus.as_ref().map(|f| &f.block), Some(&ids[3]));
+        apply(&mut st, &plan);
+        assert_eq!(rows(&st), vec![("a".into(), 0), ("d".into(), 0)]);
+        assert_eq!(
+            delete_roots(&st, &[], 10, None, &|_| false),
+            Err(DomainError::NoOp)
         );
     }
 }

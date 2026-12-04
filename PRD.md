@@ -241,7 +241,7 @@ A **block** is `{ id, page_id, parent_id, position, depth, text, type, checked, 
 
 ### 6.2 Editing model
 
-- **One focused block at a time** owns the caret in v1. Cross-block selection is P1; this is a deliberate de-risking choice because cross-block selection + IME + rich runs is where GPUI text editing is weakest.
+- **One focused block at a time** owns the caret in v1. Whole blocks can be selected (FR-2.21), but a text selection never crosses a block. Cross-block text selection is P1; this is a deliberate de-risking choice because cross-block selection + IME + rich runs is where GPUI text editing is weakest.
 - The block body is **markdown-subset source text** (`**bold**`, `_italic_`, `~~strike~~`, `` `code` ``, `[[Page]]`, `((uid))`, `#tag`). Rationale in §10.6.
 - Inline reference tokens are rendered as styled runs inside the same shaped line, not as child widgets. Hit-testing maps x-offset → byte range → token. This keeps IME viable and layout cheap.
 
@@ -269,6 +269,7 @@ A **block** is `{ id, page_id, parent_id, position, depth, text, type, checked, 
 | FR-2.18 | (P1) **Extract block to page**: converts a block (with its subtree) into a new page whose first block is a reference back, replacing the original block with a `[[Title]]` link. One undo step. |
 | FR-2.19 | (P1) **Global quick capture**: a system-wide hotkey opens a floating single-block capture window that appends to today's daily note and closes on `Esc`. |
 | FR-2.20 | Right-clicking a block's bullet (the drag handle, DESIGN.md §3.1) opens a **block menu** with Copy block reference (`((uid))`), Copy block ID (the bare ULID), and Text / Heading 1 / Heading 2 / Heading 3 with the current kind checked. A kind change is one `Command` through the store and one undo step. An item click, a click outside, Escape, or a second right-click dismisses the menu. Only one block menu is open per workspace, and its state stays local. |
+| FR-2.21 | (P1) **Block selection**: whole blocks of one page can be selected, drawn with the selection fill behind each row. It starts from the block being edited with `Shift+↑` at its start or `Shift+↓` at its end, with `Shift+Click` on another block of the same page, by dragging the pointer from one block into another, or with `Cmd+A` once the block's text is all selected (that selects every block on the page). A selected block brings its subtree. `Shift+↑/↓` grows or shrinks the selection, `Cmd+A` selects every block, `Cmd+C` copies it as nested Markdown (FR-2.11), `Cmd+X` copies and deletes it, `Backspace`/`Delete` delete it, and `Esc` or a click in text ends it. A delete is one undo step and tombstones the blocks (§2.3.7). The selection is local view state (rule 9). Text selection across blocks stays out of scope (§6.2). |
 
 ### 6.4 Acceptance criteria
 
