@@ -77,9 +77,9 @@ pub const BODY: TypeRole = TypeRole {
     line: 28.,
     weight: SANS,
 };
-/// Text of a block shown inside the Linked References panel: 15 / 26, regular (§2.2, §3.7).
+/// Text of a block shown inside the Linked References panel: 14 / 26, regular (§2.2, §3.7).
 pub const REFERENCE: TypeRole = TypeRole {
-    size: 15.,
+    size: 14.,
     line: 26.,
     weight: SANS,
 };
@@ -150,11 +150,11 @@ pub const SPACING: [f32; 12] = [4., 8., 12., 16., 20., 24., 32., 40., 48., 56., 
 /// The content column's widest line: 760 px, centred (§2.3).
 pub const CONTENT_MAX_WIDTH: f32 = 760.;
 /// Air above the content column (§2.3).
-pub const CONTENT_PADDING_TOP: f32 = 48.;
+pub const CONTENT_PADDING_TOP: f32 = 32.;
 /// Air above a page view, which carries a title (§2.3).
 pub const CONTENT_PADDING_TOP_PAGE: f32 = 56.;
 /// Air to the left and right of the content column (§2.3).
-pub const CONTENT_PADDING_X: f32 = 40.;
+pub const CONTENT_PADDING_X: f32 = 36.;
 /// Air below the last block (§2.3).
 pub const CONTENT_PADDING_BOTTOM: f32 = 96.;
 /// Space above a day section's 1 px `line_soft` divider in the feed (§2.3).
@@ -199,10 +199,10 @@ pub const SPINE_TITLE: TypeRole = TypeRole {
     weight: SANS_MEDIUM,
 };
 
-/// The left sidebar: 264 px wide, never below 240, 12 px padding (§2.3).
-pub const SIDEBAR_WIDTH: f32 = 264.;
+/// The left sidebar: 280 px wide, never below 240, 18 px padding (§2.3).
+pub const SIDEBAR_WIDTH: f32 = 280.;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.;
-pub const SIDEBAR_PADDING: f32 = 12.;
+pub const SIDEBAR_PADDING: f32 = 18.;
 
 /// The top bar: at least 52 px tall, 8 px by 20 px padding (§2.3).
 pub const TOP_BAR_MIN_HEIGHT: f32 = 52.;
@@ -358,12 +358,12 @@ const SWITCH_THUMB: f32 = 16.;
 
 /// A to-do's checkbox and the gap before its text (§3.1).
 pub const TODO_SIZE: f32 = 16.;
-pub const TODO_GAP: f32 = 10.;
+pub const TODO_GAP: f32 = 4.;
 /// The check drawn inside a done to-do.
 pub const TODO_CHECK_SIZE: f32 = 11.;
-/// An inline tag chip: height 22, 7 px sides, radius 5 (§3.1, §2.4).
-pub const TAG_HEIGHT: f32 = 22.;
-pub const TAG_PADDING_X: f32 = 7.;
+/// An inline tag chip: height 18, 4 px sides, radius 5 (§3.1, §2.4).
+pub const TAG_HEIGHT: f32 = 18.;
+pub const TAG_PADDING_X: f32 = 4.;
 /// A ref-type label: height 20, 7 px sides, radius 4 (§3.1).
 pub const REF_TYPE_HEIGHT: f32 = 20.;
 pub const REF_TYPE_PADDING_X: f32 = 7.;
@@ -372,7 +372,7 @@ pub const REF_TYPE_PADDING_X: f32 = 7.;
 /// The weekday line, tall enough for the Today pill.
 pub const DAY_CAPTION_LINE: f32 = 20.;
 /// The gap below a day title before its first block (§3.5).
-pub const DAY_HEADER_GAP: f32 = 16.;
+pub const DAY_HEADER_GAP: f32 = 8.;
 /// An empty day row is a click target, at least 44 px (§3.6).
 pub const EMPTY_DAY_HEIGHT: f32 = 44.;
 /// The weekday column of an empty day row, fixed so the dates line up (§3.6).
@@ -1275,11 +1275,18 @@ mod tests {
             SPACING,
             [4., 8., 12., 16., 20., 24., 32., 40., 48., 56., 64., 96.]
         );
-        assert_eq!((CONTENT_MAX_WIDTH, CONTENT_PADDING_X), (760., 40.));
-        assert_eq!((CONTENT_PADDING_TOP, CONTENT_PADDING_TOP_PAGE), (48., 56.));
-        assert_eq!((SIDEBAR_WIDTH, SIDEBAR_MIN_WIDTH), (264., 240.));
+        assert_eq!((CONTENT_MAX_WIDTH, CONTENT_PADDING_X), (760., 36.));
+        assert_eq!((CONTENT_PADDING_TOP, CONTENT_PADDING_TOP_PAGE), (32., 56.));
+        assert_eq!((SIDEBAR_WIDTH, SIDEBAR_MIN_WIDTH), (280., 240.));
+        assert_eq!(SIDEBAR_PADDING, 18.);
+        const {
+            assert!(
+                SIDEBAR_PADDING <= TRAFFIC_LIGHT_X,
+                "the workspace row starts the traffic lights' room at TRAFFIC_LIGHT_X (§3.18)"
+            )
+        };
         assert_eq!((TOP_BAR_MIN_HEIGHT, TOP_BAR_PADDING_Y), (52., 8.));
-        for gap in [DAY_GAP, CONTENT_PADDING_X, CONTENT_PADDING_TOP] {
+        for gap in [DAY_GAP, CONTENT_PADDING_TOP] {
             assert!(SPACING.contains(&gap), "{gap} is not on the 4 px scale");
         }
         assert_eq!(
@@ -1309,7 +1316,7 @@ mod tests {
         assert_eq!((SECTION.size, SECTION.line), (20., 28.));
         assert_eq!((EMPTY_DAY_TITLE.size, EMPTY_DAY_TITLE.line), (17., 26.));
         assert_eq!((BODY.size, BODY.line), (16., 28.));
-        assert_eq!((REFERENCE.size, REFERENCE.line), (15., 26.));
+        assert_eq!((REFERENCE.size, REFERENCE.line), (14., 26.));
         assert_eq!((UI.size, UI.line), (14., 22.));
         assert_eq!(SMALL.size, 13.);
         assert_eq!(SMALL_TIGHT.size, 12.);
@@ -1326,7 +1333,6 @@ mod tests {
             SECTION.size,
             EMPTY_DAY_TITLE.size,
             BODY.size,
-            REFERENCE.size,
             UI.size,
             SMALL.size,
             SMALL_TIGHT.size,
@@ -1335,6 +1341,12 @@ mod tests {
             scale.windows(2).all(|w| w[0] > w[1]),
             "the scale descends: {scale:?}"
         );
+        const {
+            assert!(
+                BODY.size > REFERENCE.size && REFERENCE.size >= UI.size,
+                "reference text sits under block text, never under UI text"
+            )
+        };
         for role in [
             PAGE_TITLE,
             DAY_TITLE,

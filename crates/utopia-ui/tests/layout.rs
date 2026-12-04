@@ -17,7 +17,8 @@ use utopia_ui::pane_stack::{Click, Origin};
 use utopia_ui::settings::{SettingsView, Tab};
 use utopia_ui::theme::{
     Theme, BLOCK_TEXT_LEFT, CHILD_INDENT, CONTENT_PADDING_X, DAY_DIVIDER_BELOW, DAY_GAP,
-    NARROW_INDENT, REFERENCE, SIDEBAR_WIDTH, VIM_CURSOR_MIN_WIDTH,
+    DAY_HEADER_GAP, NARROW_INDENT, REFERENCE, SIDEBAR_WIDTH, TAG_HEIGHT, TODO_GAP,
+    VIM_CURSOR_MIN_WIDTH,
 };
 use utopia_ui::workspace::Workspace;
 
@@ -204,12 +205,13 @@ fn outline_rows_indent_and_stack(cx: &mut TestAppContext) {
         "Linked References sit below the outline"
     );
     // List items shrink to their content unless wrapped; the header's rule and count
-    // must span the column inside its 40 px margins (DESIGN.md §2.3). The column is a
+    // must span the column inside its side padding (DESIGN.md §2.3). The column is a
     // readable width, centred in the pane.
     let column = f32::from(main.size.width).min(760.);
     let left = (f32::from(main.size.width) - column) / 2.;
     assert!(
-        approx(refs.origin.x - main.origin.x, left + 40.) && approx(refs.size.width, column - 80.),
+        approx(refs.origin.x - main.origin.x, left + CONTENT_PADDING_X)
+            && approx(refs.size.width, column - 2. * CONTENT_PADDING_X),
         "refs header spans the column: {refs:?} {main:?}"
     );
 }
@@ -914,9 +916,9 @@ fn block_rows_follow_the_line_grid_and_the_thread(cx: &mut TestAppContext) {
 }
 
 /// DESIGN.md §3.5: a mono weekday label above the day's title, a Today pill on today, and
-/// 16 px between the title and the first block.
+/// DAY_HEADER_GAP between the title and the first block.
 #[gpui::test]
-fn day_header_has_a_weekday_label_pill_and_sixteen_px_gap(cx: &mut TestAppContext) {
+fn day_header_has_a_weekday_label_pill_and_header_gap(cx: &mut TestAppContext) {
     let cx = setup(cx);
     cx.simulate_input("today's note");
     cx.simulate_keystrokes("escape");
@@ -942,8 +944,11 @@ fn day_header_has_a_weekday_label_pill_and_sixteen_px_gap(cx: &mut TestAppContex
         "the pill follows the weekday label: {pill:?} {weekday:?}"
     );
     assert!(
-        approx(row.origin.y - (date.origin.y + date.size.height), 16.),
-        "16 px below the title before the first block: {date:?} {row:?}"
+        approx(
+            row.origin.y - (date.origin.y + date.size.height),
+            DAY_HEADER_GAP
+        ),
+        "DAY_HEADER_GAP below the title before the first block: {date:?} {row:?}"
     );
 }
 
@@ -1342,12 +1347,12 @@ fn references_panel_is_a_bordered_well(cx: &mut TestAppContext) {
     let (left, right) = column(cx);
     assert_eq!(
         f32::from(header.origin.x),
-        left + 40.,
-        "the panel is inset 40 px in the column: {header:?}"
+        left + CONTENT_PADDING_X,
+        "the panel is inset by the column's padding: {header:?}"
     );
     assert_eq!(
         f32::from(header.size.width),
-        right - left - 80.,
+        right - left - 2. * CONTENT_PADDING_X,
         "and spans the column minus its insets: {header:?}"
     );
     assert_eq!(
@@ -1935,8 +1940,8 @@ fn tag_pages_are_chips_not_pages(cx: &mut TestAppContext) {
     let chip = bounds(cx, "tag-chip-atlas");
     let header = bounds(cx, "tags-header");
     assert!(
-        approx(chip.size.height, 22.),
-        "a tag is a 22 px chip: {chip:?}"
+        approx(chip.size.height, TAG_HEIGHT),
+        "a tag is a {TAG_HEIGHT} px chip: {chip:?}"
     );
     assert!(
         chip.origin.y >= header.origin.y,
@@ -2813,7 +2818,7 @@ fn block_affordances_appear_on_hover(cx: &mut TestAppContext) {
     );
 }
 
-/// DESIGN.md §3.1: the to-do box is a drawn 16 px control with a 10 px gap before the
+/// DESIGN.md §3.1: the to-do box is a drawn 16 px control with a TODO_GAP before the
 /// text, and clicking it checks the to-do (the box, not the font's ☐ glyph, is the target).
 #[gpui::test]
 fn todo_box_is_a_drawn_control(cx: &mut TestAppContext) {
@@ -2832,8 +2837,11 @@ fn todo_box_is_a_drawn_control(cx: &mut TestAppContext) {
         "the box sits left of the text: {boxed:?} {content:?}"
     );
     assert!(
-        approx(content.origin.x - (boxed.origin.x + boxed.size.width), 10.),
-        "10 px between the box and the text: {boxed:?} {content:?}"
+        approx(
+            content.origin.x - (boxed.origin.x + boxed.size.width),
+            TODO_GAP
+        ),
+        "TODO_GAP between the box and the text: {boxed:?} {content:?}"
     );
     cx.simulate_click(boxed.center(), gpui::Modifiers::default());
     cx.run_until_parked();

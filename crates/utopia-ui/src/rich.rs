@@ -919,7 +919,7 @@ mod tests {
         assert_eq!(chip.end, r.text.len(), "the chip covers the whole tag");
     }
 
-    /// A chip is 22 px tall, so a run that crosses four lines needs four fills; a single
+    /// A chip is shorter than its line, so a run that crosses four lines needs four fills; a single
     /// tall rect would leave the middle two lines blank.
     #[test]
     fn a_wrapped_tag_chip_fills_every_visual_line() {
@@ -935,10 +935,11 @@ mod tests {
         assert_eq!(rects.len(), 4, "{rects:?}");
         for (i, r) in rects.iter().enumerate() {
             assert!(
-                (f32::from(r.origin.y) - (103. + 28. * i as f32)).abs() < 0.5,
+                (f32::from(r.origin.y) - (100. + (28. - TAG_HEIGHT) / 2. + 28. * i as f32)).abs()
+                    < 0.5,
                 "line {i}: {r:?}"
             );
-            assert!((f32::from(r.size.height) - 22.).abs() < 0.5, "{r:?}");
+            assert!((f32::from(r.size.height) - TAG_HEIGHT).abs() < 0.5, "{r:?}");
         }
         assert!(
             (f32::from(rects[0].origin.x) - 93.).abs() < 0.5,
