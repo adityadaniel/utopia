@@ -13,7 +13,7 @@ use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::pane_stack::{Entry, ViewMode};
 use utopia_ui::rich::LinkTarget;
-use utopia_ui::theme::{Theme, PANE_SPINE, PANE_WIDTH};
+use utopia_ui::theme::{Theme, PANE_SPINE, PANE_WIDTH, SIDEBAR_WIDTH};
 use utopia_ui::workspace::Workspace;
 
 fn today() -> NaiveDate {
@@ -380,8 +380,8 @@ fn spines_and_a_deep_stack_in_a_narrow_window(cx: &mut TestAppContext) {
     assert_eq!(last.size.width, px(PANE_WIDTH));
     let spine = cx.debug_bounds("stack-spine-8").expect("pane 8 is a spine");
     assert!(spine.size.width >= px(PANE_SPINE) - px(0.5));
-    // Nine spines and a pane need 880 px; the scroller has 696, so the oldest spines fold
-    // under one another at the left edge and the newest stay a full 40 px.
+    // Nine spines and a pane need 880 px; the scroller has 960 − SIDEBAR_WIDTH, so the oldest
+    // spines fold under one another at the left edge and the newest stay a full 40 px.
     assert_eq!(
         cx.debug_bounds("stack-pane-1").unwrap().origin.x,
         scroller.origin.x,
@@ -392,11 +392,13 @@ fn spines_and_a_deep_stack_in_a_narrow_window(cx: &mut TestAppContext) {
     cx.simulate_click(s7.center(), Modifiers::default());
     cx.run_until_parked();
     let (scroll, _) = ws.update(cx, |w, _| w.pane_scroll());
-    // Pane 7 sticks at 7 × 40 less the 224 px fold (9 × 40 + 560 − 696): 56.
-    assert_eq!(scroll, 7. * PANE_WIDTH - 56.);
+    // Pane 7 sticks at 7 × 40 less the fold (9 × 40 + 560 − the scroller's width).
+    let fold = 9. * PANE_SPINE + PANE_WIDTH - (960. - SIDEBAR_WIDTH);
+    let stuck = 7. * PANE_SPINE - fold;
+    assert_eq!(scroll, 7. * PANE_WIDTH - stuck);
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 7);
     let p7 = cx.debug_bounds("stack-pane-7").unwrap();
-    assert_eq!(p7.origin.x - scroller.origin.x, px(56.));
+    assert_eq!(p7.origin.x - scroller.origin.x, px(stuck));
     assert!(
         p7.right() <= scroller.right() + px(0.5),
         "pane 7 is whole: {p7:?}"

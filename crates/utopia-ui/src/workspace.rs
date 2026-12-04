@@ -3171,7 +3171,10 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .px_2()
+            .pl(px(
+                crate::theme::TRAFFIC_LIGHT_X - crate::theme::SIDEBAR_PADDING
+            ))
+            .pr_2()
             .when(lights, |d| {
                 d.child(
                     div()

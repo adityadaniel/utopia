@@ -87,7 +87,7 @@ The ramp. Each role is a `TypeRole` in `theme.rs` (size, line height and weight 
 | Block heading 3 | `H3_SIZE` | Sans | 17 / 24 | 600 |
 | Compact day title (empty day row, pinned day header) | `EMPTY_DAY_TITLE` | Sans | 17 / 26 | 600 |
 | Block text | `BODY` | Sans | 16 / 28 | 400 |
-| Reference block text | `REFERENCE` | Sans | 15 / 26 | 400 |
+| Reference block text | `REFERENCE` | Sans | 14 / 26 | 400 |
 | Workspace name | `WORKSPACE_NAME` | Sans | 15 / 22 | 600 |
 | UI text (nav, buttons, search) | `UI` | Sans | 14 / 22 | 400 (500 when active) |
 | Small (meta, footer, property keys) | `SMALL` | Sans | 13 / 20 | 400 |
@@ -106,18 +106,20 @@ Rules:
 
 **Spacing** (gaps and padding): 4px base. Allowed values: 4, 8, 12, 16, 20, 24, 32, 40, 48, 56, 64, 72, 96.
 
-Inside a component, a padding may be off the scale when it centres content in a fixed height or on the block line grid. These are the only ones: tag chip and Today pill 0 7, count badge 1 8, reference group header 14 top, property bar 6, checkbox gap 10, bullet-to-text 15. A new one is listed here with its reason.
+Inside a component, a padding may be off the scale when it centres content in a fixed height or on the block line grid. These are the only ones: Today pill 0 7, count badge 1 8, reference group header 14 top, property bar 6, bullet-to-text 15. A new one is listed here with its reason.
 
-- Content column: max width **760px**, centered, padding 48px top (56 on a page view), 40px sides, 96px bottom.
+Two layout paddings are off the scale on purpose: the content column's 36px sides and the sidebar's 18px padding. Both were chosen by eye in the tuning jig on 2026-12-04, between the scale's 32 and 40 and its 16 and 20.
+
+- Content column: max width **760px**, centered, padding 32px top (56 on a page view), 36px sides, 96px bottom.
 - Between days: 40px above the 1px `--line-soft` divider and **24px below it**, on every kind of day section (open day, empty-day group). The first day has no divider.
-- Sidebar: 12px padding.
+- Sidebar: 18px padding. The workspace row's own left padding is `TRAFFIC_LIGHT_X` minus that (2px), so the traffic lights' room still starts at x 20 and the workspace square at x 92 (§3.18).
 - Top bar: padding 8px 20px.
 
 **Dimensions** (fixed sizes of pieces; these are not gaps, so they need not be on the spacing scale). Each one is a constant in `theme.rs`:
 
 | Piece | Size |
 |---|---|
-| Sidebar | 264 wide (min 240) |
+| Sidebar | 280 wide (min 240) |
 | Top bar, and the window's top band (§3.18) | min 52 tall |
 | Traffic lights (close button's top left, room they take) | at 20, 19 / 64 wide |
 | Block line grid (Tight / Normal / Relaxed) | 22 + 2 / 24 + 2 / 26 + 4 (line + gap between blocks) |
@@ -128,7 +130,7 @@ Inside a component, a padding may be off the scale when it centres content in a 
 | Nav row / page row / search field | 34 / 32 / 36 tall |
 | Ghost icon button | 32 × 32 |
 | Ghost text button / quiet control | 32 / 28 tall |
-| Tag chip / Today pill / ref type label | 22 / 20 / 20 tall |
+| Tag chip / Today pill / ref type label | 18 / 20 / 20 tall |
 | Property row | min 36 tall, key column 140 |
 | Pane | 560 wide, header 44, spine 40 |
 
@@ -186,11 +188,11 @@ Each component lists its states. A state that is not listed does not change the 
 - Collapsed block: the bullet gets a 12px `--line-strong` ring around a 6px `--ink-3` dot, and the caret points right.
 - Caret: 12px chevron, `--bullet`. Shown on a block that has children, on hover and on the row being edited. The keyboard folds with the Collapse action, so the caret is not the only way.
 - Children: indent by 45px (31 margin + 13 padding + the 1px `--line` thread line). The thread line lines up under the parent bullet's center. Settings → Appearance → Indent offers a 26px step instead; the thread line follows.
-- Todo: a 16px checkbox, radius 4, checked fill `--link`, with a 10px gap before the text. Done todos: text `--muted` with a strikethrough.
+- Todo: a 16px checkbox, radius 4, checked fill `--link`, with a 4px gap before the text. Done todos: text `--muted` with a strikethrough.
 - Inline page link: `--link`, no underline, underline on hover.
 - Date link: same as page link (dates are pages).
 - External link (a web address, typed bare or as `[text](url)`): `--link`, underlined, followed by a thin space and `↗` in `--link` (not underlined), so it reads as leaving the app before it is clicked. The arrow is part of the link. Attachments and `utopia://` links stay in the app and get no arrow.
-- Tag: inline chip, height 22, padding 0 7px, radius 5, `--tag-bg` fill, `--tag-ink` text, 14px. The fill reaches up to 7px into the space on each side of the tag. Two chips separated by one space share it: each fill reaches half way, leaving 2px of paper between them (a text run cannot be made wider, §7).
+- Tag: inline chip, height 18, padding 0 4px, radius 5, `--tag-bg` fill, `--tag-ink` text, 14px. The fill reaches up to 4px into the space on each side of the tag. Two chips separated by one space share it: each fill reaches half way, leaving 2px of paper between them (a text run cannot be made wider, §7).
 - Ref type label (for example "Scheduled for this day"): height 20, padding 0 7px, radius 4, 1px `--line-strong` border, Mono 11px `--ink-3`, `--paper` fill.
 
 - Text caret: 2px wide, one line tall, `--link`; it blinks (§2.6). Selected text: `--selection` fill, the text keeps its color. An input-method composition has a 1px `--ink` underline. An empty block being edited shows the hint "Type, or [[ to link, # to tag, (( to reference" in `--muted`.
@@ -279,7 +281,7 @@ Every interactive element takes keyboard focus and shows the focus ring (§5).
 
 - Weekday label above the title: Mono 12 UPPERCASE `--muted` (for example "FRIDAY"). On today's date, add the Today pill after it.
 - Title: the page name exactly as stored (for example "November 6th, 2026"), Day title style. Don't reformat it, since it's also the page name that links point to. The title is a link to the day's page: `--link` on hover.
-- 16px gap below the title before the first block.
+- 8px gap below the title before the first block.
 - Above every day but the first: the day divider (§2.3: 40 above, 24 below).
 
 **Pinned day header.** When a day's own header has scrolled out of view and the day's blocks still fill the top of the column, a compact copy of the header is pinned at the top of the column, so you always know which day you are in.
@@ -562,7 +564,7 @@ Used by Settings (§4.9), the palette (§3.15), the reference filter (§3.7) and
 
 The system title bar is transparent: there is no separate strip with the window title. The traffic lights draw over the app's own **top band**, the 52px row that the top bar (§3.3) and the sidebar's workspace row (§3.2) share. The title is still set, so the Window menu and Mission Control name the window. The main window and Settings both work this way (`chrome::titlebar`).
 
-- **Where the lights are:** the close button's top left is at 20, 19 (`TRAFFIC_LIGHT_X`, `TRAFFIC_LIGHT_Y`), so the 14px buttons are centred on the band and start on the sidebar's content edge. They take 64 wide (`TRAFFIC_LIGHTS_WIDTH`: three buttons 23 apart, plus 4).
+- **Where the lights are:** the close button's top left is at 20, 19 (`TRAFFIC_LIGHT_X`, `TRAFFIC_LIGHT_Y`), so the 14px buttons are centred on the band and start 2px inside the sidebar's 18px padding. They take 64 wide (`TRAFFIC_LIGHTS_WIDTH`: three buttons 23 apart, plus 4).
 - **Room for them:** whatever is under them starts its first control 12px after the zoom button, at x 92: the workspace square when the sidebar is open; Back (or the view's title in the graph and PDF views) when it is collapsed. The graph and PDF headers are then as tall as the top bar.
 - **Collapsed sidebar:** the rail's top 52px is the top bar carried to the window's edge (`--paper`, 1px `--line-soft` under it), so the lights never sit across the rail's border. "»" sits under it.
 - **Full screen:** macOS hides the lights, so the room goes: the workspace square and Back go back to their own padding.
