@@ -1219,6 +1219,12 @@ mod appearance {
         w.run_until_parked();
     }
 
+    fn show_every_appearance_card(settings: gpui::AnyWindowHandle, cx: &mut TestAppContext) {
+        let s = VisualTestContext::from_window(settings, cx);
+        s.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1800.)));
+        s.run_until_parked();
+    }
+
     /// A main window and the Settings window, both open, as in the app.
     fn open_both(
         cx: &mut TestAppContext,
@@ -1237,6 +1243,7 @@ mod appearance {
         let settings =
             cx.add_window(move |window, cx| SettingsView::new(path, Tab::Appearance, window, cx));
         cx.run_until_parked();
+        show_every_appearance_card(settings.into(), cx);
         (main.into(), settings.into())
     }
 
@@ -1291,6 +1298,7 @@ mod appearance {
         let settings =
             cx.add_window(move |window, cx| SettingsView::new(path, Tab::Appearance, window, cx));
         cx.run_until_parked();
+        show_every_appearance_card(settings.into(), cx);
         let mut w = VisualTestContext::from_window(main, cx);
         let ws = w
             .update(|window, _| window.root::<Workspace>())
@@ -1388,6 +1396,7 @@ mod appearance {
                 "right_sidebar_width": 380.0,
                 "view_mode": "single",
                 "sync_realtime": "always",
+                "sf_variants": ["cv07", "cv06"],
             }))
         );
         assert!(
@@ -1406,6 +1415,87 @@ mod appearance {
             "system",
             "switching back is saved"
         );
+    }
+
+    #[gpui::test]
+    fn ap_1_an_sf_pro_variant_toggles_applies_and_is_saved(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_main, settings) = open_both(cx, dir.path());
+        let mut s = VisualTestContext::from_window(settings, cx);
+        s.run_until_parked();
+        assert!(s.update(|_, cx| appearance::sf_variant_on(cx, "cv07")));
+        assert!(!s.update(|_, cx| appearance::sf_variant_on(cx, "cv08")));
+
+        let row = s
+            .debug_bounds("settings-sf-variant-cv08")
+            .expect("the slashed zero row is shown with the System font");
+        s.simulate_click(row.center(), Modifiers::default());
+        s.run_until_parked();
+        assert!(s.update(|_, cx| appearance::sf_variant_on(cx, "cv08")));
+        assert_eq!(
+            settings_json(dir.path()).unwrap()["sf_variants"],
+            serde_json::json!(["cv07", "cv06", "cv08"])
+        );
+        assert_eq!(
+            s.update(|_, cx| UiFont::System
+                .features(&appearance::sf_variants(cx))
+                .tag_value_list()
+                .to_vec()),
+            [
+                ("cv07".to_string(), 1),
+                ("cv06".to_string(), 1),
+                ("cv08".to_string(), 1)
+            ]
+        );
+
+        let row = s.debug_bounds("settings-sf-variant-cv07").unwrap();
+        s.simulate_click(row.center(), Modifiers::default());
+        s.run_until_parked();
+        assert!(!s.update(|_, cx| appearance::sf_variant_on(cx, "cv07")));
+        assert_eq!(
+            settings_json(dir.path()).unwrap()["sf_variants"],
+            serde_json::json!(["cv06", "cv08"])
+        );
+
+        let reset = s
+            .debug_bounds("settings-sf-variants-reset")
+            .expect("Reset shows once the set differs from the default");
+        s.simulate_click(reset.center(), Modifiers::default());
+        s.run_until_parked();
+        assert_eq!(
+            s.update(|_, cx| appearance::sf_variants(cx)),
+            ["cv07", "cv06"]
+        );
+        assert_eq!(
+            settings_json(dir.path()).unwrap()["sf_variants"],
+            serde_json::json!(["cv07", "cv06"])
+        );
+    }
+
+    #[gpui::test]
+    fn ap_1_sf_pro_variants_are_offered_only_with_the_system_font(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"version": 1, "font": "geist", "sf_variants": ["cv08"]}"#,
+        )
+        .unwrap();
+        let (_main, settings) = open_both(cx, dir.path());
+        let mut s = VisualTestContext::from_window(settings, cx);
+        s.run_until_parked();
+        assert!(s.debug_bounds("settings-font-geist").is_some());
+        assert!(s.debug_bounds("settings-sf-variant-cv08").is_none());
+        assert!(s
+            .update(|_, cx| UiFont::Geist.features(&appearance::sf_variants(cx)))
+            .tag_value_list()
+            .is_empty());
+
+        let option = s.debug_bounds("settings-font-system").unwrap();
+        s.simulate_click(option.center(), Modifiers::default());
+        s.run_until_parked();
+        assert!(s.debug_bounds("settings-sf-variant-cv08").is_some());
+        assert!(s.update(|_, cx| appearance::sf_variant_on(cx, "cv08")));
+        assert!(s.debug_bounds("settings-sf-variants-reset").is_some());
     }
 
     /// ALL-5: density is a local preference like the font. Normal is the default; picking
@@ -1503,7 +1593,6 @@ mod appearance {
         let dir = tempfile::tempdir().unwrap();
         let (_main, settings) = open_both(cx, dir.path());
         let mut s = VisualTestContext::from_window(settings, cx);
-        s.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(900.)));
         s.run_until_parked();
 
         assert!(!s.update(|_, cx| appearance::smooth_caret(cx)));

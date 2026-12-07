@@ -5237,7 +5237,7 @@ impl Render for Workspace {
             .text_color(th.ink)
             .text_size(px(density.text_size()))
             .line_height(px(density.line_height()))
-            .ui_font_style(font)
+            .ui_font_style(font, cx)
             .child(left)
             .child(main_col)
             .children(right)
