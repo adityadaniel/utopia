@@ -3223,6 +3223,149 @@ fn clicking_a_property_row_edits_its_raw_block(cx: &mut TestAppContext) {
     bounds(cx, "property-status");
 }
 
+fn property_icon_choice(
+    cx: &mut VisualTestContext,
+    key: &str,
+) -> Option<utopia_core::property::PropertyIcon> {
+    let ws = cx
+        .update(|window, _| window.root::<Workspace>())
+        .flatten()
+        .expect("workspace root");
+    let app = ws.update(cx, |w, _| w.app().clone());
+    app.update(cx, |app, _| {
+        app.store
+            .property_icon_choices()
+            .expect("config page readable")
+            .chosen(key)
+    })
+}
+
+fn press(cx: &mut VisualTestContext, sel: &'static str) {
+    let at = bounds(cx, sel).center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn pi_1_every_property_row_draws_its_automatic_icon_on_one_edge(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (cx, _ids) = setup_properties_page(cx, dir.path());
+    let status = bounds(cx, "property-icon-0-status");
+    let owner = bounds(cx, "property-icon-1-person");
+    let title = bounds(cx, "page-title");
+    assert!(approx(status.size.width, 15.), "a 15 px icon: {status:?}");
+    assert!(
+        approx(status.origin.x, f32::from(owner.origin.x)),
+        "every icon starts on one edge: {status:?} {owner:?}"
+    );
+    assert!(
+        approx(status.origin.x, f32::from(title.origin.x)),
+        "the icon column starts on the title's edge: {status:?} {title:?}"
+    );
+}
+
+#[gpui::test]
+fn pi_3_choosing_an_icon_saves_it_for_the_key_and_redraws_the_row(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (cx, ids) = setup_properties_page(cx, dir.path());
+    let page_before = root_texts(cx);
+    press(cx, "property-icon-1");
+    bounds(cx, "property-icon-menu");
+    assert!(
+        cx.debug_bounds("property-edit").is_none(),
+        "clicking the icon opens the picker, not the row's raw text"
+    );
+    assert_eq!(editor_target(cx), None);
+    bounds(cx, "property-icon-automatic");
+
+    press(cx, "property-icon-choice-star");
+    assert_eq!(
+        property_icon_choice(cx, "owner"),
+        Some(utopia_core::property::PropertyIcon::Star)
+    );
+    bounds(cx, "property-icon-1-star");
+    assert_eq!(root_texts(cx), page_before, "the page itself is untouched");
+    assert_eq!(block_text(cx, &ids[1]), "owner:: [[Ana Lovelace]]");
+
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(property_icon_choice(cx, "owner"), None, "one undo step");
+    assert_eq!(root_texts(cx), page_before, "undo stays on this page");
+    assert_eq!(editor_target(cx), None);
+    bounds(cx, "property-icon-1-person");
+}
+
+#[gpui::test]
+fn pi_3_a_choice_written_elsewhere_redraws_an_open_page(cx: &mut TestAppContext) {
+    use utopia_core::property::PropertyIcon;
+    let dir = tempfile::tempdir().unwrap();
+    let (cx, _ids) = setup_properties_page(cx, dir.path());
+    bounds(cx, "property-icon-1-person");
+    let ws = cx
+        .update(|window, _| window.root::<Workspace>())
+        .flatten()
+        .expect("workspace root");
+    let app = ws.update(cx, |w, _| w.app().clone());
+    let write = |cx: &mut VisualTestContext, icon: PropertyIcon, structural: bool| {
+        app.update(cx, |app, cx| {
+            let page = app
+                .store
+                .set_property_icon("owner", Some(icon))
+                .unwrap()
+                .expect("the config page");
+            app.changed(vec![page], structural, cx);
+        });
+        cx.run_until_parked();
+    };
+
+    write(cx, PropertyIcon::Book, true);
+    bounds(cx, "property-icon-1-book");
+
+    write(cx, PropertyIcon::Bookmark, false);
+    bounds(cx, "property-icon-1-bookmark");
+}
+
+#[gpui::test]
+fn pi_3_escape_closes_the_icon_menu_and_nothing_else(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (cx, _ids) = setup_properties_page(cx, dir.path());
+    let ws = cx
+        .update(|window, _| window.root::<Workspace>())
+        .flatten()
+        .expect("workspace root");
+    let open = |cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| w.main_view().read(cx).property_icon_menu_open())
+    };
+    let page_before = root_texts(cx);
+    press(cx, "property-icon-1");
+    assert!(open(cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!open(cx), "Escape closes the menu");
+    assert_eq!(editor_target(cx), None);
+    assert_eq!(root_texts(cx), page_before);
+    assert_eq!(property_icon_choice(cx, "owner"), None);
+}
+
+#[gpui::test]
+fn pi_3_automatic_forgets_the_choice(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (cx, _ids) = setup_properties_page(cx, dir.path());
+    press(cx, "property-icon-0");
+    press(cx, "property-icon-choice-flag");
+    bounds(cx, "property-icon-0-flag");
+    assert_eq!(
+        property_icon_choice(cx, "Status"),
+        Some(utopia_core::property::PropertyIcon::Flag)
+    );
+
+    press(cx, "property-icon-0");
+    press(cx, "property-icon-automatic");
+    assert_eq!(property_icon_choice(cx, "status"), None);
+}
+
 /// DESIGN.md §3.8: Enter at the end of the last property row leaves the bar and focuses the
 /// first body block.
 #[gpui::test]

@@ -513,7 +513,7 @@ impl Workspace {
                                 cx.notify();
                                 true
                             } else {
-                                false
+                                this.close_property_icon_menus(cx)
                             }
                         })
                         .unwrap_or(false);
@@ -1550,6 +1550,20 @@ impl Workspace {
             .chain(self.panes.iter().map(|p| &p.view))
             .find(|v| v.entity_id() == id)
             .cloned()
+    }
+
+    fn close_property_icon_menus(&mut self, cx: &mut Context<Self>) -> bool {
+        let views: Vec<Entity<PageView>> = self
+            .stack
+            .iter()
+            .chain(self.panes.iter().map(|p| &p.view))
+            .filter(|v| v.read(cx).property_icon_menu_open())
+            .cloned()
+            .collect();
+        for view in &views {
+            view.update(cx, |v, cx| v.close_property_icon_menu(cx));
+        }
+        !views.is_empty()
     }
 
     /// Open from a click (`pane_stack::open`): `origin` is the pane the link was in.
@@ -2857,7 +2871,7 @@ impl Workspace {
         if self.sidebar_seen != Some(v) {
             self.sidebar_seen = Some(v);
             let store = &self.app.read(cx).store;
-            let all = store.list_pages(true).unwrap_or_default();
+            let all = store.visible_pages(true).unwrap_or_default();
             // The tag classification is cached by `AppState` on the index feed, never
             // computed from a frame (SB-2, rule 10).
             let tags = self.app.read(cx).tag_pages.clone();

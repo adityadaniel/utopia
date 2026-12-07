@@ -601,6 +601,22 @@ DESIGN.md §4.5.
 | TK-7 | The view and the sidebar count follow the index (`IndexUpdated`), so edits made elsewhere, including by sync, show without a refresh. |
 | TK-8 | With nothing to show, the view says so and how to make a to-do: `/To-do` or `Alt+Enter` in any block. |
 
+#### 9.2.3 Property icons (PI)
+
+Every row of the properties bar (DESIGN.md §3.8) starts with an icon that says what kind of
+value follows, the way Obsidian's property types do: a person before `author`, a calendar
+before `started`. The icon is picked automatically and can be changed per key for the whole
+graph. Only the icon changes: values are drawn as before, and nothing is validated. The
+storage decision is ADR 0017.
+
+| Id | Requirement |
+|---|---|
+| PI-1 | Every property row has an icon in the key column, the `aliases` row included; every key starts on the same edge. A key nothing matches gets the text icon. |
+| PI-2 | The automatic icon comes from the key first, then from the value. The key is compared lowercased, with `_`, `-` and spaces as one space, against a fixed table (`author`, `owner` → person; `started`, `due`, `published`, or a key ending in ` date`, ` at`, ` on` → calendar; `rating` → star; `tags`, `genre` → tag; `url` → link; and so on, `utopia_core::property`). An unknown key looks at the value: `yes`/`no`/`true`/`false` → check, a number or percentage → number, `http(s)://` or `www.` → link, an email → mail, `HH:MM` → clock, an unambiguous date (§5.5) or a link to a date → calendar, one page link as the whole value → page, two or more page links → list. Ambiguous numeric dates never count. |
+| PI-3 | Clicking a row's icon opens a menu of every icon plus **Automatic**; clicking the icon never starts editing the row. A choice, a click outside, a second click on the icon or Escape closes it. A choice applies to that key on every page. It is stored on the page `config/properties` as one `key:: icon-name` block per key, which is an ordinary page: it syncs, exports and can be edited by hand. The first choice creates the page; choosing an icon for a key already listed changes that block in place; Automatic tombstones it (rule 5). Each choice is one undo step. A key listed twice (two devices) keeps the first block, and the next choice folds the others away. Other open pages redraw when `config/properties` changes. |
+| PI-4 | The icon names are frozen: `text`, `person`, `people`, `calendar`, `clock`, `status`, `star`, `number`, `link`, `mail`, `phone`, `place`, `organization`, `tag`, `list`, `page`, `check`, `book`, `bookmark`, `globe`, `flag`. A name may be added, never renamed or removed. An unknown name on the config page is ignored (the automatic icon shows) and left as written. |
+| PI-5 | `config/properties` is a settings page, not a note: it is left out of the sidebar's page lists, Quick jump and `[[` completion, full-text search, query results, unlinked references and the graph view. Typing a query that starts with `config/` in Quick jump or `[[` finds it, so it can still be opened and edited by hand. Export, sync, `doctor` and the API's page list keep it like any page. |
+
 ### 9.3 Empty and error states
 
 | State | Behavior |
