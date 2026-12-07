@@ -557,7 +557,7 @@ impl Render for Root {
             .text_color(th.ink)
             .text_size(px(density.text_size()))
             .line_height(px(density.line_height()))
-            .ui_font_style(utopia_ui::appearance::ui_font(cx));
+            .ui_font_style(utopia_ui::appearance::ui_font(cx), cx);
         match &self.state {
             RootState::Ready(ready) => shell.child(ready.ws.clone()),
             RootState::Onboarding { input, error, .. } => {

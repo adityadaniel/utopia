@@ -17,7 +17,8 @@
 //!   "pinned": [],
 //!   "right_sidebar_width": 380.0,
 //!   "view_mode": "single",
-//!   "sync_realtime": "always"
+//!   "sync_realtime": "always",
+//!   "sf_variants": ["cv07", "cv06"]
 //! }
 //! ```
 //!
@@ -33,7 +34,8 @@
 //! is the width that sidebar was dragged to (RS-4); `view_mode` is `"single"` (the default)
 //! or `"panes"`, the main area's view mode (DESIGN.md §4.4, SP-6); `sync_realtime` is
 //! `"always"` (the default) or `"while_active"`, how long the realtime WebSocket stays open
-//! while sync runs (§12.3, `crate::sync_runner::LiveUpdates`). A missing file means defaults; an
+//! while sync runs (§12.3, `crate::sync_runner::LiveUpdates`); `sf_variants` lists the SF Pro
+//! character variants the System font turns on ([`SF_VARIANTS`], AP-1). A missing file means defaults; an
 //! unreadable file, an unknown value or a newer version is logged and read as far as it can
 //! be, never a panic (rule 11). Keys this version does not know are kept when the file is
 //! rewritten, so a newer release's preferences survive a round trip through an older one.
@@ -123,27 +125,110 @@ impl UiFont {
         }
     }
 
-    /// The OpenType features set with the family. System turns on SF Pro's tailed `l`
-    /// (`cv06`) and one-storey `a` (`cv07`). They are `cv` tags, not the `ss06`/`ss07`
-    /// sets, because those mean other things in Plex (Bulgarian forms); Menlo and the
-    /// bundled Plex faces have no `cv06`/`cv07`, so code and labels that inherit the
-    /// features from the window root do not change.
-    pub fn features(self) -> FontFeatures {
+    /// The OpenType features set with the family: System turns on the [`SF_VARIANTS`] in
+    /// `sf_variants` (AP-1). Only `cv` tags are offered: SF Mono, which inherits them from
+    /// the window root, has none, while its `ss03`/`ss04` would change its own digits.
+    pub fn features(self, sf_variants: &[String]) -> FontFeatures {
         match self {
-            UiFont::System => FontFeatures(Arc::new(vec![("cv06".into(), 1), ("cv07".into(), 1)])),
+            UiFont::System => sf_features(sf_variants.iter().map(String::as_str)),
             UiFont::IbmPlexSans | UiFont::Geist => FontFeatures::default(),
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SfVariant {
+    pub tag: &'static str,
+    pub label: &'static str,
+    pub sample: &'static str,
+}
+
+pub const SF_VARIANTS: &[SfVariant] = &[
+    SfVariant {
+        tag: "cv07",
+        label: "One-storey a",
+        sample: "a",
+    },
+    SfVariant {
+        tag: "cv06",
+        label: "Tailed lowercase l",
+        sample: "l",
+    },
+    SfVariant {
+        tag: "cv05",
+        label: "Serifed capital I",
+        sample: "I",
+    },
+    SfVariant {
+        tag: "cv03",
+        label: "Serifed capital J",
+        sample: "J",
+    },
+    SfVariant {
+        tag: "cv12",
+        label: "Serifed one",
+        sample: "1",
+    },
+    SfVariant {
+        tag: "cv02",
+        label: "Open four",
+        sample: "4",
+    },
+    SfVariant {
+        tag: "cv01",
+        label: "Straight-sided six and nine",
+        sample: "69",
+    },
+    SfVariant {
+        tag: "cv08",
+        label: "Slashed zero",
+        sample: "0",
+    },
+    SfVariant {
+        tag: "cv04",
+        label: "Vertically centred colon",
+        sample: "10:45",
+    },
+    SfVariant {
+        tag: "cv09",
+        label: "Small dollar sign",
+        sample: "$5",
+    },
+];
+
+pub const DEFAULT_SF_VARIANTS: &[&str] = &["cv07", "cv06"];
+
+pub fn sf_variant(tag: &str) -> Option<&'static SfVariant> {
+    SF_VARIANTS.iter().find(|v| v.tag == tag)
+}
+
+pub fn sf_features<'a>(tags: impl IntoIterator<Item = &'a str>) -> FontFeatures {
+    let tags: Vec<&str> = tags.into_iter().collect();
+    FontFeatures(Arc::new(
+        SF_VARIANTS
+            .iter()
+            .filter(|v| tags.contains(&v.tag))
+            .map(|v| (v.tag.to_string(), 1))
+            .collect(),
+    ))
+}
+
+fn default_sf_variants() -> Vec<String> {
+    DEFAULT_SF_VARIANTS.iter().map(|t| t.to_string()).collect()
+}
+
 /// Sets a [`UiFont`] on an element: its family and its features together, so neither can
 /// be set without the other. Children inherit both, as with `font_family`.
 pub trait UiFontExt: Styled + Sized {
-    fn ui_font_style(mut self, font: UiFont) -> Self {
+    fn ui_font_style(self, font: UiFont, cx: &App) -> Self {
+        self.family_with_features(font.family(), font.features(&sf_variants(cx)))
+    }
+
+    fn family_with_features(mut self, family: &'static str, features: FontFeatures) -> Self {
         let style = self.text_style().get_or_insert_with(Default::default);
-        style.font_family = Some(font.family().into());
+        style.font_family = Some(family.into());
         // `Some` even when empty, so a Plex sample under a System root drops the features.
-        style.font_features = Some(font.features());
+        style.font_features = Some(features);
         self
     }
 }
@@ -332,6 +417,7 @@ pub struct Prefs {
     /// the per-graph sync preferences: that struct denies unknown fields, so a newer app
     /// writing a key there would make an older one read the whole file as Off.
     pub sync_realtime: RealtimeMode,
+    pub sf_variants: Vec<String>,
     /// Keys this version does not understand, written back untouched.
     rest: Map<String, Value>,
 }
@@ -349,6 +435,7 @@ impl Default for Prefs {
             right_sidebar_width: RIGHT_SIDEBAR_DEFAULT_WIDTH,
             view_mode: ViewMode::default(),
             sync_realtime: RealtimeMode::default(),
+            sf_variants: default_sf_variants(),
             rest: Map::new(),
         }
     }
@@ -538,6 +625,37 @@ impl Prefs {
                 Vec::new()
             }
         };
+        let sf_variants = match rest.remove("sf_variants") {
+            None => default_sf_variants(),
+            Some(Value::Array(items)) => {
+                let mut on: Vec<String> = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Value::String(tag) => {
+                            if sf_variant(&tag).is_none() {
+                                warnings.push(format!(
+                                    "{FILE}: SF Pro variant {tag:?} is not one this version \
+                                     offers; keeping it but not applying it"
+                                ));
+                            }
+                            if !on.contains(&tag) {
+                                on.push(tag);
+                            }
+                        }
+                        other => warnings.push(format!(
+                            "{FILE}: ignoring SF Pro variant {other}; variants are tags"
+                        )),
+                    }
+                }
+                on
+            }
+            Some(v) => {
+                warnings.push(format!(
+                    "{FILE}: sf_variants should be a list of tags, not {v}; using the defaults"
+                ));
+                default_sf_variants()
+            }
+        };
         // The branch this preference came from stored the sidebar pins under
         // `pinned_pages`; the left sidebar's group (SB-3) and the right sidebar's tab (RS-3)
         // now share `pinned`, so fold the old list in rather than dropping it.
@@ -575,6 +693,7 @@ impl Prefs {
                 right_sidebar_width,
                 view_mode,
                 sync_realtime,
+                sf_variants,
                 rest,
             },
             warnings,
@@ -597,6 +716,15 @@ impl Prefs {
         m.insert("ref_children".into(), self.ref_children.into());
         m.insert("view_mode".into(), self.view_mode.key().into());
         m.insert("sync_realtime".into(), self.sync_realtime.key().into());
+        m.insert(
+            "sf_variants".into(),
+            Value::Array(
+                self.sf_variants
+                    .iter()
+                    .map(|t| Value::String(t.clone()))
+                    .collect(),
+            ),
+        );
         m.insert(
             "pinned".into(),
             Value::Array(
@@ -671,6 +799,42 @@ pub fn install(cx: &mut App, config_dir: &Path) -> Vec<String> {
 pub fn ui_font(cx: &App) -> UiFont {
     cx.try_global::<Appearance>()
         .map_or(UiFont::default(), |a| a.prefs.font)
+}
+
+pub fn sf_variants(cx: &App) -> Vec<String> {
+    cx.try_global::<Appearance>()
+        .map_or_else(default_sf_variants, |a| a.prefs.sf_variants.clone())
+}
+
+pub fn sf_variant_on(cx: &App, tag: &str) -> bool {
+    sf_variants(cx).iter().any(|t| t == tag)
+}
+
+pub fn set_sf_variant(cx: &mut App, tag: &str, on: bool, config_dir: &Path) -> std::io::Result<()> {
+    let a = cx.default_global::<Appearance>();
+    let at = a.prefs.sf_variants.iter().position(|t| t == tag);
+    match (at, on) {
+        (None, true) => a.prefs.sf_variants.push(tag.to_string()),
+        (Some(i), false) => {
+            a.prefs.sf_variants.remove(i);
+        }
+        _ => {}
+    }
+    cx.refresh_windows();
+    save_if_installed(cx, config_dir)
+}
+
+pub fn reset_sf_variants(cx: &mut App, config_dir: &Path) -> std::io::Result<()> {
+    cx.default_global::<Appearance>().prefs.sf_variants = default_sf_variants();
+    cx.refresh_windows();
+    save_if_installed(cx, config_dir)
+}
+
+fn save_if_installed(cx: &App, config_dir: &Path) -> std::io::Result<()> {
+    if config_dir.as_os_str().is_empty() {
+        return Ok(());
+    }
+    cx.global::<Appearance>().prefs.save(config_dir)
 }
 
 /// The family every window's root sets, so all text below it follows the setting.
@@ -900,14 +1064,54 @@ fn apply(cx: &mut App, font: UiFont) {
 mod tests {
     use super::*;
 
-    /// The System font gets SF Pro's tailed `l` and one-storey `a`; Plex Sans gets none.
     #[test]
-    fn system_font_turns_on_alternate_a_and_l() {
+    fn ap_1_system_font_defaults_to_the_one_storey_a_and_tailed_l() {
+        let defaults = Prefs::default().sf_variants;
         assert_eq!(
-            UiFont::System.features().tag_value_list(),
-            &[("cv06".to_string(), 1), ("cv07".to_string(), 1)]
+            UiFont::System.features(&defaults).tag_value_list(),
+            &[("cv07".to_string(), 1), ("cv06".to_string(), 1)]
         );
-        assert!(UiFont::IbmPlexSans.features().tag_value_list().is_empty());
+        assert!(UiFont::IbmPlexSans
+            .features(&defaults)
+            .tag_value_list()
+            .is_empty());
+        assert!(UiFont::Geist
+            .features(&defaults)
+            .tag_value_list()
+            .is_empty());
+    }
+
+    #[test]
+    fn ap_1_features_follow_the_catalogue_and_skip_unknown_tags() {
+        let on = vec!["cv08".to_string(), "ss03".to_string(), "cv01".to_string()];
+        assert_eq!(
+            UiFont::System.features(&on).tag_value_list(),
+            &[("cv01".to_string(), 1), ("cv08".to_string(), 1)]
+        );
+        assert!(UiFont::System.features(&[]).tag_value_list().is_empty());
+        for v in SF_VARIANTS {
+            assert!(v.tag.starts_with("cv"), "{}: SF Mono has no cv tags", v.tag);
+        }
+    }
+
+    #[test]
+    fn ap_1_sf_variants_missing_empty_and_junk() {
+        assert_eq!(Prefs::from_json("{}").0.sf_variants, ["cv07", "cv06"]);
+        let (p, w) = Prefs::from_json(r#"{"version": 1, "sf_variants": []}"#);
+        assert!(
+            p.sf_variants.is_empty(),
+            "an empty list turns every variant off"
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let (p, w) =
+            Prefs::from_json(r#"{"version": 1, "sf_variants": ["cv08", "cv08", 3, "cv99"]}"#);
+        assert_eq!(p.sf_variants, ["cv08", "cv99"]);
+        assert_eq!(w.len(), 2, "{w:?}");
+        let v: Value = serde_json::from_str(&p.to_json()).unwrap();
+        assert_eq!(v["sf_variants"], serde_json::json!(["cv08", "cv99"]));
+        let (p, w) = Prefs::from_json(r#"{"version": 1, "sf_variants": "cv08"}"#);
+        assert_eq!(p.sf_variants, ["cv07", "cv06"]);
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]
@@ -940,6 +1144,7 @@ mod tests {
                 "right_sidebar_width": 420.0,
                 "view_mode": "panes",
                 "sync_realtime": "always",
+                "sf_variants": ["cv07", "cv06"],
             })
         );
         assert_eq!(Prefs::from_json(&json), (p, vec![]));

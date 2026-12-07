@@ -103,7 +103,7 @@ both env vars at a scratch folder when trying the app so you never touch the use
 `{"version": 1, "font": "system" | "ibm-plex-sans" | "geist", "density": "tight" | "normal" | "relaxed",
 "indent": "wide" | "narrow", "ref_children": 2, "attribute-blocks": "compact" | "blocks", "pinned": [],
 "right_sidebar_width": 380.0, "view_mode": "single" | "panes", "vim": false,
-"sync_realtime": "always" | "while_active"}`
+"sync_realtime": "always" | "while_active", "sf_variants": ["cv07", "cv06"]}`
 (`utopia_ui::appearance`); a missing file or
 an unknown value means the default, logged; it is written atomically and keeps keys it does
 not know.

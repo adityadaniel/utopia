@@ -36,8 +36,8 @@
 //! Cmd+Q would quit the app mid-edit.
 
 use gpui::{
-    div, img, prelude::*, px, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    Keystroke, ScrollHandle, SharedString, Subscription, Window,
+    div, img, prelude::*, px, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable,
+    FontWeight, Keystroke, ScrollHandle, SharedString, Subscription, Window,
 };
 use std::path::PathBuf;
 
@@ -58,6 +58,8 @@ const RAIL_WIDTH: f32 = 220.;
 /// field and the Modal editing card. `ScrollHandle::scroll_to_item` counts them, so a clash
 /// link can bring the card that holds the other row into view (ST-3).
 const KEY_LIST_LEADING: usize = 4;
+const SF_VARIANT_TILE_WIDTH: f32 = 130.;
+const SF_VARIANT_PREVIEW: &str = "Ivy and Jill paid $1,469.07 at 10:45.";
 /// Screenshots are shown at a fixed size. gpui derives an image's aspect ratio from the
 /// decoded bytes, but that lands a frame after layout, so a width alone leaves the element
 /// at its intrinsic height; giving both keeps the box the right shape from the first frame.
@@ -610,6 +612,115 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn toggle_sf_variant(&mut self, tag: &'static str, cx: &mut Context<Self>) {
+        let on = !appearance::sf_variant_on(cx, tag);
+        self.status = appearance::set_sf_variant(cx, tag, on, &self.config_dir)
+            .err()
+            .map(|e| format!("Could not save {}: {e}", appearance::FILE).into());
+        cx.notify();
+    }
+
+    fn reset_sf_variants(&mut self, cx: &mut Context<Self>) {
+        self.status = appearance::reset_sf_variants(cx, &self.config_dir)
+            .err()
+            .map(|e| format!("Could not save {}: {e}", appearance::FILE).into());
+        cx.notify();
+    }
+
+    fn render_sf_variants(&mut self, th: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on_tags = appearance::sf_variants(cx);
+        let current = appearance::sf_features(on_tags.iter().map(String::as_str));
+        let mut tiles = div()
+            .debug_selector(|| "settings-sf-variants".into())
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        for v in appearance::SF_VARIANTS {
+            let on = on_tags.iter().any(|t| t == v.tag);
+            let others = on_tags.iter().map(String::as_str).filter(|t| *t != v.tag);
+            tiles = tiles.child(
+                div()
+                    .id(SharedString::from(format!("sf-variant-{}", v.tag)))
+                    .debug_selector(move || format!("settings-sf-variant-{}", v.tag))
+                    .w(px(SF_VARIANT_TILE_WIDTH))
+                    .px_2()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .rounded(px(crate::theme::RADIUS_CONTROL))
+                    .border_1()
+                    .border_color(if on { th.link } else { th.line })
+                    .when(on, |d| d.bg(th.line_soft))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(th.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_sf_variant(v.tag, cx)))
+                    .child(
+                        div()
+                            .family_with_features(
+                                UiFont::System.family(),
+                                appearance::sf_features(others.chain([v.tag])),
+                            )
+                            .text_size(px(crate::theme::H1_SIZE))
+                            .text_color(th.ink)
+                            .child(v.sample),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(crate::theme::CAPTION_SIZE))
+                            .text_color(if on { th.ink } else { th.muted })
+                            .child(v.label),
+                    ),
+            );
+        }
+        let mut rows: Vec<AnyElement> = vec![
+            card_top(th, "SF Pro variants").mt_4().into_any_element(),
+            appearance_row(
+                div()
+                    .debug_selector(|| "settings-sf-variants-preview".into())
+                    .family_with_features(UiFont::System.family(), current)
+                    .text_size(px(crate::theme::H1_SIZE))
+                    .child(SF_VARIANT_PREVIEW),
+                false,
+                th,
+            )
+            .into_any_element(),
+            appearance_row(tiles, false, th).into_any_element(),
+        ];
+        let is_default = on_tags.len() == appearance::DEFAULT_SF_VARIANTS.len()
+            && appearance::DEFAULT_SF_VARIANTS
+                .iter()
+                .all(|t| on_tags.iter().any(|o| o == t));
+        rows.push(
+            appearance_row(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(px(crate::theme::CAPTION_SIZE))
+                            .text_color(th.muted)
+                            .child("Default: one-storey a and tailed lowercase l."),
+                    )
+                    .when(!is_default, |d| {
+                        d.child(
+                            quiet_control("sf-variants-reset", "Reset", th)
+                                .debug_selector(|| "settings-sf-variants-reset".into())
+                                .on_click(cx.listener(|this, _, _, cx| this.reset_sf_variants(cx))),
+                        )
+                    }),
+                true,
+                th,
+            )
+            .into_any_element(),
+        );
+        rows
+    }
+
     /// Settings → Appearance: put the right sidebar back to its default width (RS-4).
     pub fn reset_sidebar_width(&mut self, cx: &mut Context<Self>) {
         self.status = match appearance::reset_right_sidebar_width(cx, &self.config_dir) {
@@ -928,7 +1039,7 @@ impl Render for SettingsView {
             .text_color(th.ink)
             .text_size(px(density.text_size()))
             .line_height(px(density.line_height()))
-            .ui_font_style(appearance::ui_font(cx))
+            .ui_font_style(appearance::ui_font(cx), cx)
             .child(
                 div()
                     .flex()
@@ -1598,7 +1709,7 @@ impl SettingsView {
                             // Each sample in its own font, whichever one is in force.
                             .child(
                                 div()
-                                    .ui_font_style(f)
+                                    .ui_font_style(f, cx)
                                     .text_size(px(crate::theme::CAPTION_SIZE))
                                     // `muted` fails on the chosen row's `line_soft` fill in
                                     // the dark theme (DESIGN.md §2.1).
@@ -1610,6 +1721,10 @@ impl SettingsView {
                 i + 1 == UiFont::ALL.len(),
                 &th,
             ));
+        }
+
+        if current == UiFont::System {
+            list = list.children(self.render_sf_variants(&th, cx));
         }
 
         let sidebar_width = appearance::right_sidebar_width(cx);
