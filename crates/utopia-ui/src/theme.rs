@@ -293,6 +293,14 @@ pub const AVATAR_SIZE: f32 = 22.;
 pub const AVATAR_TEXT: f32 = 10.;
 /// The key column's property icon (§3.8: 15 px).
 pub const PROPERTY_ICON: f32 = 15.;
+pub const PROPERTY_ICON_HIT_PAD: f32 = 3.;
+pub const PROPERTY_ICON_CHOICE: f32 = 28.;
+pub const PROPERTY_ICON_MENU_COLUMNS: f32 = 7.;
+pub const PROPERTY_ICON_CHOICE_GAP: f32 = 2.;
+pub const PROPERTY_ICON_MENU_WIDTH: f32 = PROPERTY_ICON_MENU_COLUMNS * PROPERTY_ICON_CHOICE
+    + (PROPERTY_ICON_MENU_COLUMNS - 1.) * PROPERTY_ICON_CHOICE_GAP
+    + 2. * 4.
+    + 2.;
 /// The bar's "Add property" and alias input control height (§3.8).
 pub const PROPERTY_CONTROL_HEIGHT: f32 = 28.;
 /// The alias input's width while adding one (§3.8).

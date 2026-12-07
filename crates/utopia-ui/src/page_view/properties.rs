@@ -1,17 +1,23 @@
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, MouseButton, MouseDownEvent, Window};
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, AnyElement, Context, Corner, Div, MouseButton,
+    MouseDownEvent, Window,
+};
 use utopia_core::outline;
+use utopia_core::property::{PropertyIcon, PropertyIconChoices, ResolvedPropertyIcon};
 use utopia_core::{BlockId, BlockKind, Command};
 
 use super::model::{initials, title_case, Invalidation};
 use super::PageView;
 use crate::editor::EditTarget;
 use crate::field::Goal;
-use crate::icons::{icon, Icon};
+use crate::icons::{icon, Icon, ICON_SIZE};
 use crate::rich::LinkTarget;
 use crate::theme::{
-    theme, AVATAR_SIZE, AVATAR_TEXT, PROPERTY_GAP_BELOW_TITLE, PROPERTY_HOVER_BLEED, PROPERTY_ICON,
-    PROPERTY_KEY_WIDTH, PROPERTY_KEY_WIDTH_COMPACT, PROPERTY_PADDING_Y, PROPERTY_ROW_MIN_HEIGHT,
-    STATUS_DOT, STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X,
+    menu_divider, theme, AVATAR_SIZE, AVATAR_TEXT, MENU_OFFSET, PROPERTY_GAP_BELOW_TITLE,
+    PROPERTY_HOVER_BLEED, PROPERTY_ICON, PROPERTY_ICON_CHOICE, PROPERTY_ICON_CHOICE_GAP,
+    PROPERTY_ICON_HIT_PAD, PROPERTY_ICON_MENU_WIDTH, PROPERTY_KEY_WIDTH,
+    PROPERTY_KEY_WIDTH_COMPACT, PROPERTY_PADDING_Y, PROPERTY_ROW_MIN_HEIGHT, STATUS_DOT,
+    STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X,
 };
 
 #[derive(Debug, Clone)]
@@ -20,6 +26,7 @@ pub(super) struct PropertyBlock {
     pub(super) key: String,
     pub(super) value: String,
     pub(super) kind: PropertyKind,
+    pub(super) icon: ResolvedPropertyIcon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +36,11 @@ pub(super) enum PropertyKind {
     Plain,
 }
 
-pub(super) fn leading_properties(st: &utopia_core::PageState) -> Vec<PropertyBlock> {
+pub(super) fn leading_properties(
+    st: &utopia_core::PageState,
+    choices: &PropertyIconChoices,
+    date_format: &utopia_core::DateFormat,
+) -> Vec<PropertyBlock> {
     let mut out = Vec::new();
     for root in st.live_roots() {
         let Some(b) = st.block(&root) else { break };
@@ -53,22 +64,16 @@ pub(super) fn leading_properties(st: &utopia_core::PageState) -> Vec<PropertyBlo
                 PropertyKind::Plain
             }
         };
+        let icon = choices.resolve(&key, &value, date_format);
         out.push(PropertyBlock {
             block: root,
             key,
             value,
             kind,
+            icon,
         });
     }
     out
-}
-
-pub(super) fn property_icon(kind: PropertyKind) -> Option<Icon> {
-    match kind {
-        PropertyKind::Status => Some(Icon::DashedCircle),
-        PropertyKind::Linked => Some(Icon::Person),
-        PropertyKind::Plain => None,
-    }
 }
 
 pub(super) fn page_attribute(
@@ -121,7 +126,7 @@ impl PageView {
     pub(super) fn property_key_cell(
         &self,
         key: &str,
-        glyph: Option<Icon>,
+        glyph: AnyElement,
         key_w: f32,
         th: &crate::theme::Theme,
     ) -> Div {
@@ -131,10 +136,7 @@ impl PageView {
             .flex()
             .items_center()
             .gap_1()
-            .child(match glyph {
-                Some(glyph) => icon(glyph, PROPERTY_ICON, th.ink_3).into_any_element(),
-                None => div().size(px(PROPERTY_ICON)).flex_none().into_any_element(),
-            })
+            .child(glyph)
             .child(
                 div()
                     .min_w_0()
@@ -143,6 +145,189 @@ impl PageView {
                     .text_color(th.ink_3)
                     .child(key.to_string()),
             )
+    }
+
+    pub(super) fn property_icon_button(
+        &self,
+        i: usize,
+        p: &PropertyBlock,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let th = theme(cx).clone();
+        let open = self.property_icon_menu.as_ref() == Some(&p.block);
+        let block = p.block.clone();
+        let hover_fill = th.selected;
+        let drawn = p.icon.icon.name();
+        div()
+            .relative()
+            .flex_none()
+            .size(px(PROPERTY_ICON))
+            .child(
+                div()
+                    .id(("property-icon", i))
+                    .debug_selector(move || format!("property-icon-{i}"))
+                    .size(px(PROPERTY_ICON + 2. * PROPERTY_ICON_HIT_PAD))
+                    .m(px(-PROPERTY_ICON_HIT_PAD))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::theme::RADIUS_CHIP))
+                    .cursor_pointer()
+                    .when(open, |d| d.bg(hover_fill))
+                    .hover(move |d| d.bg(hover_fill))
+                    .when(!open, |d| d.tooltip(crate::workspace::tip("Change icon")))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("property-icon-{i}-{drawn}"))
+                            .size(px(PROPERTY_ICON))
+                            .child(icon(
+                                Icon::for_property(p.icon.icon),
+                                PROPERTY_ICON,
+                                if open { th.ink } else { th.ink_3 },
+                            )),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.property_icon_menu = if open { None } else { Some(block.clone()) };
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .children(open.then(|| {
+                deferred(
+                    anchored()
+                        .anchor(Corner::TopLeft)
+                        .offset(point(
+                            px(-PROPERTY_ICON_HIT_PAD),
+                            px(PROPERTY_ICON + PROPERTY_ICON_HIT_PAD + MENU_OFFSET),
+                        ))
+                        .child(self.property_icon_popup(p, cx)),
+                )
+                .with_priority(1)
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn property_icon_popup(
+        &self,
+        p: &PropertyBlock,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let th = theme(cx).clone();
+        let resolved = p.icon;
+        let mut grid = div()
+            .debug_selector(|| "property-icon-grid".into())
+            .flex()
+            .flex_wrap()
+            .gap(px(PROPERTY_ICON_CHOICE_GAP));
+        for (n, &choice) in PropertyIcon::ALL.iter().enumerate() {
+            let selected = resolved.chosen && resolved.icon == choice;
+            let key = p.key.clone();
+            grid = grid.child(
+                div()
+                    .id(("property-icon-choice", n))
+                    .debug_selector(move || format!("property-icon-choice-{}", choice.name()))
+                    .size(px(PROPERTY_ICON_CHOICE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::theme::RADIUS_CONTROL))
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(th.selected))
+                    .hover(|d| d.bg(th.hover))
+                    .tooltip(crate::workspace::tip(choice.label()))
+                    .child(icon(
+                        Icon::for_property(choice),
+                        ICON_SIZE,
+                        if selected { th.link } else { th.ink_3 },
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_property_icon(&key, Some(choice), cx)
+                    })),
+            );
+        }
+        let key = p.key.clone();
+        let automatic = div()
+            .id("property-icon-automatic")
+            .debug_selector(|| "property-icon-automatic".into())
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(px(crate::theme::RADIUS_CONTROL))
+            .text_size(px(crate::theme::CONTROL_SIZE))
+            .text_color(th.ink)
+            .cursor_pointer()
+            .hover(|d| d.bg(th.hover))
+            .child(icon(
+                Icon::for_property(resolved.automatic),
+                ICON_SIZE,
+                th.ink_3,
+            ))
+            .child(div().flex_1().child("Automatic"))
+            .children((!resolved.chosen).then(|| icon(Icon::Check, ICON_SIZE, th.link)))
+            .on_click(cx.listener(move |this, _, _, cx| this.choose_property_icon(&key, None, cx)));
+        div()
+            .id("property-icon-menu")
+            .debug_selector(|| "property-icon-menu".into())
+            .occlude()
+            .w(px(PROPERTY_ICON_MENU_WIDTH))
+            .p_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(th.well)
+            .border_1()
+            .border_color(th.line)
+            .rounded(px(crate::theme::RADIUS_CONTROL))
+            .child(
+                div()
+                    .px_1()
+                    .text_size(px(crate::theme::CAPTION_SIZE))
+                    .text_color(th.muted)
+                    .truncate()
+                    .child(format!("Icon for {}", p.key)),
+            )
+            .child(grid)
+            .child(menu_divider(&th))
+            .child(automatic)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.property_icon_menu = None;
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn choose_property_icon(
+        &mut self,
+        key: &str,
+        choice: Option<PropertyIcon>,
+        cx: &mut Context<Self>,
+    ) {
+        self.property_icon_menu = None;
+        self.app.update(cx, |app, cx| {
+            let written = app.store.set_property_icon(key, choice);
+            let written = app.report(written).flatten();
+            if let Some(page) = written {
+                app.changed(vec![page], true, cx);
+            }
+        });
+        self.rebuild(cx);
+        cx.notify();
+    }
+
+    pub fn close_property_icon_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_open = self.property_icon_menu.take().is_some();
+        if was_open {
+            cx.notify();
+        }
+        was_open
+    }
+
+    pub fn property_icon_menu_open(&self) -> bool {
+        self.property_icon_menu.is_some()
     }
 
     pub(super) fn render_property_row(
@@ -169,7 +354,7 @@ impl PageView {
             .gap_2()
             .hover(|d| d.bg(th.hover))
             .cursor_pointer()
-            .child(self.property_key_cell(&p.key, property_icon(p.kind), key_w, &th))
+            .child(self.property_key_cell(&p.key, self.property_icon_button(i, p, cx), key_w, &th))
             .child(
                 div()
                     .flex_1()
@@ -346,7 +531,12 @@ impl PageView {
             .flex()
             .items_center()
             .gap_2()
-            .child(self.property_key_cell("aliases", Some(Icon::List), key_w, &th))
+            .child(self.property_key_cell(
+                "aliases",
+                icon(Icon::List, PROPERTY_ICON, th.ink_3).into_any_element(),
+                key_w,
+                &th,
+            ))
             .child(value)
             .into_any_element()
     }

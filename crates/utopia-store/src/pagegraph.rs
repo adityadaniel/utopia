@@ -54,9 +54,10 @@ impl Store {
         self.read_barrier()?;
         let mut pages: HashMap<String, (String, bool)> = HashMap::new();
         {
-            let mut stmt = self
-                .conn
-                .prepare_cached("SELECT id, title, kind FROM page WHERE deleted_at IS NULL")?;
+            let mut stmt = self.conn.prepare_cached(&format!(
+                "SELECT id, title, kind FROM page WHERE deleted_at IS NULL AND {}",
+                crate::query::visible_page_sql("page")
+            ))?;
             for row in stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,

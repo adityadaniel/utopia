@@ -153,7 +153,7 @@ No shadows anywhere. Use borders instead. The only exception is the inset focus 
 
 16px line icons, 2px stroke (1.75 for the 18px panel icons), round caps and joins, color `--ink-3`. One set (Lucide). Icons needed: search, calendar, page, person, sidebar-left, sidebar-right, arrow-left, arrow-right, chevron-down, chevron-right, chevron-left, plus, filter, star, settings, list (aliases), dashed-circle (status), square-check (Tasks), pin (the top bar's pin toggle).
 
-Also in the set: close (×), more (⋯), check, grip, paperclip, file, image, clock, command, hash, lock, undo, plus the Settings tab icons. A text character is never an icon: "×", "▾", "✓", "⌘", "📎" and the like are drawn from the set, so they take the icon colour and size. (The arrow after an external link, §3.1, is text on purpose: it is part of the link.)
+Also in the set: close (×), more (⋯), check, grip, paperclip, file, image, clock, command, hash, lock, undo, plus the Settings tab icons. The property icons (§3.8) add text, users, link, mail, phone, map-pin, building, tag, book, bookmark, globe and flag. A text character is never an icon: "×", "▾", "✓", "⌘", "📎" and the like are drawn from the set, so they take the icon colour and size. (The arrow after an external link, §3.1, is text on purpose: it is part of the link.)
 
 An icon-only button has a tooltip with its name (GPUI has no accessible label, §7).
 
@@ -341,7 +341,8 @@ Rules:
 Layout:
 - Placed 20px below the page title. Top and bottom 1px `--line-soft` borders, 6px vertical padding.
 - Each row: a 2-column grid, `140px | 1fr`, at least 36px tall, radius 6. Hover: `--hover` (the row extends 8px past the content on each side, so the text stays aligned with the title).
-- Key column: a 15px icon slot plus the key in 13px `--ink-3`, lowercase as typed. The icon says what kind of value follows: the dashed circle only for `status`, the person icon for a single page link (drawn with an avatar), the list icon for `aliases`, and no icon for anything else. An empty slot keeps its width, so every key starts on the same edge.
+- Key column: a 15px icon plus the key in 13px `--ink-3`, lowercase as typed. Every row has an icon, and it says what kind of value follows (PRD §9.2.3): it is chosen from the key (`author` the person, `started` the calendar, `status` the dashed circle, `aliases` the list), then from the value (a number, a link, a date, a page link), and is the text icon otherwise. The icon is a button (`PROPERTY_ICON_HIT_PAD` 3px of hit area around it, radius 4, `--selected` on hover, tooltip "Change icon"); clicking it does not edit the row.
+- Icon menu: anchored under the icon, a menu surface (§3.14) `PROPERTY_ICON_MENU_WIDTH` wide. A Caption `--muted` line "Icon for <key>", then a grid of `PROPERTY_ICON_MENU_COLUMNS` (7) choices, each `PROPERTY_ICON_CHOICE` (28px) square, radius 6, `PROPERTY_ICON_CHOICE_GAP` apart, with the icon's name as tooltip. The chosen icon has the `--selected` fill and is drawn in `--link`. A divider, then an "Automatic" row with the automatic icon and a check while no icon is chosen. It closes like every menu (§3.14): a choice, a click outside, a second click on the icon, or Escape (which leaves any block edit alone). The icon's tooltip is not shown while its menu is open.
 - Value column, drawn by type:
   - `status`: a pill, 26px tall, padding 0 10px, round, 1px `--line-strong` border, `--paper` fill, a 7px status dot, 13px `--ink`. The value is title-cased for display only.
   - Page link values (for example `owner`): a 22px round avatar with initials (`--tag-bg` / `--tag-ink`, 10px 600) plus the link in 14px `--link`.

@@ -129,6 +129,7 @@ pub struct PageView {
     day_headings: Vec<DayHeading>,
     self_titles: Vec<String>,
     property_edit: Option<BlockId>,
+    property_icon_menu: Option<BlockId>,
     pending_property: Option<BlockId>,
     page_menu: bool,
     collapsed_ref_days: HashSet<NaiveDate>,
@@ -266,15 +267,21 @@ impl PageView {
                     || this
                         .journal()
                         .is_some_and(|j| j.pages.iter().any(|d| e.pages.contains(d)));
+                let icon_choices_changed = this
+                    .header
+                    .icon_config_page
+                    .as_ref()
+                    .is_some_and(|c| e.pages.contains(c));
                 let relevant = e.structural
                     || e.pages.is_empty()
                     || shown
+                    || icon_choices_changed
                     || this.interest == Interest::AllPages;
                 if relevant && this.cycle.store_changed(e.version, Invalidation::rows()) {
                     if !this.active {
                         return;
                     }
-                    if this.interest == Interest::AllPages {
+                    if this.interest == Interest::AllPages || icon_choices_changed {
                         this.rebuild(cx);
                     }
                     cx.notify();
@@ -364,6 +371,7 @@ impl PageView {
             day_headings: Vec::new(),
             self_titles: Vec::new(),
             property_edit: None,
+            property_icon_menu: None,
             pending_property: None,
             page_menu: false,
             collapsed_ref_days: HashSet::new(),
@@ -581,6 +589,7 @@ impl PageView {
         }
         self.page_menu = false;
         self.controls_menu = None;
+        self.property_icon_menu = None;
         self.refs_key = None;
         self.cycle
             .invalidate(Invalidation::rows() | Invalidation::refs() | Invalidation::unlinked());

@@ -107,7 +107,9 @@ fn fetch(conn: &Connection, ids: &[String]) -> Result<HashMap<String, Row>> {
              FROM anc
              JOIN block b ON b.id = anc.id
              JOIN page pg ON pg.id = b.page_id
-             WHERE anc.cur IS NULL AND b.deleted_at IS NULL AND pg.deleted_at IS NULL"
+             WHERE anc.cur IS NULL AND b.deleted_at IS NULL AND pg.deleted_at IS NULL
+               AND {}",
+            crate::query::visible_page_sql("pg")
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {

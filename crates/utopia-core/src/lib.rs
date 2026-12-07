@@ -7,6 +7,7 @@ pub mod ids;
 pub mod inline;
 pub mod markdown;
 pub mod outline;
+pub mod property;
 pub mod query;
 pub mod text;
 pub mod title;

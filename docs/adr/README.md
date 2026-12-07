@@ -22,6 +22,7 @@ is where the "why" lives. Cite an ADR from a test name, a commit or a PR, not fr
 | [0014](0014-standalone-cli-and-linux-credentials.md) | A standalone `ut` binary, and sync credentials in a file on Linux |
 | [0015](0015-typed-dates-on-the-phone.md) | Typed dates on the phone mean the day the chip was tapped |
 | [0016](0016-obsidian-vault-export.md) | The Markdown export is an Obsidian vault, written as documents |
+| [0017](0017-property-icons-on-a-config-page.md) | Property icon choices live on a `config/properties` page; icon names are frozen |
 
 To add one: copy the shape of an existing file (Status, Context, Decision, Consequences),
 take the next number, and add a row here.

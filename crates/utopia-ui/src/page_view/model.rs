@@ -237,6 +237,7 @@ pub(super) struct Header {
     pub(super) zoom_path: Vec<(BlockId, String)>,
     pub(super) properties: Vec<PropertyBlock>,
     pub(super) first_mentioned: Option<(NaiveDate, String)>,
+    pub(super) icon_config_page: Option<PageId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

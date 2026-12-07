@@ -115,9 +115,13 @@ impl PageView {
             header.deleted = st.meta.deleted_at.is_some();
             header.kind = st.meta.kind;
             header.draft = app.store.is_draft(&page);
+            let config_page = app.store.property_config_page();
+            header.icon_config_page = app.report(config_page).flatten();
             if zoom.is_none() {
-                header.properties = leading_properties(&st);
+                let choices = app.store.property_icon_choices();
+                let choices = app.report(choices).unwrap_or_default();
                 let fmt = app.store.date_format().clone();
+                header.properties = leading_properties(&st, &choices, &fmt);
                 header.first_mentioned = chrono::Local
                     .timestamp_millis_opt(st.meta.created_at)
                     .single()

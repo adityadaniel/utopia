@@ -464,7 +464,8 @@ Implemented:
   sidebar collapses (Cmd+\) and its month grid is behind a "Calendar" toggle (local state).
 - **v1.1 / P1 (§4.2, §4.1 v1.1 column):** full-text search UI (Cmd+Shift+F), block types
   (to-do, H1–H3, quote, code (syntax-coloured from its first line's language, bat's grammars through syntect, `utopia_ui::syntax`), numbered; Alt+Enter cycles to-dos), slash menu, unlinked references
-  + one-click Link, co-reference and date filters, attributes + page metadata header, aliases UI,
+  + one-click Link, co-reference and date filters, attributes + page metadata header (each property row with an automatic icon the
+  reader can change per key, kept on the `config/properties` page: PRD §9.2.3, ADR 0017), aliases UI,
   journal and page templates (`templates/<name>` pages), extract block to page, drag across
   pages, block embeds (`{{embed: ((uid))}}`), quick capture (in-app and system-wide hotkey,
   plus `utopia capture`), block selection (FR-2.21: Shift+↑/↓ past a block's edge, Shift+Click,
@@ -575,6 +576,11 @@ Known limits (pick these up deliberately, don't paper over them):
   backlink to `tag.md`.
 - Plugins run in an interpreter (wasmi): fine for commands, slow for heavy computation.
 - Query `{attr: …}` matches the attribute block itself, not the page or parent that owns it.
+- Property icons (PRD §9.2.3, ADR 0017): the choices are blocks on the page
+  `config/properties`, hidden from lists, search, queries and the graph (PI-5) but found by
+  typing `config/`; renaming it drops the choices until it is renamed back. A link written on
+  it by hand still counts as a linked reference, and MCP `list_pages` lists it. The iPhone
+  app draws no property icons.
 - LAN direct uses the HTTP relay protocol over TCP, not QUIC as sketched in §12.7.4.
 - The folder transport re-reads every file of a changed page (imports are idempotent) and
   never compacts, because it must not delete other devices' files.
