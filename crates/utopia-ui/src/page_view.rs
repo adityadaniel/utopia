@@ -13,6 +13,7 @@ use gpui::{
 };
 use utopia_core::inline::{extract_refs, plain_text};
 use utopia_core::outline::{self, Focus, Plan};
+use utopia_core::property::{PropertyIcon, PropertyIconChoices, ResolvedPropertyIcon};
 use utopia_core::title::normalize_title;
 use utopia_core::undo::Caret;
 use utopia_core::{BlockId, BlockKind, Command, PageId, PageKind};
@@ -21,7 +22,7 @@ use utopia_store::{LinkedRefs, Mention, PageRow, RefChildren, RefHit, RefQuery, 
 use crate::app_state::{AppState, Changed, IndexUpdated, PageReplaced};
 use crate::editor::{BlockEditor, EditTarget, EditorEvent};
 use crate::field::Goal;
-use crate::icons::{icon, Icon};
+use crate::icons::{icon, Icon, ICON_SIZE};
 use crate::line_input::{LineInput, LineInputEvent};
 use crate::pane_stack::Click;
 use crate::rich::{self, LinkTarget};
@@ -32,7 +33,8 @@ use crate::theme::{
     CONTENT_PADDING_BOTTOM, CONTENT_PADDING_TOP, CONTENT_PADDING_TOP_PAGE, CONTENT_PADDING_X,
     DAY_CAPTION_LINE, DAY_DIVIDER_BELOW, DAY_GAP, DAY_HEADER_GAP, DAY_TITLE, EMPTY_DAY_GAP,
     EMPTY_DAY_HEIGHT, EMPTY_DAY_WEEKDAY_WIDTH, LABEL, MAX_VISUAL_DEPTH, MENU_OFFSET, PAGE_REFS_GAP,
-    PROPERTY_GAP_BELOW_TITLE, PROPERTY_HOVER_BLEED, PROPERTY_ICON, PROPERTY_KEY_WIDTH,
+    PROPERTY_GAP_BELOW_TITLE, PROPERTY_HOVER_BLEED, PROPERTY_ICON, PROPERTY_ICON_CHOICE,
+    PROPERTY_ICON_CHOICE_GAP, PROPERTY_ICON_HIT_PAD, PROPERTY_ICON_MENU_WIDTH, PROPERTY_KEY_WIDTH,
     PROPERTY_KEY_WIDTH_COMPACT, PROPERTY_PADDING_Y, PROPERTY_ROW_MIN_HEIGHT, ROW_GUTTER,
     ROW_HOVER_BLEED, STATUS_DOT, STATUS_PILL_HEIGHT, STATUS_PILL_PADDING_X, THREAD_OFFSET,
     TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE, UNLINKED_ROW_HEIGHT,
@@ -423,6 +425,7 @@ struct Header {
     properties: Vec<PropertyBlock>,
     /// "First mentioned <date>": the page's creation date, when the store knows it.
     first_mentioned: Option<(NaiveDate, String)>,
+    icon_config_page: Option<PageId>,
 }
 
 /// A leading `key:: value` block drawn in the properties bar (DESIGN.md §3.8).
@@ -434,6 +437,7 @@ struct PropertyBlock {
     /// The value's raw markup, after `key:: `.
     value: String,
     kind: PropertyKind,
+    icon: ResolvedPropertyIcon,
 }
 
 /// How a property's value is drawn (DESIGN.md §3.8).
@@ -449,7 +453,11 @@ enum PropertyKind {
 
 /// The page's leading consecutive property blocks. The first non-property root ends the
 /// bar; a property lower in the outline is an ordinary bullet (§3.8 rules 1-3).
-fn leading_properties(st: &utopia_core::PageState) -> Vec<PropertyBlock> {
+fn leading_properties(
+    st: &utopia_core::PageState,
+    choices: &PropertyIconChoices,
+    date_format: &utopia_core::DateFormat,
+) -> Vec<PropertyBlock> {
     let mut out = Vec::new();
     for root in st.live_roots() {
         let Some(b) = st.block(&root) else { break };
@@ -477,11 +485,13 @@ fn leading_properties(st: &utopia_core::PageState) -> Vec<PropertyBlock> {
                 PropertyKind::Plain
             }
         };
+        let icon = choices.resolve(&key, &value, date_format);
         out.push(PropertyBlock {
             block: root,
             key,
             value,
             kind,
+            icon,
         });
     }
     out
@@ -724,6 +734,7 @@ pub struct PageView {
     /// The properties-bar row being edited (DESIGN.md §3.8). The bar renders that block as
     /// its raw text; an empty commit deletes it.
     property_edit: Option<BlockId>,
+    property_icon_menu: Option<BlockId>,
     /// The empty property "Add property" inserted, until its first commit (it is not a
     /// `key:: value` block yet, so the bar draws it while it is being edited).
     pending_property: Option<BlockId>,
@@ -894,16 +905,22 @@ impl PageView {
                     || this
                         .journal()
                         .is_some_and(|j| j.pages.iter().any(|d| e.pages.contains(d)));
+                let icon_choices_changed = this
+                    .header
+                    .icon_config_page
+                    .as_ref()
+                    .is_some_and(|c| e.pages.contains(c));
                 let relevant = e.structural
                     || e.pages.is_empty()
                     || shown
+                    || icon_choices_changed
                     || this.interest == Interest::AllPages;
                 if relevant && this.cycle.store_changed(e.version, Invalidation::rows()) {
                     // An entry out of sight only remembers it is stale (`set_active`).
                     if !this.active {
                         return;
                     }
-                    if this.interest == Interest::AllPages {
+                    if this.interest == Interest::AllPages || icon_choices_changed {
                         // A query block or an open transclusion reads other pages: answer
                         // in this handler, never in a frame (rule 10).
                         this.rebuild(cx);
@@ -1006,6 +1023,7 @@ impl PageView {
             day_headings: Vec::new(),
             self_titles: Vec::new(),
             property_edit: None,
+            property_icon_menu: None,
             pending_property: None,
             page_menu: false,
             collapsed_ref_days: HashSet::new(),
@@ -1437,6 +1455,7 @@ impl PageView {
         }
         self.page_menu = false;
         self.controls_menu = None;
+        self.property_icon_menu = None;
         self.refs_key = None;
         self.cycle
             .invalidate(Invalidation::rows() | Invalidation::refs() | Invalidation::unlinked());
@@ -1898,9 +1917,13 @@ impl PageView {
             header.kind = st.meta.kind;
             header.draft = app.store.is_draft(&page);
             // DESIGN.md §3.8: the bar is exactly the leading consecutive property blocks.
+            let config_page = app.store.property_config_page();
+            header.icon_config_page = app.report(config_page).flatten();
             if zoom.is_none() {
-                header.properties = leading_properties(&st);
+                let choices = app.store.property_icon_choices();
+                let choices = app.report(choices).unwrap_or_default();
                 let fmt = app.store.date_format().clone();
+                header.properties = leading_properties(&st, &choices, &fmt);
                 header.first_mentioned = chrono::Local
                     .timestamp_millis_opt(st.meta.created_at)
                     .single()
@@ -4166,7 +4189,7 @@ impl PageView {
     fn property_key_cell(
         &self,
         key: &str,
-        glyph: Option<Icon>,
+        glyph: AnyElement,
         key_w: f32,
         th: &crate::theme::Theme,
     ) -> Div {
@@ -4176,11 +4199,7 @@ impl PageView {
             .flex()
             .items_center()
             .gap_1()
-            // A key without an icon keeps the slot, so every key starts on one edge.
-            .child(match glyph {
-                Some(glyph) => icon(glyph, PROPERTY_ICON, th.ink_3).into_any_element(),
-                None => div().size(px(PROPERTY_ICON)).flex_none().into_any_element(),
-            })
+            .child(glyph)
             .child(
                 div()
                     .min_w_0()
@@ -4189,6 +4208,189 @@ impl PageView {
                     .text_color(th.ink_3)
                     .child(key.to_string()),
             )
+    }
+
+    fn property_icon_button(
+        &self,
+        i: usize,
+        p: &PropertyBlock,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let th = theme(cx).clone();
+        let open = self.property_icon_menu.as_ref() == Some(&p.block);
+        let block = p.block.clone();
+        let hover_fill = th.selected;
+        let drawn = p.icon.icon.name();
+        div()
+            .relative()
+            .flex_none()
+            .size(px(PROPERTY_ICON))
+            .child(
+                div()
+                    .id(("property-icon", i))
+                    .debug_selector(move || format!("property-icon-{i}"))
+                    .size(px(PROPERTY_ICON + 2. * PROPERTY_ICON_HIT_PAD))
+                    .m(px(-PROPERTY_ICON_HIT_PAD))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::theme::RADIUS_CHIP))
+                    .cursor_pointer()
+                    .when(open, |d| d.bg(hover_fill))
+                    .hover(move |d| d.bg(hover_fill))
+                    .when(!open, |d| d.tooltip(crate::workspace::tip("Change icon")))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("property-icon-{i}-{drawn}"))
+                            .size(px(PROPERTY_ICON))
+                            .child(icon(
+                                Icon::for_property(p.icon.icon),
+                                PROPERTY_ICON,
+                                if open { th.ink } else { th.ink_3 },
+                            )),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.property_icon_menu = if open { None } else { Some(block.clone()) };
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .children(open.then(|| {
+                deferred(
+                    anchored()
+                        .anchor(Corner::TopLeft)
+                        .offset(point(
+                            px(-PROPERTY_ICON_HIT_PAD),
+                            px(PROPERTY_ICON + PROPERTY_ICON_HIT_PAD + MENU_OFFSET),
+                        ))
+                        .child(self.property_icon_popup(p, cx)),
+                )
+                .with_priority(1)
+            }))
+            .into_any_element()
+    }
+
+    fn property_icon_popup(
+        &self,
+        p: &PropertyBlock,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let th = theme(cx).clone();
+        let resolved = p.icon;
+        let mut grid = div()
+            .debug_selector(|| "property-icon-grid".into())
+            .flex()
+            .flex_wrap()
+            .gap(px(PROPERTY_ICON_CHOICE_GAP));
+        for (n, &choice) in PropertyIcon::ALL.iter().enumerate() {
+            let selected = resolved.chosen && resolved.icon == choice;
+            let key = p.key.clone();
+            grid = grid.child(
+                div()
+                    .id(("property-icon-choice", n))
+                    .debug_selector(move || format!("property-icon-choice-{}", choice.name()))
+                    .size(px(PROPERTY_ICON_CHOICE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::theme::RADIUS_CONTROL))
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(th.selected))
+                    .hover(|d| d.bg(th.hover))
+                    .tooltip(crate::workspace::tip(choice.label()))
+                    .child(icon(
+                        Icon::for_property(choice),
+                        ICON_SIZE,
+                        if selected { th.link } else { th.ink_3 },
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_property_icon(&key, Some(choice), cx)
+                    })),
+            );
+        }
+        let key = p.key.clone();
+        let automatic = div()
+            .id("property-icon-automatic")
+            .debug_selector(|| "property-icon-automatic".into())
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(px(crate::theme::RADIUS_CONTROL))
+            .text_size(px(crate::theme::CONTROL_SIZE))
+            .text_color(th.ink)
+            .cursor_pointer()
+            .hover(|d| d.bg(th.hover))
+            .child(icon(
+                Icon::for_property(resolved.automatic),
+                ICON_SIZE,
+                th.ink_3,
+            ))
+            .child(div().flex_1().child("Automatic"))
+            .children((!resolved.chosen).then(|| icon(Icon::Check, ICON_SIZE, th.link)))
+            .on_click(cx.listener(move |this, _, _, cx| this.choose_property_icon(&key, None, cx)));
+        div()
+            .id("property-icon-menu")
+            .debug_selector(|| "property-icon-menu".into())
+            .occlude()
+            .w(px(PROPERTY_ICON_MENU_WIDTH))
+            .p_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(th.well)
+            .border_1()
+            .border_color(th.line)
+            .rounded(px(crate::theme::RADIUS_CONTROL))
+            .child(
+                div()
+                    .px_1()
+                    .text_size(px(crate::theme::CAPTION_SIZE))
+                    .text_color(th.muted)
+                    .truncate()
+                    .child(format!("Icon for {}", p.key)),
+            )
+            .child(grid)
+            .child(menu_divider(&th))
+            .child(automatic)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.property_icon_menu = None;
+                cx.notify();
+            }))
+    }
+
+    fn choose_property_icon(
+        &mut self,
+        key: &str,
+        choice: Option<PropertyIcon>,
+        cx: &mut Context<Self>,
+    ) {
+        self.property_icon_menu = None;
+        self.app.update(cx, |app, cx| {
+            let written = app.store.set_property_icon(key, choice);
+            let written = app.report(written).flatten();
+            if let Some(page) = written {
+                app.changed(vec![page], true, cx);
+            }
+        });
+        self.rebuild(cx);
+        cx.notify();
+    }
+
+    pub fn close_property_icon_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_open = self.property_icon_menu.take().is_some();
+        if was_open {
+            cx.notify();
+        }
+        was_open
+    }
+
+    pub fn property_icon_menu_open(&self) -> bool {
+        self.property_icon_menu.is_some()
     }
 
     fn render_property_row(
@@ -4216,7 +4418,7 @@ impl PageView {
             .gap_2()
             .hover(|d| d.bg(th.hover))
             .cursor_pointer()
-            .child(self.property_key_cell(&p.key, property_icon(p.kind), key_w, &th))
+            .child(self.property_key_cell(&p.key, self.property_icon_button(i, p, cx), key_w, &th))
             .child(
                 // A flex value cell lets the status pill size to its text instead of
                 // filling the column like a block-level child (gpui divs are blocks).
@@ -4395,7 +4597,12 @@ impl PageView {
             .flex()
             .items_center()
             .gap_2()
-            .child(self.property_key_cell("aliases", Some(Icon::List), key_w, &th))
+            .child(self.property_key_cell(
+                "aliases",
+                icon(Icon::List, PROPERTY_ICON, th.ink_3).into_any_element(),
+                key_w,
+                &th,
+            ))
             .child(value)
             .into_any_element()
     }
@@ -6117,17 +6324,6 @@ impl PageView {
                 .child("No unlinked mentions")
                 .into_any_element(),
         }
-    }
-}
-
-/// The icon before a property key (DESIGN.md §3.8): it says what kind of value follows, so
-/// only `status` has the dashed circle, a single page link (drawn with an avatar) has the
-/// person, and plain text has none.
-fn property_icon(kind: PropertyKind) -> Option<Icon> {
-    match kind {
-        PropertyKind::Status => Some(Icon::DashedCircle),
-        PropertyKind::Linked => Some(Icon::Person),
-        PropertyKind::Plain => None,
     }
 }
 

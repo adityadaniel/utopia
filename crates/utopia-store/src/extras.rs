@@ -11,6 +11,9 @@ use serde_json::Value;
 use utopia_core::command::PageMetaPatch;
 use utopia_core::date::parse_unambiguous_date;
 use utopia_core::inline::{extract_refs, find_mentions, page_link_text};
+use utopia_core::property::{
+    normalize_property_key, PropertyIcon, PropertyIconChoices, PROPERTY_CONFIG_PAGE,
+};
 use utopia_core::title::{clean_title, normalize_title};
 use utopia_core::{outline, BlockId, BlockKind, Command, PageId, PageState};
 
@@ -77,11 +80,13 @@ impl Store {
         for name in names {
             let Some(q) = fts_phrase(&name) else { continue };
             let rows: Vec<(String, String, String, String)> = {
-                let mut stmt = self.conn.prepare_cached(
+                let mut stmt = self.conn.prepare_cached(&format!(
                     "SELECT f.block_id, b.page_id, p.title, b.text FROM block_fts f
                      JOIN block b ON b.rowid=f.rowid JOIN page p ON p.id=b.page_id
-                     WHERE block_fts MATCH ?1 AND b.page_id<>?2 ORDER BY f.rowid DESC LIMIT 2000",
-                )?;
+                     WHERE block_fts MATCH ?1 AND b.page_id<>?2 AND {}
+                     ORDER BY f.rowid DESC LIMIT 2000",
+                    crate::query::visible_page_sql("p")
+                ))?;
                 let rows = stmt
                     .query_map(rusqlite::params![q, page.as_str()], |r| {
                         Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -385,6 +390,107 @@ impl Store {
             },
         )?;
         Ok(first)
+    }
+
+    pub fn property_config_page(&self) -> Result<Option<PageId>> {
+        self.find_page(PROPERTY_CONFIG_PAGE)
+    }
+
+    pub fn property_icon_choices(&mut self) -> Result<PropertyIconChoices> {
+        let Some(page) = self.property_config_page()? else {
+            return Ok(PropertyIconChoices::default());
+        };
+        let st = self.page_state(&page)?;
+        let texts: Vec<&str> = st
+            .live_roots()
+            .iter()
+            .filter_map(|id| st.block(id))
+            .filter(|b| b.kind != BlockKind::Code)
+            .map(|b| b.text.as_str())
+            .collect();
+        Ok(PropertyIconChoices::from_config_lines(texts))
+    }
+
+    pub fn set_property_icon(
+        &mut self,
+        key: &str,
+        icon: Option<PropertyIcon>,
+    ) -> Result<Option<PageId>> {
+        let wanted = normalize_property_key(key);
+        if wanted.is_empty() {
+            return Ok(None);
+        }
+        self.sync_index()?;
+        let page = match (self.property_config_page()?, icon) {
+            (Some(page), _) => page,
+            (None, None) => return Ok(None),
+            (None, Some(_)) => self.create_page(PROPERTY_CONFIG_PAGE)?,
+        };
+        let st = self.page_state(&page)?;
+        let roots = st.live_roots();
+        let mut matching: Vec<(BlockId, Range<usize>, String)> = Vec::new();
+        let mut last_leading_attribute: Option<BlockId> = None;
+        let mut leading = true;
+        for id in &roots {
+            let Some(b) = st.block(id) else { continue };
+            let parsed = (b.kind != BlockKind::Code)
+                .then(|| utopia_core::inline::attribute(&b.text))
+                .flatten();
+            match parsed {
+                Some((k, range)) => {
+                    if leading {
+                        last_leading_attribute = Some(id.clone());
+                    }
+                    if normalize_property_key(&k) == wanted {
+                        matching.push((id.clone(), range.clone(), b.text[range].to_string()));
+                    }
+                }
+                None => leading = false,
+            }
+        }
+        let now = self.now();
+        let mut cmds = Vec::new();
+        let mut duplicates: Vec<BlockId> = Vec::new();
+        match icon {
+            Some(icon) => {
+                let mut rest = matching.into_iter();
+                match rest.next() {
+                    Some((id, range, value)) => {
+                        if value.trim() != icon.name() {
+                            cmds.push(Command::SetBlockText {
+                                id,
+                                edit: utopia_core::TextEdit {
+                                    range,
+                                    insert: icon.name().to_string(),
+                                },
+                            });
+                        }
+                    }
+                    None => cmds.push(Command::InsertBlock {
+                        id: BlockId::new(),
+                        parent: None,
+                        after: last_leading_attribute,
+                        text: format!("{}:: {}", key.trim(), icon.name()),
+                        kind: BlockKind::Bullet,
+                    }),
+                }
+                duplicates.extend(rest.map(|(id, _, _)| id));
+            }
+            None => duplicates.extend(matching.into_iter().map(|(id, _, _)| id)),
+        }
+        if !duplicates.is_empty() {
+            cmds.push(Command::SetDeleted {
+                ids: duplicates,
+                deleted_at: Some(now),
+            });
+        }
+        if cmds.is_empty() {
+            return Ok(Some(page));
+        }
+        self.seal_undo();
+        self.execute(&page, cmds, EditOpts::default())?;
+        self.seal_undo();
+        Ok(Some(page))
     }
 
     // ---------------------------------------------------------------- moves across pages

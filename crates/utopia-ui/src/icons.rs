@@ -14,6 +14,7 @@
 use std::borrow::Cow;
 
 use gpui::{px, svg, AssetSource, Hsla, Result, SharedString, Styled, Svg};
+use utopia_core::property::PropertyIcon;
 
 /// The icon set the spec names. `More` (the ⋯ menu) is the one addition §3.3 needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,6 +46,20 @@ pub enum Icon {
     Check,
     /// The top bar's pin toggle (§3.3): Lucide's pin.
     Pin,
+    Text,
+    Users,
+    Hash,
+    Link,
+    Mail,
+    Phone,
+    MapPin,
+    Building,
+    Tag,
+    Clock,
+    Book,
+    Bookmark,
+    Globe,
+    Flag,
 }
 
 impl Icon {
@@ -72,6 +87,20 @@ impl Icon {
         Icon::SquareCheck,
         Icon::Check,
         Icon::Pin,
+        Icon::Text,
+        Icon::Users,
+        Icon::Hash,
+        Icon::Link,
+        Icon::Mail,
+        Icon::Phone,
+        Icon::MapPin,
+        Icon::Building,
+        Icon::Tag,
+        Icon::Clock,
+        Icon::Book,
+        Icon::Bookmark,
+        Icon::Globe,
+        Icon::Flag,
     ];
 
     /// The file name under `assets/icons`.
@@ -100,6 +129,20 @@ impl Icon {
             Icon::SquareCheck => "square-check",
             Icon::Check => "check",
             Icon::Pin => "pin",
+            Icon::Text => "text",
+            Icon::Users => "users",
+            Icon::Hash => "hash",
+            Icon::Link => "link",
+            Icon::Mail => "mail",
+            Icon::Phone => "phone",
+            Icon::MapPin => "map-pin",
+            Icon::Building => "building",
+            Icon::Tag => "tag",
+            Icon::Clock => "clock",
+            Icon::Book => "book",
+            Icon::Bookmark => "bookmark",
+            Icon::Globe => "globe",
+            Icon::Flag => "flag",
         }
     }
 
@@ -133,12 +176,52 @@ impl Icon {
             Icon::SquareCheck => icon!("square-check"),
             Icon::Check => icon!("check"),
             Icon::Pin => icon!("pin"),
+            Icon::Text => icon!("text"),
+            Icon::Users => icon!("users"),
+            Icon::Hash => icon!("hash"),
+            Icon::Link => icon!("link"),
+            Icon::Mail => icon!("mail"),
+            Icon::Phone => icon!("phone"),
+            Icon::MapPin => icon!("map-pin"),
+            Icon::Building => icon!("building"),
+            Icon::Tag => icon!("tag"),
+            Icon::Clock => icon!("clock"),
+            Icon::Book => icon!("book"),
+            Icon::Bookmark => icon!("bookmark"),
+            Icon::Globe => icon!("globe"),
+            Icon::Flag => icon!("flag"),
         }
     }
 
     /// Where [`Icons`] serves it from.
     pub fn path(self) -> String {
         format!("icons/{}.svg", self.name())
+    }
+
+    pub fn for_property(icon: PropertyIcon) -> Icon {
+        match icon {
+            PropertyIcon::Text => Icon::Text,
+            PropertyIcon::Person => Icon::Person,
+            PropertyIcon::People => Icon::Users,
+            PropertyIcon::Calendar => Icon::Calendar,
+            PropertyIcon::Clock => Icon::Clock,
+            PropertyIcon::Status => Icon::DashedCircle,
+            PropertyIcon::Star => Icon::Star,
+            PropertyIcon::Number => Icon::Hash,
+            PropertyIcon::Link => Icon::Link,
+            PropertyIcon::Mail => Icon::Mail,
+            PropertyIcon::Phone => Icon::Phone,
+            PropertyIcon::Place => Icon::MapPin,
+            PropertyIcon::Organization => Icon::Building,
+            PropertyIcon::Tag => Icon::Tag,
+            PropertyIcon::List => Icon::List,
+            PropertyIcon::Page => Icon::Page,
+            PropertyIcon::Check => Icon::SquareCheck,
+            PropertyIcon::Book => Icon::Book,
+            PropertyIcon::Bookmark => Icon::Bookmark,
+            PropertyIcon::Globe => Icon::Globe,
+            PropertyIcon::Flag => Icon::Flag,
+        }
     }
 }
 
@@ -235,5 +318,15 @@ mod tests {
             );
         }
         assert_eq!(ICON_SIZE * 3. / 24., 2.);
+    }
+
+    #[test]
+    fn pi_1_every_property_icon_has_its_own_drawing() {
+        let drawn: std::collections::HashSet<Icon> = PropertyIcon::ALL
+            .iter()
+            .map(|&p| Icon::for_property(p))
+            .collect();
+        assert_eq!(drawn.len(), PropertyIcon::ALL.len());
+        assert!(drawn.iter().all(|i| Icon::ALL.contains(i)));
     }
 }

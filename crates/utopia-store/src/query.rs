@@ -8,10 +8,19 @@ use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 use utopia_core::inline::{extract_refs, plain_text, RefKind};
+use utopia_core::property::{query_reveals_hidden_pages, HIDDEN_PAGE_TITLES};
 use utopia_core::title::normalize_title;
 use utopia_core::{BlockId, BlockKind, PageId, PageKind};
 
 use crate::{Result, Store, StoreError};
+
+pub(crate) fn visible_page_sql(alias: &str) -> String {
+    let keys: Vec<String> = HIDDEN_PAGE_TITLES
+        .iter()
+        .map(|t| format!("'{}'", normalize_title(t).replace('\'', "''")))
+        .collect();
+    format!("{alias}.title_key NOT IN ({})", keys.join(","))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageRow {
@@ -490,8 +499,9 @@ impl Store {
     pub fn recent_pages(&self, limit: usize) -> Result<Vec<PageRow>> {
         self.read_barrier()?;
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {PAGE_COLS} FROM page WHERE deleted_at IS NULL
-             ORDER BY updated_at DESC LIMIT ?1"
+            "SELECT {PAGE_COLS} FROM page WHERE deleted_at IS NULL AND {}
+             ORDER BY updated_at DESC LIMIT ?1",
+            visible_page_sql("page")
         ))?;
         let rows = stmt
             .query_map([limit as i64], page_row)?
@@ -619,6 +629,14 @@ impl Store {
             .collect())
     }
 
+    pub fn visible_pages(&self, include_daily: bool) -> Result<Vec<PageRow>> {
+        Ok(self
+            .list_pages(include_daily)?
+            .into_iter()
+            .filter(|p| !utopia_core::property::is_hidden_page_title(&p.title))
+            .collect())
+    }
+
     /// First `n` live top-level blocks of a page as plain text (previews, peek cards).
     pub fn page_preview(&self, page: &PageId, n: usize) -> Result<Vec<String>> {
         self.read_barrier()?;
@@ -713,6 +731,11 @@ impl Store {
     ) -> Result<Vec<TitleHit>> {
         self.read_barrier()?;
         let q = normalize_title(query);
+        let visible = if query_reveals_hidden_pages(query) {
+            "1".to_string()
+        } else {
+            visible_page_sql("p")
+        };
         let mut best: HashMap<PageId, TitleHit> = HashMap::new();
         let mut consider = |hit: TitleHit| {
             let keep = best.get(&hit.page).is_none_or(|b| hit.score > b.score);
@@ -721,9 +744,9 @@ impl Store {
             }
         };
         {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id, title, title_key, kind FROM page WHERE deleted_at IS NULL")?;
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT id, title, title_key, kind FROM page p WHERE deleted_at IS NULL AND {visible}"
+            ))?;
             let rows = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -746,10 +769,10 @@ impl Store {
             }
         }
         {
-            let mut stmt = self.conn.prepare(
+            let mut stmt = self.conn.prepare(&format!(
                 "SELECT a.page_id, p.title, a.alias, a.alias_key, p.kind FROM alias a
-                 JOIN page p ON p.id=a.page_id WHERE p.deleted_at IS NULL",
-            )?;
+                 JOIN page p ON p.id=a.page_id WHERE p.deleted_at IS NULL AND {visible}"
+            ))?;
             let rows = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -856,8 +879,9 @@ impl Store {
                 "SELECT b.id, b.page_id, p.title, b.text, p.daily_date
                  FROM block b JOIN page p ON p.id=b.page_id
                  WHERE b.deleted_at IS NULL AND p.deleted_at IS NULL AND b.text <> ''
-                   AND {} {window} ORDER BY b.updated_at DESC LIMIT :limit",
-                scope.condition()
+                   AND {} AND {} {window} ORDER BY b.updated_at DESC LIMIT :limit",
+                scope.condition(),
+                visible_page_sql("p")
             );
             let mut stmt = self.conn.prepare(&sql)?;
             let rows = stmt
@@ -880,8 +904,9 @@ impl Store {
                  FROM block_fts f
                  JOIN block b ON b.rowid=f.rowid JOIN page p ON p.id=b.page_id
                  WHERE block_fts MATCH :q AND b.deleted_at IS NULL AND p.deleted_at IS NULL
-                   AND {} {window} ORDER BY f.rowid DESC LIMIT :limit",
-                scope.condition()
+                   AND {} AND {} {window} ORDER BY f.rowid DESC LIMIT :limit",
+                scope.condition(),
+                visible_page_sql("p")
             );
             let mut stmt = self.conn.prepare_cached(&sql)?;
             let mut rows = stmt
