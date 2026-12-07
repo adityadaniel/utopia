@@ -439,6 +439,10 @@ down instead.
   `cargo test --workspace` fails when a file has more, or fewer without
   `cargo run -p xtask -- comments --update`. `/delete-comment <path>`
   (`.claude/skills/delete-comment/SKILL.md`) sweeps a crate and tightens the ratchet.
+- **Max 1,000 lines per file.** Keep every source file at or under 1,000 lines. Never create a
+  source file over 1,000 lines, and when a change pushes a file past 1,000 lines — or when
+  refactoring an oversized file — split it into cohesive submodules by responsibility (see
+  `crates/utopia-ui/src/page_view/*.rs`), preserving public APIs and behaviour.
 
 ## Scope
 
