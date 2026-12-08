@@ -348,7 +348,7 @@ Layout:
   - Page link values (for example `owner`): a 22px round avatar with initials (`--tag-bg` / `--tag-ink`, 10px 600) plus the link in 14px `--link`.
   - Anything else: plain 14px `--ink`, with links drawn as links.
 - `aliases` row: always shown. When empty, it shows a quiet "Add alias" control.
-- Last row (no hover): quiet "Add property" on the left, and on the right "First mentioned <date link>" in Caption `--muted`.
+- Last row (no hover): quiet "Add property" on the left, and on the right "First mentioned <date link>" in Caption `--muted`. A daily page has no "First mentioned": its title is its date, and a day opened before it comes is made on the day it was opened.
 
 Editing:
 - Clicking a row (anywhere except a link inside it) turns that row back into its **raw block text**, in place, at the same height. Example: **status:** in progress, with the key in 600 weight. Edit mode shows an inset 1.5px `--link` ring, `--paper` fill, and the caret at the end.
