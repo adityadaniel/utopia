@@ -2123,6 +2123,19 @@ impl Workspace {
                     (QuickJumpEvent::ChosenDay { date, sidebar }, Some(JumpMode::Open)) => {
                         this.open_date(*date, *sidebar, !*sidebar, window, cx)
                     }
+                    (
+                        QuickJumpEvent::ChosenDay { date, .. },
+                        Some(JumpMode::Redirect { block, key }),
+                    ) => {
+                        this.app.update(cx, |app, cx| {
+                            let r = app
+                                .store
+                                .ensure_daily_page(*date)
+                                .and_then(|day| app.store.redirect_intent(&block, &key, &day));
+                            app.report(r);
+                            app.changed(Vec::new(), true, cx);
+                        });
+                    }
                     // QJ-5: run the command exactly as its keystroke would, once the
                     // palette is gone. Focus goes back where it was before the palette
                     // opened: an editor command (`Indent`, `Bold`, …) is handled by the

@@ -126,7 +126,7 @@ impl PageView {
                     .timestamp_millis_opt(st.meta.created_at)
                     .single()
                     .map(|dt| dt.date_naive())
-                    .filter(|_| st.meta.created_at > 0)
+                    .filter(|_| st.meta.created_at > 0 && st.meta.daily_date.is_none())
                     .map(|d| (d, fmt.format(d)));
             }
             header.date = st.meta.daily_date;

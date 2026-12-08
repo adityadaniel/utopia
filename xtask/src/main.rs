@@ -1,4 +1,5 @@
 mod comments;
+mod demo;
 mod icon;
 
 use std::path::{Path, PathBuf};
@@ -1917,6 +1918,7 @@ fn main() -> Result<()> {
         }
         Some("seed-daily") => seed_daily_feed(Path::new(args.get(1).context("graph path")?)),
         Some("seed-export") => seed_export_graph(Path::new(args.get(1).context("graph path")?)),
+        Some("seed-demo") => demo::seed_demo_graph(Path::new(args.get(1).context("graph path")?)),
         Some("seed-tasks") => seed_tasks_graph(Path::new(args.get(1).context("graph path")?)),
         Some("seed-phone") => seed_phone_graph(Path::new(args.get(1).context("graph path")?)),
         Some("seed-panes") => seed_panes_graph(
@@ -1926,6 +1928,7 @@ fn main() -> Result<()> {
         _ => {
             println!(
                 "usage: cargo run -p xtask --release -- bench [--ui]\n       cargo run -p xtask -- comments [--update|--list|--strip <path…>|--total]   (comment ratchet, ADR 0001)\n       cargo run -p xtask -- bundle [--debug]   (target/Utopia.app, registers utopia://)\n       cargo run -p xtask -- mobile [--ios]     (Swift bindings, checks, iOS shell)\n       cargo run -p xtask -- help-shots         (regenerate Settings -> Help screenshots)\n       cargo run -p xtask -- readme-shots       (regenerate docs/images for the README)\n       cargo run -p xtask -- seed-refs <graph>  (demo graph for the reference screenshots)\n       cargo run -p xtask -- seed-daily <graph>  (a scratch graph for the Daily Notes shots)\n       cargo run -p xtask -- seed-tasks <graph>  (the help graph plus dated to-dos, Tasks shots)
+       cargo run -p xtask -- seed-demo <graph>  (a new graph to show friends: tasks, templates, icons, queries)
        cargo run -p xtask -- seed-export <graph>  (every case the Markdown export maps)
        cargo run -p xtask -- seed-phone <graph>  (the scratch graph for the iPhone app)\n       cargo run -p xtask -- seed-page-view <file.utopia>   (scratch graph for page-view shots)\n       cargo run -p xtask -- seed-panes <graph> [depth]  (stacked panes shots, SP-8)\n       cargo run -p xtask --release -- profile-merge   (loop for sampling with `sample`)"
             );

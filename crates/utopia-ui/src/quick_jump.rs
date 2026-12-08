@@ -191,7 +191,7 @@ pub enum QuickJumpEvent {
         sidebar: bool,
         focus: Option<BlockId>,
     },
-    /// A day from the empty state (QJ-1): opened by date, draft or not.
+    /// A day from the empty state (QJ-1) or typed into "Create": opened by date, draft or not.
     ChosenDay {
         date: NaiveDate,
         sidebar: bool,
@@ -572,6 +572,14 @@ impl JumpPalette {
     }
 
     fn create(&mut self, title: &str, sidebar: bool, cx: &mut Context<Self>) {
+        let date = {
+            let store = &self.app.read(cx).store;
+            utopia_core::date::parse_unambiguous_date(&normalize_title(title), store.date_format())
+        };
+        if let Some(date) = date {
+            cx.emit(QuickJumpEvent::ChosenDay { date, sidebar });
+            return;
+        }
         // A new page opens with the caret in its first block, so typing continues there.
         let created = self.app.update(cx, |app, cx| {
             let r = app
