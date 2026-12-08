@@ -67,11 +67,10 @@ fn daily_count(app: &Entity<AppState>, cx: &mut VisualTestContext) -> usize {
     })
 }
 
-/// P1 journal template, FR-1.2: a day made with Quick jump's "Create" opens the way a day
-/// picked in the calendar does: filled from `templates/journal`, and written only by the
-/// first keystroke.
 #[gpui::test]
-fn quick_jump_create_of_a_day_fills_it_from_the_journal_template(cx: &mut TestAppContext) {
+fn fr_1_2_a_day_made_by_quick_jump_create_is_a_draft_filled_from_the_journal_template(
+    cx: &mut TestAppContext,
+) {
     let (app, ws, cx) = setup(cx, journal_template);
     let day = NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
     cx.simulate_keystrokes("escape cmd-k");
@@ -104,10 +103,8 @@ fn quick_jump_create_of_a_day_fills_it_from_the_journal_template(cx: &mut TestAp
     );
 }
 
-/// DESIGN.md §3.8: "First mentioned" gives the date a page was made. A day's title is its
-/// date, and a day opened ahead of time is made today, so a day page does not show it.
 #[gpui::test]
-fn a_day_page_has_no_first_mentioned_date(cx: &mut TestAppContext) {
+fn design_3_8_a_day_page_has_no_first_mentioned_date(cx: &mut TestAppContext) {
     let (_app, _ws, cx) = setup(cx, |_| {});
     cx.simulate_keystrokes("escape cmd-shift-t");
     cx.run_until_parked();
@@ -121,9 +118,8 @@ fn a_day_page_has_no_first_mentioned_date(cx: &mut TestAppContext) {
     );
 }
 
-/// DESIGN.md §3.8: a page that is not a day keeps its "First mentioned" date.
 #[gpui::test]
-fn a_page_keeps_its_first_mentioned_date(cx: &mut TestAppContext) {
+fn design_3_8_a_page_that_is_not_a_day_keeps_its_first_mentioned_date(cx: &mut TestAppContext) {
     let (_app, _ws, cx) = setup(cx, |_| {});
     cx.simulate_keystrokes("escape cmd-k");
     cx.run_until_parked();
@@ -136,10 +132,8 @@ fn a_page_keeps_its_first_mentioned_date(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("first-mentioned").is_some());
 }
 
-/// FR-4.14: "Redirect link to…" still points an unresolved link at a date typed into
-/// "Create", now that "Create" on a date opens the day by date.
 #[gpui::test]
-fn redirect_to_a_typed_date_links_to_that_day(cx: &mut TestAppContext) {
+fn fr_4_14_redirect_to_a_date_typed_into_create_links_to_that_day(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx, |_| {});
     let page = app.update(cx, |app, _| {
         let p = app.store.create_page("Drafting").unwrap();
