@@ -22,6 +22,9 @@ enum Tokens {
     static let success = Color(uiColor: .systemGreen)
     static let warning = Color(uiColor: .systemOrange)
     static let danger = Color(uiColor: .systemRed)
+    static let scrim = Color(uiColor: UIColor { traits in
+        UIColor(white: 0, alpha: traits.userInterfaceStyle == .dark ? 0.5 : 0.2)
+    })
 
     static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -49,13 +52,13 @@ enum Metrics {
     static let markColumn: CGFloat = 26
     static let indent: CGFloat = 20
     static let control: CGFloat = 44
-    static let icon: CGFloat = 20
+    static let icon: CGFloat = 16
     static let getLoose: CGFloat = 44
     static let timeColumn: CGFloat = 52
     static let childBulletColumn: CGFloat = 16
     static let todoBox: CGFloat = 16
-    /// About three lines of the default 22 pt line, then the lines area scrolls (§4.5).
-    static let linesAreaLimit: CGFloat = 138
+    /// About four lines of the default 32 pt row, then the lines area scrolls (§4.5).
+    static let linesAreaLimit: CGFloat = 150
 }
 
 extension Font {

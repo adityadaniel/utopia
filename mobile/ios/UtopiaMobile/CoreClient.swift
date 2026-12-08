@@ -44,6 +44,10 @@ struct CoreClient: Sendable {
         try await run { try graph.appendOutline(lines: lines) }
     }
 
+    func appendChildren(_ blockID: String, lines: [OutlineLine]) async throws -> PageView {
+        try await run { try graph.appendChildren(blockId: blockID, lines: lines) }
+    }
+
     func setTodoDone(_ blockID: String, done: Bool) async throws {
         try await run { try graph.setTodoDone(blockId: blockID, done: done) }
     }

@@ -320,6 +320,15 @@ do {
 let again = try Graph.open(path: path, passphrase: nil)
 try again.setToday(date: "2026-11-02")
 check(try again.today().blocks.count == 3, "durable across reopen")
+let underMeeting = try again.appendChildren(
+    blockId: written.blocks[1].id,
+    lines: [OutlineLine(text: "Book the room", depth: 0, todo: false)]
+)
+check(
+    underMeeting.blocks.map(\.plain) == ["Call Dana from the phone", "Meeting with Dana", "Budget is approved", "Book the room"]
+        && underMeeting.blocks[3].depth == 1,
+    "a block takes the draft as its last child (AC-11.2)"
+)
 
 var order: [String] = []
 let work = LineWork()

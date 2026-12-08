@@ -16,6 +16,7 @@ struct LineEditor: UIViewRepresentable {
     let line: DraftLine
     let parts: [TextPart]
     let isActive: Bool
+    var keepsKeyboard = false
     let caret: CaretRequest?
     let size: CGFloat
 
@@ -90,8 +91,9 @@ struct LineEditor: UIViewRepresentable {
         view.textContainer.maximumNumberOfLines = 0
         view.textContainer.lineBreakMode = .byWordWrapping
 
+        view.wantsFocus = isActive
         if isActive {
-            if !view.isFirstResponder {
+            if !view.isFirstResponder, view.window != nil {
                 view.becomeFirstResponder()
             }
             if let caret, caret.line == line.id, coordinator.appliedCaret != caret.token {
@@ -100,7 +102,7 @@ struct LineEditor: UIViewRepresentable {
                 let offset = min(max(0, caret.offset), length)
                 view.selectedRange = NSRange(location: offset, length: 0)
             }
-        } else if view.isFirstResponder {
+        } else if view.isFirstResponder, !keepsKeyboard {
             view.resignFirstResponder()
         }
     }
@@ -233,6 +235,14 @@ struct LineEditor: UIViewRepresentable {
 final class LineTextView: UITextView {
     var onDeleteAtStart: (() -> Void)?
     var onPasteLines: (([String]) -> Void)?
+    var wantsFocus = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if wantsFocus, window != nil, !isFirstResponder {
+            becomeFirstResponder()
+        }
+    }
 
     /// Pasting several lines makes several lines of the draft, not one block with breaks in it
     /// (ios-prd §7: each pasted line is one line).

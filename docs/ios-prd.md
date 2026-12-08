@@ -2,13 +2,21 @@
 
 | Field | Value |
 |---|---|
-| Document version | 0.4, typed links |
-| Date | 2026-11-25 (0.3: 2026-11-25; 0.2: 2026-11-21; 0.1: 2026-11-18) |
+| Document version | 0.5, open a block, Quick Find, full-screen compose |
+| Date | 2026-12-08 (0.4: 2026-11-25; 0.3: 2026-11-25; 0.2: 2026-11-21; 0.1: 2026-11-18) |
 | Owner | Aditya Daniel |
 | Source of behaviour | `~/Developer/utopia/PRD.md` (§2.3, §4, §5, §6, §10, §12, §14), `DESIGN.md`, `docs/sync-modes.md`, `mobile/ios/UtopiaMobile`, `crates/utopia-ffi` at `main` `aa42d2e` |
 
 The existing PRD stays the spec for the data model, the resolver, sync and every `FR-`/`AC-`
 id. This document covers the iPhone app only. New ids start with `IO-`.
+
+**What changed in 0.5.** The owner tuned the compose area on a phone (2026-12-08, the
+sizes in §4.3 and §4.5) and asked for three things (K12–K14). A tap on a block opens it
+on its own screen, and a Send there adds the draft as the last children of that block
+(§4.10, IO-11). A pull down on a list opens a Quick Find card (§4.11, IO-12). A button in
+the compose box opens it in full screen (§4.12, IO-13). Return no longer lets the keyboard
+drop and come back (§4.5 rule 3). Direction D of §4.8 is now part of the design for the
+opened block only: Today still adds new top-level blocks at the end of the day (K11).
 
 **What changed in 0.4.** A complete `[[Title]]` typed, pasted or filled in by autocorrect
 is an accepted link in the compose box: the brackets are removed, the title shows in `link`
@@ -38,7 +46,10 @@ are removed from v1. Ids of removed criteria are not used again.
 | K8 | 2026-11-20 | The action bar has icons only, with no text labels. The compose box is a filled rounded rectangle with the actions inside it. |
 | K9 | 2026-11-21 | A to-do can be ticked on the phone. This is the one change to a sent block that the phone makes. |
 | K10 | 2026-11-21 | A new line after a to-do line stays a to-do. A day log with no times is acceptable if the core cannot give a creation time. |
-| K11 | 2026-11-21 | Each Send starts new top-level blocks at the end of today's note. A capture never goes below an entry sent before. |
+| K11 | 2026-11-21 | Each Send starts new top-level blocks at the end of today's note. A capture never goes below an entry sent before. Changed by K12 for a block that the reader opened. |
+| K12 | 2026-12-08 | A tap on a block opens it like a page, with the block as the top level. What I write there goes in as its children. This works from any block: the day log, a page or an opened block. |
+| K13 | 2026-12-08 | Pull down to Quick Find, as in Things 3: a pill shows, it turns blue, and on release a card with the field and the recent pages comes down from the top. |
+| K14 | 2026-12-08 | The compose box has a button that opens it in full screen, as in Slack. |
 
 ## 0. What exists today
 
@@ -115,7 +126,8 @@ and a builder agent cannot open it, so everything necessary is written here.
 
 ### 4.1 The idea
 
-- The phone **only adds**. It adds to the daily note of the day on which Send is pushed.
+- The phone **only adds**. On the Today screen it adds to the daily note of the day on
+  which Send is pushed. On an opened block it adds children to that block (§4.10, K12).
   It does not change, move or delete a block that is in the graph. The one exception is
   the tick of a to-do (K9).
 - You write a **small outline in the compose box**: one line for each block, with depth.
@@ -151,8 +163,10 @@ is long, the draft scroll.
 5. **System keyboard, or a picker in its place.** See §4.6.
 
 Spacing: the suggestion row and the compose box sit in an area with 12 pt at each side,
-8 pt above and 10 pt below, and 8 pt between them. There is no rule between the day log
-and this area.
+8 pt above and 5 pt below, and 7 pt between them. There is no rule between the day log
+and this area. The area is below the navigation stack, so it stays in place, with the
+keyboard, when a block screen is pushed (§4.10). It is not shown on a page screen
+(AC-7.4).
 
 ### 4.4 The day log
 
@@ -184,7 +198,8 @@ and this area.
 - After a Send, the log scrolls to show the new entry. A sync that adds blocks does not
   move the scroll position.
 - Apart from the tick of a to-do, a row is not editable. There is no row menu, no swipe
-  action and no drag.
+  action and no drag. A tap on a line, but not on a link or a to-do box, opens that block
+  (§4.10).
 - An empty day shows one line of `muted` text in the middle of the log: "Nothing for
   today yet."
 - **Today only.** The log is pinned to today's note and shows no other day. An earlier
@@ -199,22 +214,23 @@ this radius is a new token; `DESIGN.md` stops at 13.
 
 **Lines.**
 
-- Padding of the lines area: 6 pt above, 10 pt leading, 14 pt trailing.
-- Each line has a 26 × 44 pt mark column, then the text. The mark is a 6 pt round bullet
+- Padding of the lines area: 6 pt above, 8 pt leading, 8 pt trailing. At its trailing
+  side is the **expand** control (`arrow.up.left.and.arrow.down.right`, 44 × 44 pt, 16 pt
+  icon in `ink-3`, VoiceOver "Write in full screen"), see §4.12.
+- Each line has a 26 × 32 pt mark column, then the text. The mark is a 6 pt round bullet
   (`bullet`), or a 16 pt empty to-do box when the line is a to-do.
 - Indent: 20 pt for each level of depth, before the mark.
-- Text: 16/22 pt, `ink`. A line is at least 44 pt high and wraps; it does not scroll
+- Text: 16/22 pt, `ink`. A line is at least 32 pt high and wraps; it does not scroll
   sideways. An accepted link shows in `link` colour (§4.6), whether a chip, a picker or a
   complete `[[Title]]` typed or pasted made it (AC-4.14).
-- Empty first line: "Add to today" in `muted`. An empty later line: "Next line", or
+- Empty first line: "Add to today" in `muted`, or "Add to this block" on a block screen. An empty later line: "Next line", or
   "Next to-do" when the line is a to-do.
-- The lines area shows about three lines (138 pt), then scrolls inside the box. When a
-  line is added, it scrolls to show that line. With the largest text sizes the limit is
-  three lines of the current size.
+- The lines area shows about four lines (150 pt), then scrolls inside the box. When a
+  line is added, it scrolls to show that line. The limit follows the text size.
 - A draft always has one line or more. The first line always has depth 0.
 
 **Action bar.** Icons only, inside the box, 8 pt from its sides and bottom. Each control
-is 44 × 44 pt with a 20 pt icon in `ink-3`, and 2 pt between controls. From the leading
+is 44 × 44 pt with a 16 pt icon in `ink-3`, and no space between controls. From the leading
 edge:
 
 | Control | Suggested SF Symbol | Does | Not available when |
@@ -248,19 +264,22 @@ edge:
    it. The new line has the depth of the active line; if the line below the active line
    is deeper, it has that depth, so it becomes the first sub-line. The new line is a
    to-do when the active line is a to-do (K10). Return never sends, and a
-   line never contains a line break.
+   line never contains a line break. The new line takes the caret directly from the
+   active line, so the keyboard stays up and does not move.
 4. *Delete at the start of an empty line.* If its depth is more than 0, it goes one level
    shallower. If its depth is 0 and it is not the only line, the line is removed and the
    caret goes to the end of the line above it (or the line below it, if it was the first).
 5. *Send.* Empty lines are dropped. The depth rule is applied again. The lines go to the
    core in one call and become the last top-level blocks of today's note with their
-   children, in the order written (C2, C3). Then the draft is one empty bullet line at
+   children, in the order written (C2, C3). On a block screen they become the last
+   children of that block instead (§4.10). Then the draft is one empty bullet line at
    depth 0, with the caret in it, and the keyboard stays up.
 6. *Depth limit.* A line can be at depth 11 at most, so no block is deeper than level 12
    (FR-2.9).
 7. *The draft is kept.* Lines, depths, to-do flags and accepted links are saved on the
    phone after each change and are there after the app is closed, killed or the phone is
-   restarted. The draft never syncs (C7).
+   restarted. The draft never syncs (C7). Today and each opened block have their own
+   draft (AC-11.3).
 8. *With a hardware keyboard* (not a v1 goal, but it costs little): Tab and Shift+Tab do
    Deeper and Shallower, and Cmd+Return does Send.
 
@@ -403,7 +422,57 @@ is ticked in the day log (§4.4).
 | Cmd+K quick jump, Cmd+Shift+F search | One search field: pages first, then blocks. |
 | Shift-click opens beside; panes | One page at a time, with Back. |
 | Cmd+Z | Not on the phone. A draft is changed with the keyboard; a tick is removed with a second tap; a sent block is changed on the Mac. |
-| Click a bullet to zoom; Cmd+. collapse | Not on the phone. |
+| Click a bullet to zoom; Cmd+. collapse | A tap on a block opens it (§4.10). No collapse. |
+
+### 4.10 An opened block
+
+- A tap on a line in the day log, on a page screen or on a block screen pushes a **block
+  screen** for that block. A tap on a link opens its page, and a tap on a to-do box
+  ticks it; neither opens the block.
+- **Title.** The block's text, in the navigation bar with the inline large display mode.
+  A text too long for the large title shows as the system's one-line title. Under the bar,
+  the page's title in the label font, 12 pt, `muted`.
+- **Outline.** The children of the block, drawn like a page screen's outline: the
+  block's children are the top level (16 pt, medium, `ink`, no bullet), and deeper blocks
+  have 16 pt of indent for each level and a 5 pt bullet. A tap on a child opens it in the
+  same way. With no children: "Nothing under this block yet." in `muted`. A block that is
+  no longer in the graph (deleted by sync): "This block is no longer in the graph."
+- **Compose box.** The same box as on Today, with "Add to this block" as the first line's
+  placeholder and as the Send button's spoken label. A Send adds the draft as the last
+  children of the block, in one write and one undo step (C2). The block screen and the day
+  log then show the new lines.
+- **Drafts.** Today and each opened block keep their own draft. Back to Today shows the
+  Today draft as it was. A block's empty draft has no file.
+
+### 4.11 Quick Find
+
+- Pull a list (the day log, a page screen or a block screen) down past its top. A pill
+  shows in the space above the list: 36 pt high, the full width less 12 pt at each side,
+  a capsule in `selected` with "Quick Find" and a magnifying glass in `muted`, 15 pt.
+- When the pull is 80 pt or more, the pill is `link` with a white label, and the phone
+  gives a light tap (haptic). Release then opens Quick Find; a release before that does
+  nothing.
+- **The card.** A `paper` rounded rectangle (24 pt radius, no shadow) at the top of the
+  screen, 12 pt from each side. The screen behind it is dimmed with `scrim` (black at
+  20 %, 50 % in dark mode). The card has the field (a `shelf` capsule, 44 pt high, with the
+  caret in it and the keyboard up) and a 44 pt Close control with an `xmark`, then the
+  Find rows of IO-8 (at most 320 pt, then they scroll), then the hint "Open a page, a day
+  or a block." in `muted`, 13 pt.
+- A row opens its page (a block row opens its page with the block in view, AC-7.2) and
+  closes the card. A tap on the dimmed screen or on Close closes the card, and the caret
+  goes back to the compose box.
+- The Find button in the navigation bar still opens the Find sheet of IO-8.
+
+### 4.12 The compose box in full screen
+
+- The expand control (§4.5) opens the compose box over the whole screen, with the same
+  draft, the same active line and the same controls.
+- It has a navigation bar with the target's title (the day, or the block's text) and a
+  Collapse control (`arrow.down.right.and.arrow.up.left`) in the cancellation place.
+- The box fills the height above the keyboard. The lines start at the top and scroll when
+  they do not fit; the action bar stays at the bottom of the box.
+- Collapse brings back the small box with the draft as it is. A Send adds the draft and
+  closes the full screen.
 
 ## 5. Scope
 
@@ -560,9 +629,37 @@ The tick of a to-do is in IO-5.)*
   the draft as it was.
 - AC-7.2: Tap a reference. The source page opens with that block in view.
 - AC-7.3: Leading `key:: value` blocks show once, as rows above the outline (DESIGN §3.8).
-- AC-7.4: A page screen has no compose box.
+- AC-7.4: A page screen has no compose box. A block screen has one (IO-11).
 - AC-7.5: A block type the phone cannot make is shown readable, never as raw markup with
   missing text. A query block shows "Query — open on Mac".
+
+**IO-11 Open a block and add to it.** *(0.5, K12)*
+- AC-11.1: Tap "Planning with" in the day log entry "Planning with Dana". A block screen
+  opens with "Planning with Dana" as its title and its children below. A tap on "Dana"
+  opens the page Dana instead, and a tap on a to-do box only ticks it.
+- AC-11.2: On that screen, write "Ask about hotels" and, one level deeper, "Pack the
+  charger", then Send. Both are the last children of the block, with the depth kept, in
+  one write. The block screen and the day log show them.
+- AC-11.3: Go back to Today. The Today draft is as it was before the block was opened.
+  Open the block again: its own draft is there.
+- AC-11.4: A Send to a block that another device deleted, or past the depth limit,
+  writes nothing, shows the reason, and keeps the draft.
+
+**IO-12 Quick Find by pull.** *(0.5, K13)*
+- AC-12.1: Pull the day log down less than 80 pt and release. A grey pill showed, and
+  nothing opens.
+- AC-12.2: Pull 80 pt or more. The pill turns blue with a haptic tap. On release the
+  card comes down from the top with the caret in its field and today, yesterday and the
+  recent pages listed.
+- AC-12.3: Type `atl` in the card. The rows are those of AC-8.1. A tap on a row opens
+  it and closes the card. Close, or a tap outside the card, puts the caret back in the
+  compose box.
+
+**IO-13 Write in full screen.** *(0.5, K14)*
+- AC-13.1: Tap the expand control. The draft fills the screen with the caret in the same
+  line, and Return, Deeper, Link and Send work as in the small box.
+- AC-13.2: Collapse shows the small box with every line written in full screen. A Send
+  in full screen adds the draft and closes the full screen.
 
 **IO-8 Find.**
 - AC-8.1: One search field. Typing `atl` lists matching pages first, then blocks that
@@ -635,7 +732,9 @@ These limit the build.
   date, which page a title names, and which titles to suggest. The app does no parsing of
   its own (existing PRD §14.4). The present shell's `linkedTitles` breaks this.
 - C2. Every write is a core command, through the same path as the desktop editor, so
-  references and sync behave the same (rule 13).
+  references and sync behave the same (rule 13). The phone's writes are an outline
+  appended to today's note, an outline appended as the last children of a block
+  (`Graph::append_children`, 0.5), and the tick of a to-do.
 - C3. The mobile core needs new calls before this app can be built. That work is in the
   Rust repo (`crates/utopia-ffi`):
   - **Append an outline to today's note**, in one transaction: a list of lines, each with
