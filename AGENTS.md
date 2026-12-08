@@ -59,7 +59,7 @@ export DEVELOPER_DIR="$(xcode-select -p)"                      # a version bump 
 
 ## Commands (definition of done)
 
-`make` lists the everyday tasks (`make check`, `make dev` for a throwaway graph, `make app` /
+`make` lists the everyday tasks (`make check`, `make dev` for a throwaway graph, `make demo` for a new seeded graph to show people, `make app` /
 `make zip` / `make install` for a signed release bundle). A change is finished only when all of
 these pass from the repo root (`make check` runs them):
 

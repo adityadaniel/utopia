@@ -16,6 +16,7 @@ ZIP := target/Utopia-$(VERSION)-$(ARCH).zip
 INSTALL_DIR ?= /Applications
 PREFIX ?= $(HOME)/.local
 SCRATCH ?= $(CURDIR)/target/scratch
+DEMO ?= $(CURDIR)/target/demo
 # The identity `make app` signs with. Keychain "Always Allow" is stored against the app's
 # designated requirement: an ad-hoc signature makes that the binary's hash, so every rebuild
 # asks for the login password again. A certificate keeps the requirement the same across
@@ -24,7 +25,7 @@ SCRATCH ?= $(CURDIR)/target/scratch
 SIGN_IDENTITY ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $$2; exit}')
 
 .DEFAULT_GOAL := help
-.PHONY: help run dev check build test clippy fmt fmt-check comments bench relay-check sync-fuzz app zip install install-ut doctor clean-debug
+.PHONY: help run dev demo check build test clippy fmt fmt-check comments bench relay-check sync-fuzz app zip install install-ut doctor clean-debug
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -35,6 +36,14 @@ run: ## Run the app (debug build) on your usual graph
 dev: ## Run the app (debug build) on a throwaway graph in target/scratch
 	mkdir -p "$(SCRATCH)"
 	UTOPIA_CONFIG_DIR="$(SCRATCH)" $(CARGO) run -p utopia-app -- --graph "$(SCRATCH)/scratch.utopia"
+
+# A new graph each time: the seed dates its daily notes from today. Its own config folder,
+# so your own graph and settings are never touched.
+demo: ## Seed a new demo graph in target/demo (templates, icons, queries) and open it (release)
+	rm -rf "$(DEMO)"
+	mkdir -p "$(DEMO)/config"
+	$(CARGO) run -q -p xtask -- seed-demo "$(DEMO)/Demo.utopia"
+	UTOPIA_CONFIG_DIR="$(DEMO)/config" $(CARGO) run --release -p utopia-app -- --graph "$(DEMO)/Demo.utopia"
 
 check: fmt-check build test clippy ## Everything that must pass before a change is done
 
