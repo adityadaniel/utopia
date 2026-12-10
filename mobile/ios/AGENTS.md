@@ -16,7 +16,10 @@ change, and write its id in tests and comments. A change to §4 goes through the
 | `UtopiaMobile/Tokens.swift` | The colours under the Mac token names: the blue `link` accent of `DESIGN.md` §2.1, and iOS system colours for the rest (ios-prd §4.7). |
 | `UtopiaMobile/PreviewData.swift` | Mock pages, blocks and a draft for the SwiftUI previews (`DEBUG` only). |
 | `UtopiaMobile/CoreClient.swift` | The one place that calls the generated bindings. It runs each call off the main actor. |
-| `UtopiaMobile/Draft.swift` | The draft outline in the compose box, and its rules (§4.5). |
+| `UtopiaMobile/Draft.swift` | The draft outline in the compose box, its rules (§4.5), and one saved draft for each target: today or an opened block (§4.10). |
+| `UtopiaMobile/Composer.swift` | The compose area under the navigation stack, and the compose box in full screen (§4.12). |
+| `UtopiaMobile/BlockScreen.swift` | An opened block (§4.10), and the outline row that page and block screens share. |
+| `UtopiaMobile/QuickFind.swift` | The pull to Quick Find, its card, and the Find rows that the card and the Find sheet share (§4.11). |
 | `UtopiaMobile/Storage.swift` | Paths, relay settings (`UserDefaults`) and secrets (Keychain). |
 | `UtopiaMobile/Assets.xcassets` | The asset catalog. It holds only the app icon, `AppIcon`. |
 | `Check/main.swift` | A Swift program that runs the bindings against the real core on macOS. |
@@ -99,6 +102,14 @@ cargo run -p xtask -- seed-phone target/phone/g.utopia   # the scratch graph the
 - Use the T3 device tools (`device_list`, `device_open`, `device_screenshot`) and the
   `agent-device` command that `device_open` returns, for every launch, tap, text entry and
   screenshot. Use `simctl` only to install, find the container and read logs.
+- Without the T3 tools, `axe` (and XcodeBuildMCP's `ui-automation`) can tap, type, swipe and
+  read the accessibility tree, but on Xcode 27.2 it looks for `SimulatorKit.framework` in
+  `Contents/Developer/Library/PrivateFrameworks`, and Xcode 27 keeps it in
+  `Contents/SharedFrameworks`. Give it a `DEVELOPER_DIR` in a scratch folder: a
+  `Contents/Developer` of symbolic links to the real one, plus links to `Info.plist`,
+  `version.plist` and that framework. Typing through `axe` is a hardware keyboard, and with
+  no Simulator app the software keyboard does not show, so keyboard movement cannot be seen
+  in a screenshot.
 - Simulators here: **iPhone 18 Pro** (iOS 27.2) is the reference phone. **iPhone Duo** puts
   the status bar and the toolbar buttons in a column at its side, so do not judge the layout
   from it.
@@ -112,8 +123,9 @@ cargo run -p xtask -- seed-phone target/phone/g.utopia   # the scratch graph the
 1. **The core decides what is a link (C1).** No Swift code parses `[[`, `#`, `((` or titles.
    Title suggestions, stored link text and the display parts of a block come from
    `utopia-ffi`.
-2. **Every write is a core call (C2).** The phone only adds to today's note and ticks to-dos
-   (K6, K9). It never edits, moves or deletes a block that is in the graph.
+2. **Every write is a core call (C2).** The phone only adds to today's note, adds children
+   to a block the reader opened (`append_children`, ios-prd §4.10), and ticks to-dos (K6,
+   K9, K12). It never edits, moves or deletes a block that is in the graph.
 3. **Tokens only (§4.7).** A view names a `Tokens` colour; no raw colour, no shadow.
    Sizes follow Dynamic Type (`@ScaledMetric` or text styles). Touch targets are 44 × 44 pt
    or larger (G5).

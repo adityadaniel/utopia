@@ -15,6 +15,8 @@ use utopia_sync::{StoreDone, StoreStep, SyncEngine, SyncError, SyncReport, SyncS
 
 uniffi::setup_scaffolding!();
 
+mod children;
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
     #[error("this graph is encrypted; the passphrase is missing or wrong")]
@@ -1138,36 +1140,7 @@ impl Graph {
     /// written by [`Graph::text_with_links`] before the call; their pages are made by the
     /// store on the same commit (C1).
     pub fn append_outline(&self, lines: Vec<OutlineLine>) -> Result<PageView> {
-        let mut shaped: Vec<(usize, String, utopia_core::BlockKind)> = Vec::new();
-        for line in lines {
-            let text = line.text.trim();
-            if text.is_empty() {
-                continue;
-            }
-            let depth = match shaped.last() {
-                None => 0,
-                Some((d, _, _)) => (line.depth as usize).min(d + 1),
-            };
-            if depth >= utopia_core::outline::MAX_DROP_DEPTH {
-                return Err(FfiError::Invalid {
-                    msg: format!(
-                        "a line can be at most {} levels deep",
-                        utopia_core::outline::MAX_DROP_DEPTH - 1
-                    ),
-                });
-            }
-            let kind = if line.todo {
-                utopia_core::BlockKind::Todo
-            } else {
-                utopia_core::BlockKind::Bullet
-            };
-            shaped.push((depth, text.to_string(), kind));
-        }
-        if shaped.is_empty() {
-            return Err(FfiError::Invalid {
-                msg: "the draft has no text".into(),
-            });
-        }
+        let shaped = children::shape(lines)?;
         self.with(|s| {
             let date = s.today();
             s.seal_undo();

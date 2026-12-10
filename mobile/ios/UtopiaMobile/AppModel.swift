@@ -85,6 +85,12 @@ final class AppModel {
     private(set) var recentPages: [PageRef] = []
     /// The entry the log scrolls to after a Send (§4.4).
     private(set) var lastSentEntry: String?
+    private(set) var pageRevision = 0
+
+    private(set) var target: DraftTarget = .today
+    private(set) var targetTitle = ""
+    var quickFindOpen = false
+    var composerExpanded = false
 
     /// The draft lines, kept after each change (rule 7).
     var draft = DraftStore.load()
@@ -109,6 +115,10 @@ final class AppModel {
     #if DEBUG
     private var fixture: PreviewFixture?
     #endif
+
+    var isTodayTarget: Bool { target == .today }
+
+    var sendLabel: String { isTodayTarget ? "Add to today" : "Add to this block" }
 
     var hasSuggestions: Bool { !suggestions.isEmpty || !dateSuggestions.isEmpty }
 
@@ -261,6 +271,32 @@ final class AppModel {
         recentPages = await recent()
     }
 
+    func setTarget(_ next: DraftTarget, title: String = "") {
+        targetTitle = title
+        guard next != target else { return }
+        DraftStore.save(draft, for: target)
+        suggestionTask?.cancel()
+        composingLines.removeAll()
+        work.removeAll()
+        caretOffsets = [:]
+        lineParts = [:]
+        suggestions = []
+        dateSuggestions = []
+        suggestionLine = nil
+        picker = nil
+        errorMessage = nil
+        target = next
+        draft = DraftStore.load(for: next)
+        activeLine = nil
+        if let last = draft.lines.last {
+            focusLine(last.id, at: last.text.utf16.count)
+        }
+        for line in draft.lines where !line.text.isEmpty {
+            refreshParts(for: line)
+            absorbTypedLinks(in: line.id)
+        }
+    }
+
     // MARK: - The draft
 
     func focusLine(_ id: UUID?, at offset: Int?) {
@@ -308,7 +344,7 @@ final class AppModel {
         if links != draft.lines[index].links {
             lineParts[id] = nil
         }
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         refreshParts(for: draft.lines[index])
         refreshSuggestions()
         if !composing {
@@ -329,7 +365,7 @@ final class AppModel {
     func newLine(after id: UUID) -> UUID? {
         guard let index = draft.index(of: id) else { return nil }
         let newIndex = draft.newLine(after: index)
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         let line = draft.lines[newIndex]
         focusLine(line.id, at: 0)
         return line.id
@@ -368,7 +404,7 @@ final class AppModel {
             refreshParts(for: draft.lines[at])
             absorbTypedLinks(in: line.id)
         }
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         let last = inserted.last
         if let last, let at = draft.index(of: last.id) {
             focusLine(last.id, at: draft.lines[at].text.utf16.count)
@@ -378,11 +414,11 @@ final class AppModel {
     /// Rule 4: delete at the start of an empty line.
     func deleteEmptyLine(_ id: UUID) {
         guard let index = draft.index(of: id) else { return }
-        guard let target = draft.deleteEmptyLine(at: index) else { return }
+        guard let next = draft.deleteEmptyLine(at: index) else { return }
         composingLines.remove(id)
         work.remove(id)
-        DraftStore.save(draft)
-        focusLine(target.id, at: target.caretAtEnd ? endOf(target.id) : nil)
+        DraftStore.save(draft, for: target)
+        focusLine(next.id, at: next.caretAtEnd ? endOf(next.id) : nil)
     }
 
     func deeper() {
@@ -409,7 +445,7 @@ final class AppModel {
     var canSend: Bool { !draft.isEmptyText && !sending }
 
     private func persistAndPaint() {
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         refreshSuggestions()
         if let index = activeIndex {
             refreshParts(for: draft.lines[index])
@@ -454,7 +490,7 @@ final class AppModel {
         draft.lines[index].links.append(
             DraftLink(title: match.title, start: Int(match.start), end: Int(match.end))
         )
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         refreshParts(for: draft.lines[index])
         refreshSuggestions()
         absorbTypedLinks(in: draft.lines[index].id)
@@ -471,7 +507,7 @@ final class AppModel {
                 words: match.words
             )
         )
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         refreshParts(for: draft.lines[index])
         refreshSuggestions()
         absorbTypedLinks(in: draft.lines[index].id)
@@ -509,7 +545,7 @@ final class AppModel {
         draft.lines[index].links.append(
             DraftLink(title: title, start: caret, end: caret + title.utf16.count)
         )
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         refreshParts(for: draft.lines[index])
         absorbTypedLinks(in: line.id)
         picker = nil
@@ -546,13 +582,23 @@ final class AppModel {
             }
             let outgoing = draft.outgoing { stored[$0.id] ?? $0.text }
             guard !outgoing.isEmpty else { return }
-            let appended = try await core.appendOutline(outgoing)
-            today = appended
-            lastSentEntry = appended.entries.last?.id
+            switch target {
+            case .today:
+                let appended = try await core.appendOutline(outgoing)
+                today = appended
+                lastSentEntry = appended.entries.last?.id
+            case let .block(_, blockID):
+                let appended = try await core.appendChildren(blockID, lines: outgoing)
+                if appended.id == today?.id {
+                    today = appended
+                }
+            }
+            pageRevision += 1
+            composerExpanded = false
             draft = Draft()
             composingLines.removeAll()
             work.removeAll()
-            DraftStore.save(draft)
+            DraftStore.save(draft, for: target)
             lineParts = [:]
             suggestions = []
             dateSuggestions = []
@@ -586,6 +632,7 @@ final class AppModel {
             return
         }
         today = try? await core.today()
+        pageRevision += 1
         await syncNow()
     }
 
@@ -618,11 +665,13 @@ final class AppModel {
                 self.syncState = .synced
                 // A remote copy replaces the draft for the day, so read it again.
                 self.today = try? await core.today()
+                self.pageRevision += 1
             case let .partial(summary, _, blocked):
                 // A round that applied most pages still changed today's note, but it is
                 // not "Synced": a failed page or a page that waits must show (§12.6).
                 self.syncState = Self.partialState(failed: summary.failed, blocked: blocked)
                 self.today = try? await core.today()
+                self.pageRevision += 1
             case let .offline(queued):
                 self.syncState = .offline(queued: queued)
             case .needsAuth:
@@ -687,7 +736,7 @@ final class AppModel {
                 self.caretOffsets[id] = Int(newCaret)
                 self.caretRequest = CaretRequest(line: id, offset: Int(newCaret))
             }
-            DraftStore.save(self.draft)
+            DraftStore.save(self.draft, for: self.target)
             self.refreshParts(for: self.draft.lines[at])
             self.refreshSuggestions()
         }
@@ -703,7 +752,7 @@ final class AppModel {
             }
         }
         guard draft.lines[index].links.count != before else { return }
-        DraftStore.save(draft)
+        DraftStore.save(draft, for: target)
         refreshSuggestions()
     }
 
@@ -762,6 +811,9 @@ extension AppModel {
         suggestions: [TitleMatch] = [],
         picker: Picker? = nil,
         errorMessage: String? = nil,
+        target: DraftTarget = .today,
+        targetTitle: String = "",
+        quickFindOpen: Bool = false,
         fixture: PreviewFixture = PreviewData.fixture
     ) -> AppModel {
         let model = AppModel()
@@ -777,6 +829,9 @@ extension AppModel {
         model.picker = picker
         model.errorMessage = errorMessage
         model.recentPages = fixture.recent
+        model.target = target
+        model.targetTitle = targetTitle
+        model.quickFindOpen = quickFindOpen
         return model
     }
 }

@@ -6,26 +6,33 @@ import SwiftUI
 
 struct ComposeBox: View {
     @Environment(AppModel.self) private var model
+    var expanded = false
 
     @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 16
-    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 32
     @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
-    @ScaledMetric(relativeTo: .body) private var linesLimit: CGFloat = 138
+    @ScaledMetric(relativeTo: .body) private var linesLimit: CGFloat = 150
     @ScaledMetric(relativeTo: .body) private var markSize: CGFloat = 6
     @ScaledMetric(relativeTo: .body) private var todoSize: CGFloat = 16
-    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 16
     @ScaledMetric(relativeTo: .body) private var indent: CGFloat = 20
     @ScaledMetric(relativeTo: .body) private var markColumn: CGFloat = 26
 
-    @State private var contentHeight: CGFloat = 44
+    @State private var contentHeight: CGFloat = 32
 
-    /// The room a one-line text needs inside a 44 pt row, so the row is exactly 44 pt high and
-    /// a wrapped line makes it grow (§4.5: "a line is at least 44 pt high and wraps").
+    /// The room a one-line text needs inside a 32 pt row, so the row is exactly 32 pt high and
+    /// a wrapped line makes it grow (§4.5: "a line is at least 32 pt high and wraps").
     private var textInset: CGFloat { max(0, (rowHeight - lineHeight) / 2) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            lines
+            HStack(alignment: .top, spacing: 0) {
+                lines
+                if !expanded {
+                    expandButton
+                }
+            }
+            .frame(maxHeight: expanded ? .infinity : nil, alignment: .top)
             actionBar
         }
         .background(
@@ -47,7 +54,8 @@ struct ComposeBox: View {
                     contentHeight = max(rowHeight, height)
                 }
             }
-            .frame(height: min(contentHeight, linesLimit))
+            .frame(height: expanded ? nil : min(contentHeight, linesLimit))
+            .frame(maxHeight: expanded ? .infinity : nil)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
             .onChange(of: model.draft.lines.count) { _, _ in
@@ -64,8 +72,26 @@ struct ComposeBox: View {
             }
         }
         .padding(.top, 6)
-        .padding(.leading, 10)
-        .padding(.trailing, 14)
+        .padding(.leading, 8)
+        .padding(.trailing, 8)
+    }
+
+    private var focusHere: Bool {
+        model.picker == nil && !model.quickFindOpen && model.composerExpanded == expanded
+    }
+
+    private var expandButton: some View {
+        Button {
+            model.composerExpanded = true
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: iconSize))
+                .foregroundStyle(Tokens.ink3)
+                .frame(width: Metrics.control, height: Metrics.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Write in full screen")
     }
 
     private func lineRow(_ line: DraftLine) -> some View {
@@ -86,7 +112,8 @@ struct ComposeBox: View {
                     parts: model.lineParts[line.id] ?? [],
                     // An open picker takes the keyboard's place, so the line lets the keyboard
                     // go (§4.6); the caret comes back when the picker closes.
-                    isActive: model.activeLine == line.id && model.picker == nil,
+                    isActive: focusHere && model.activeLine == line.id,
+                    keepsKeyboard: focusHere && model.activeIndex != nil,
                     caret: model.caretRequest,
                     size: textSize,
                     onText: { text, composing, edit in
@@ -127,13 +154,13 @@ struct ComposeBox: View {
 
     private func placeholder(_ line: DraftLine) -> String {
         if line.id == model.draft.lines.first?.id {
-            return "Add to today"
+            return model.sendLabel
         }
         return line.todo ? "Next to-do" : "Next line"
     }
 
     private var actionBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             control("Shallower", symbol: "decrease.indent", enabled: model.canShrinkActive, on: false) {
                 model.shallower()
             }
@@ -210,7 +237,7 @@ struct ComposeBox: View {
         }
         .buttonStyle(.plain)
         .disabled(!model.canSend)
-        .accessibilityLabel("Add to today")
+        .accessibilityLabel(model.sendLabel)
     }
 }
 
@@ -272,6 +299,23 @@ struct SuggestionRow: View {
     ComposeBox()
         .padding(12)
         .environment(AppModel.preview(draft: PreviewData.emptyDraft))
+}
+
+#Preview("Compose box · A block") {
+    ComposeBox()
+        .padding(12)
+        .environment(AppModel.preview(
+            draft: PreviewData.emptyDraft,
+            target: .block(pageID: PreviewData.todayID, blockID: "t1"),
+            targetTitle: "Coffee with Dana"
+        ))
+}
+
+#Preview("Compose box · Expanded") {
+    ComposeBox(expanded: true)
+        .padding(12)
+        .frame(height: 500)
+        .environment(AppModel.preview())
 }
 
 #Preview("Compose box · Dark") {

@@ -35,6 +35,7 @@ extension PageView {
 struct DayLog: View {
     @Environment(AppModel.self) private var model
     let openPage: (String) -> Void
+    var openBlock: (BlockView) -> Void = { _ in }
 
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
     @ScaledMetric(relativeTo: .body) private var childSize: CGFloat = 15
@@ -71,6 +72,7 @@ struct DayLog: View {
             }
             .scrollDismissesKeyboard(.never)
             .defaultScrollAnchor(.bottom)
+            .pullToFind()
             .environment(\.openURL, OpenURLAction { url in
                 if let page = LinkScheme.page(url) {
                     openPage(page)
@@ -134,6 +136,7 @@ struct DayLog: View {
                 text(block, size: bodySize, weight: .medium, colour: Tokens.ink)
             }
         }
+        .opensBlock { openBlock(block) }
     }
 
     private func childLine(_ block: BlockView) -> some View {
@@ -157,6 +160,7 @@ struct DayLog: View {
             }
         }
         .frame(minHeight: block.kind == "todo" ? max(44, todoLineHeight) : nil, alignment: .topLeading)
+        .opensBlock { openBlock(block) }
     }
 
     @ViewBuilder
@@ -184,6 +188,52 @@ struct DayLog: View {
     }
 }
 
+extension View {
+    func opensBlock(_ action: @escaping () -> Void) -> some View {
+        modifier(OpensBlock(action: action))
+    }
+}
+
+@MainActor
+final class TapClaim {
+    private var claimedAt = Date.distantPast
+
+    func claim() { claimedAt = .now }
+
+    var isClaimed: Bool { Date.now.timeIntervalSince(claimedAt) < 0.5 }
+}
+
+extension EnvironmentValues {
+    @Entry var tapClaim: TapClaim?
+}
+
+struct OpensBlock: ViewModifier {
+    let action: () -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var claim = TapClaim()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.openURL, OpenURLAction { url in
+                claim.claim()
+                openURL(url)
+                return .handled
+            })
+            .environment(\.tapClaim, claim)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(80))
+                    if !claim.isClaimed {
+                        action()
+                    }
+                }
+            })
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens the block")
+    }
+}
+
 /// A 16 pt box in a 26 pt column, with a 44 × 44 pt touch target (G5, AC-5.5). The target
 /// reaches to the leading side of the column, so a tap on the text never ticks the to-do.
 struct TodoBox: View {
@@ -191,6 +241,7 @@ struct TodoBox: View {
     let lineHeight: CGFloat
     let blockHeight: CGFloat
     let toggle: () -> Void
+    @Environment(\.tapClaim) private var tapClaim
 
     private var topInset: CGFloat { max(4.5, (lineHeight - 16) / 2) }
 
@@ -211,7 +262,10 @@ struct TodoBox: View {
                     }
                 }
                 .padding(.top, topInset)
-            Button(action: toggle) {
+            Button {
+                tapClaim?.claim()
+                toggle()
+            } label: {
                 Color.clear
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())

@@ -8,6 +8,8 @@ import SwiftUI
 struct Route: Hashable {
     var pageID: String
     var blockID: String?
+    var zoom = false
+    var title: String?
 }
 
 struct TodayScreen: View {
@@ -18,56 +20,75 @@ struct TodayScreen: View {
 
     @ScaledMetric(relativeTo: .caption) private var statusSize: CGFloat = 13
 
+    private var showsComposer: Bool {
+        guard let top = path.last else { return true }
+        return top.zoom
+    }
+
     var body: some View {
-        NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                // The log is the one part that gives way: the compose box, the chips and a
-                // picker keep their height (§4.3, §4.6).
-                DayLog { page in path.append(Route(pageID: page)) }
-                    .frame(maxHeight: .infinity)
-                    .layoutPriority(0)
-                bottom
-                    .layoutPriority(1)
-            }
-            .background(Tokens.paper)
-            // The header of §4.3 is the system navigation bar: the day's title, the weekday
-            // under it, and the sync status and Find in the bar's trailing edge.
-            .navigationTitle(model.today?.title ?? "Today")
-            .navigationSubtitle(weekday)
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        settingsOpen = true
-                    } label: {
-                        SyncStatusLine(state: model.syncState, size: statusSize)
+        @Bindable var model = model
+        VStack(spacing: 0) {
+            NavigationStack(path: $path) {
+                DayLog(
+                    openPage: { page in path.append(Route(pageID: page)) },
+                    openBlock: { block in openBlock(block) }
+                )
+                .frame(maxHeight: .infinity)
+                .background(Tokens.paper)
+                // The header of §4.3 is the system navigation bar: the day's title, the
+                // weekday under it, and the sync status and Find in the bar's trailing edge.
+                .navigationTitle(model.today?.title ?? "Today")
+                .navigationSubtitle(weekday)
+                .toolbarTitleDisplayMode(.inlineLarge)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            settingsOpen = true
+                        } label: {
+                            SyncStatusLine(state: model.syncState, size: statusSize)
+                        }
+                        .accessibilityLabel("Sync: \(model.syncState.text)")
                     }
-                    .accessibilityLabel("Sync: \(model.syncState.text)")
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            searching = true
+                        } label: {
+                            Label("Find", systemImage: "magnifyingglass")
+                        }
+                    }
                 }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        searching = true
-                    } label: {
-                        Label("Find", systemImage: "magnifyingglass")
+                .navigationDestination(for: Route.self) { route in
+                    if route.zoom {
+                        BlockScreen(route: route) { target in path.append(target) }
+                    } else {
+                        PageScreen(route: route) { target in path.append(target) }
                     }
                 }
             }
-            .navigationDestination(for: Route.self) { route in
-                PageScreen(route: route) { target in
-                    path.append(target)
-                }
+            if showsComposer {
+                ComposerArea()
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .background(Tokens.paper)
+        .animation(.snappy(duration: 0.25), value: showsComposer)
+        .overlay {
+            QuickFindOverlay { route in path.append(route) }
+        }
         .sheet(isPresented: $searching) {
-            SearchScreen { page in
+            SearchScreen { route in
                 searching = false
-                path.append(Route(pageID: page))
+                path.append(route)
             }
         }
         .sheet(isPresented: $settingsOpen) {
             SyncSettingsScreen()
         }
+        .fullScreenCover(isPresented: $model.composerExpanded) {
+            ExpandedComposer()
+        }
+        .onChange(of: path) { _, _ in followPath() }
         .task {
             if model.phase == .launching {
                 await model.launch()
@@ -80,35 +101,17 @@ struct TodayScreen: View {
         Date().formatted(.dateTime.weekday(.wide))
     }
 
-    // MARK: - The bottom area: chips, the box, and a picker in the keyboard's place
+    private func openBlock(_ block: BlockView) {
+        guard let today = model.today else { return }
+        path.append(Route(pageID: today.id, blockID: block.id, zoom: true, title: block.plain))
+    }
 
-    private var bottom: some View {
-        VStack(spacing: 0) {
-            if let message = model.errorMessage {
-                Text(message)
-                    .font(.system(size: statusSize))
-                    .foregroundStyle(Tokens.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-            }
-            VStack(spacing: 8) {
-                if model.hasSuggestions && model.picker == nil {
-                    SuggestionRow()
-                }
-                ComposeBox()
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
-
-            switch model.picker {
-            case .link: LinkPickerPanel()
-            case .date: DayPickerPanel()
-            case nil: EmptyView()
-            }
+    private func followPath() {
+        guard let top = path.last(where: \.zoom), let block = top.blockID else {
+            model.setTarget(.today)
+            return
         }
-        .background(Tokens.paper)
+        model.setTarget(.block(pageID: top.pageID, blockID: block), title: top.title ?? "")
     }
 }
 
@@ -177,6 +180,11 @@ struct SyncStatusLine: View {
 #Preview("Today · Link picker") {
     TodayScreen()
         .environment(AppModel.preview(picker: .link))
+}
+
+#Preview("Today · Quick Find") {
+    TodayScreen()
+        .environment(AppModel.preview(quickFindOpen: true))
 }
 
 #Preview("Today · Day picker") {

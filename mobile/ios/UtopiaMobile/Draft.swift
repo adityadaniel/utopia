@@ -151,6 +151,18 @@ struct Draft: Equatable, Sendable {
     }
 }
 
+enum DraftTarget: Hashable, Sendable {
+    case today
+    case block(pageID: String, blockID: String)
+
+    var fileName: String {
+        switch self {
+        case .today: "draft.json"
+        case let .block(_, blockID): "draft-\(blockID).json"
+        }
+    }
+}
+
 /// Where the draft is kept between launches (rule 7, AC-1.5). Written whole after each
 /// change: the file is small and an atomic write means it is never half a draft.
 enum DraftStore {
@@ -159,12 +171,12 @@ enum DraftStore {
         var lines: [DraftLine] = [DraftLine()]
     }
 
-    static var url: URL {
-        Paths.support.appendingPathComponent("draft.json")
+    static func url(for target: DraftTarget = .today) -> URL {
+        Paths.support.appendingPathComponent(target.fileName)
     }
 
-    static func load() -> Draft {
-        guard let data = try? Data(contentsOf: url),
+    static func load(for target: DraftTarget = .today) -> Draft {
+        guard let data = try? Data(contentsOf: url(for: target)),
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
               saved.version == 1
         else { return Draft() }
@@ -180,10 +192,14 @@ enum DraftStore {
         return Draft(lines: lines)
     }
 
-    static func save(_ draft: Draft) {
+    static func save(_ draft: Draft, for target: DraftTarget = .today) {
         Paths.ensureSupportFolder()
+        if case .block = target, draft.isEmptyText, draft.lines.count == 1 {
+            try? FileManager.default.removeItem(at: url(for: target))
+            return
+        }
         let saved = Saved(lines: draft.lines)
         guard let data = try? JSONEncoder().encode(saved) else { return }
-        try? data.write(to: url, options: .atomic)
+        try? data.write(to: url(for: target), options: .atomic)
     }
 }
