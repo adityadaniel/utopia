@@ -144,7 +144,8 @@ stdin without echo or from
 `flock` on the `<graph>.owner` sidecar (`utopia_store::OwnerLock`, `.owner` appended to the
 canonical path; the file stays on disk on purpose). The app (before `Store::open_with_key`,
 held as long as its store), `serve-api` and `sync --continuous` (their whole life), `capture`,
-`import-roam` and `doctor --rebuild` take it, trying for 2 s; if it stays held they write nothing and stop with
+`import-roam`, `doctor --rebuild`, `encrypt` and `decrypt` take it (the unlock screen holds it
+too, so a re-key cannot run under it), trying for 2 s; if it stays held they write nothing and stop with
 "This graph is already open in Utopia" (the app shows it in the window). `capture` first
 sends the text to the owner (`POST /v1/capture` through the graph's discovery file, decision
 D10 A) and exits 0 when the owner wrote it; only when there is no discovery file, nothing
