@@ -157,6 +157,12 @@ is long, the draft scroll.
    sync status (an 8 pt dot and a short text, 13 pt) and Find are toolbar buttons at the
    trailing edge. Changed by the owner on 2026-11-23: every screen uses the native
    navigation bar and toolbar, and there is no custom header, back or close button.
+   Changed by the owner on 2026-12-14: a Settings button (a gear) is next to Find. It opens
+   Settings, a sheet whose one section, App Icon, picks the icon the Home Screen shows:
+   Sunset (the default), Moon, Utopia or Reflection.
+   Changed by the owner on 2026-12-14: the sync status shows no text. It is the sync
+   symbol with the 8 pt dot at its corner; the symbol turns while a round runs, and the
+   full status sentence is its VoiceOver label.
 2. **Day log.** Takes all the height that is left. It scrolls. See §4.4.
 3. **Suggestion row.** Shown only when the active line has a suggestion. See §4.6.
 4. **Compose box.** See §4.5.
