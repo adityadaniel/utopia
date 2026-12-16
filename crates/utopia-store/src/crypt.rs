@@ -203,20 +203,57 @@ pub fn set_encryption(path: &Path, from: Option<&str>, to: Option<&str>) -> Resu
     // Fold the WAL in so the export sees everything.
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let tmp = path.with_extension("utopia-rekey");
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = RekeyFile::beside(path);
     conn.execute(
         "ATTACH DATABASE ?1 AS rekeyed KEY ?2",
-        rusqlite::params![tmp.to_string_lossy(), to.unwrap_or("")],
+        rusqlite::params![tmp.path.to_string_lossy(), to.unwrap_or("")],
     )?;
     conn.query_row("SELECT sqlcipher_export('rekeyed')", [], |_| Ok(()))?;
     conn.execute_batch(&format!(
         "PRAGMA rekeyed.user_version = {version}; DETACH DATABASE rekeyed;"
     ))?;
     drop(conn);
-    for ext in ["utopia-wal", "utopia-shm"] {
-        let _ = std::fs::remove_file(path.with_extension(ext));
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(sidecar(path, suffix));
     }
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    tmp.replace(path)
+}
+
+fn sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    std::path::PathBuf::from(name)
+}
+
+struct RekeyFile {
+    path: std::path::PathBuf,
+    kept: bool,
+}
+
+impl RekeyFile {
+    fn beside(graph: &Path) -> Self {
+        let pid = std::process::id();
+        let path = (0u32..)
+            .map(|n| sidecar(graph, &format!(".rekey-{pid}-{n}")))
+            .find(|candidate| !candidate.exists())
+            .expect("an unbounded range of names always has one that is free");
+        Self { path, kept: false }
+    }
+
+    fn replace(mut self, graph: &Path) -> Result<()> {
+        std::fs::rename(&self.path, graph)?;
+        self.kept = true;
+        Ok(())
+    }
+}
+
+impl Drop for RekeyFile {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(sidecar(&self.path, suffix));
+        }
+    }
 }
