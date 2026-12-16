@@ -37,21 +37,6 @@ enum SyncState: Equatable, Sendable {
         case let .failed(message): message
         }
     }
-
-    /// The same answer in the two or three words the header has room for (§4.3: "a short
-    /// text"). The full sentence is what VoiceOver and the settings button read.
-    var shortText: String {
-        switch self {
-        case .off: "Not syncing"
-        case .syncing: "Syncing…"
-        case .synced: "Synced"
-        case let .offline(queued): queued == 0 ? "Offline" : "Offline · \(queued)"
-        case .needsAuth: "Sign in"
-        case .unsupported: "Update app"
-        case let .blocked(pages): "Waiting · \(pages)"
-        case .failed: "Sync failed"
-        }
-    }
 }
 
 /// Where the caret should go after a change, in UTF-16 units of one draft line.
@@ -108,6 +93,7 @@ final class AppModel {
     private var core: CoreClient?
     private var settings = SyncSettings.load()
     private var syncTask: Task<Void, Never>?
+    private var syncAgain = false
     private var suggestionTask: Task<Void, Never>?
     private var composingLines: Set<UUID> = []
     private var caretOffsets: [UUID: Int] = [:]
@@ -173,8 +159,6 @@ final class AppModel {
             Keychain.set(Keychain.databasePassphrase, databasePassphrase)
         }
         await startNewGraph()
-        guard core != nil else { return }
-        await syncNow()
     }
 
     func unlock(passphrase: String) async {
@@ -647,47 +631,76 @@ final class AppModel {
     // MARK: - Sync (IO-9)
 
     func syncNow() async {
-        guard let core, canSync, syncTask == nil else { return }
+        guard let core else { return }
+        guard canSync else {
+            syncState = .off
+            return
+        }
+        guard syncTask == nil else {
+            syncAgain = true
+            return
+        }
         syncState = .syncing
         syncTask = Task { [weak self] in
-            defer { self?.syncTask = nil }
             let outcome: SyncOutcome?
             do {
                 outcome = try await core.sync(self?.settings ?? SyncSettings())
             } catch {
+                outcome = nil
                 self?.syncState = .failed(Self.describe(error))
-                return
             }
-            guard let outcome else { return }
             guard let self else { return }
-            switch outcome {
-            case .synced:
-                self.syncState = .synced
-                // A remote copy replaces the draft for the day, so read it again.
-                self.today = try? await core.today()
-                self.pageRevision += 1
-            case let .partial(summary, _, blocked):
-                // A round that applied most pages still changed today's note, but it is
-                // not "Synced": a failed page or a page that waits must show (§12.6).
-                self.syncState = Self.partialState(failed: summary.failed, blocked: blocked)
-                self.today = try? await core.today()
-                self.pageRevision += 1
-            case let .offline(queued):
-                self.syncState = .offline(queued: queued)
-            case .needsAuth:
-                self.syncState = .needsAuth
-            case let .unsupported(version):
-                self.syncState = .unsupported(version: version)
-            case .busy:
-                break
-            case let .localError(message):
-                self.syncState = .failed(message)
+            if let outcome {
+                await self.apply(outcome, from: core)
+            }
+            self.syncTask = nil
+            if self.syncAgain {
+                self.syncAgain = false
+                await self.syncNow()
             }
         }
     }
 
+    private func apply(_ outcome: SyncOutcome, from core: CoreClient) async {
+        switch outcome {
+        case .synced:
+            syncState = .synced
+            await reloadAfterSync(from: core)
+        case let .partial(summary, _, blocked):
+            // A round that applied most pages still changed the graph, but it is not
+            // "Synced": a failed page or a page that waits must show (§12.6).
+            syncState = Self.partialState(failed: summary.failed, blocked: blocked)
+            await reloadAfterSync(from: core)
+        case let .offline(queued):
+            syncState = .offline(queued: queued)
+        case .needsAuth:
+            syncState = .needsAuth
+        case let .unsupported(version):
+            syncState = .unsupported(version: version)
+        case .busy:
+            break
+        case let .localError(message):
+            syncState = .failed(message)
+        }
+    }
+
+    private func reloadAfterSync(from core: CoreClient) async {
+        // A remote copy replaces the draft for the day, so read it again.
+        if let day = try? await core.today() {
+            today = day
+            if let date = day.date, let before = try? await core.daysBefore(date, count: 1) {
+                earlier = before
+            }
+        }
+        pageRevision += 1
+        await refreshRecents()
+    }
+
     func setSync(relayURL: String, graphID: String, token: String, passphrase: String) {
-        settings = SyncSettings(relayURL: relayURL, graphID: graphID)
+        settings = SyncSettings(
+            relayURL: relayURL.trimmingCharacters(in: .whitespaces),
+            graphID: graphID.trimmingCharacters(in: .whitespaces)
+        )
         settings.save()
         Keychain.set(Keychain.relayToken, token)
         Keychain.set(Keychain.e2ePassphrase, passphrase)

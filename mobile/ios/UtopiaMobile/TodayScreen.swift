@@ -16,9 +16,8 @@ struct TodayScreen: View {
     @Environment(AppModel.self) private var model
     @State private var path: [Route] = []
     @State private var searching = false
+    @State private var syncOpen = false
     @State private var settingsOpen = false
-
-    @ScaledMetric(relativeTo: .caption) private var statusSize: CGFloat = 13
 
     private var showsComposer: Bool {
         guard let top = path.last else { return true }
@@ -35,26 +34,27 @@ struct TodayScreen: View {
                 )
                 .frame(maxHeight: .infinity)
                 .background(Tokens.paper)
-                // The header of §4.3 is the system navigation bar: the day's title, the
-                // weekday under it, and the sync status and Find in the bar's trailing edge.
+                // The header of §4.3 is the system navigation bar: the day's title, the weekday
+                // under it, and the sync status, Find and Settings at its trailing edge.
                 .navigationTitle(model.today?.title ?? "Today")
                 .navigationSubtitle(weekday)
                 .toolbarTitleDisplayMode(.inlineLarge)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            settingsOpen = true
+                            syncOpen = true
                         } label: {
-                            SyncStatusLine(state: model.syncState, size: statusSize)
+                            SyncStatusIcon(state: model.syncState)
                         }
                         .accessibilityLabel("Sync: \(model.syncState.text)")
                     }
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Find", systemImage: "magnifyingglass") {
                             searching = true
-                        } label: {
-                            Label("Find", systemImage: "magnifyingglass")
+                        }
+                        Button("Settings", systemImage: "gearshape") {
+                            settingsOpen = true
                         }
                     }
                 }
@@ -82,8 +82,11 @@ struct TodayScreen: View {
                 path.append(route)
             }
         }
-        .sheet(isPresented: $settingsOpen) {
+        .sheet(isPresented: $syncOpen) {
             SyncSettingsScreen()
+        }
+        .sheet(isPresented: $settingsOpen) {
+            SettingsScreen()
         }
         .fullScreenCover(isPresented: $model.composerExpanded) {
             ExpandedComposer()
@@ -115,22 +118,23 @@ struct TodayScreen: View {
     }
 }
 
-/// The sync dot and its short text (§4.3). The dot is the one colour a reader reads at a
-/// glance: `success` when in sync, `disabled` when offline.
-struct SyncStatusLine: View {
+/// The sync status in the bar (§4.3): the sync symbol, which turns while a round runs, and a
+/// dot in the colour of the state. VoiceOver reads the full sentence.
+struct SyncStatusIcon: View {
     let state: SyncState
-    let size: CGFloat
+
+    @ScaledMetric(relativeTo: .body) private var dot: CGFloat = 8
 
     var body: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(colour)
-                .frame(width: 8, height: 8)
-            Text(state.shortText)
-                .font(.system(size: size))
-                .foregroundStyle(Tokens.muted)
-                .lineLimit(1)
-        }
+        Image(systemName: "arrow.triangle.2.circlepath")
+            .symbolEffect(.rotate, options: .repeat(.continuous), isActive: state == .syncing)
+            .overlay(alignment: .topTrailing) {
+                Circle()
+                    .fill(colour)
+                    .frame(width: dot, height: dot)
+                    .offset(x: dot / 2, y: -dot / 4)
+            }
+            .animation(.spring, value: state)
     }
 
     private var colour: Color {
@@ -199,7 +203,11 @@ struct SyncStatusLine: View {
     ]
     VStack(alignment: .leading, spacing: 12) {
         ForEach(states, id: \.text) { state in
-            SyncStatusLine(state: state, size: 13)
+            Label {
+                Text(state.text)
+            } icon: {
+                SyncStatusIcon(state: state)
+            }
         }
     }
     .padding()

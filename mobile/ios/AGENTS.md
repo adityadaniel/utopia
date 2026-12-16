@@ -21,7 +21,8 @@ change, and write its id in tests and comments. A change to §4 goes through the
 | `UtopiaMobile/BlockScreen.swift` | An opened block (§4.10), and the outline row that page and block screens share. |
 | `UtopiaMobile/QuickFind.swift` | The pull to Quick Find, its card, and the Find rows that the card and the Find sheet share (§4.11). |
 | `UtopiaMobile/Storage.swift` | Paths, relay settings (`UserDefaults`) and secrets (Keychain). |
-| `UtopiaMobile/Assets.xcassets` | The asset catalog. It holds only the app icon, `AppIcon`. |
+| `UtopiaMobile/SettingsScreen.swift` | Settings, from the gear in the Today bar: the App Icon picker (`AppIconChoice`). |
+| `UtopiaMobile/Assets.xcassets` | The asset catalog: the app icon `AppIcon`, the alternate icons `AppIcon-Moon`, `AppIcon-U` and `AppIcon-UReflected`, and a 256 px `AppIconPreview-*` picture of each for Settings. |
 | `Check/main.swift` | A Swift program that runs the bindings against the real core on macOS. |
 | `project.yml`, `Makefile`, `scripts/build-core.sh` | The XcodeGen spec, the everyday tasks, and the Rust build phase. |
 | `crates/utopia-ffi` | The core the app calls (UniFFI). New calls go here, not in Swift. |
@@ -71,6 +72,11 @@ make clean                # remove the project, Generated/ and target/xcode
   icon of both apps. iOS cuts the corners. `ASSETCATALOG_COMPILER_APPICON_NAME` in
   `project.yml` names the set, and Xcode writes the `CFBundleIcons` keys; do not add them to
   `Info.plist` by hand.
+- The alternate icons are real files (1024 px, no alpha), for the iPhone only. A new one needs
+  four changes: its `.appiconset`, its `AppIconPreview-*` picture, its name in
+  `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` (`project.yml`) and in the `actool` call of
+  `xtask mobile`, and a case in `AppIconChoice`. A set that is not named there is not in the
+  app, and choosing it fails.
 - Apple silicon only: there is no x86_64 simulator slice.
 
 **Without Xcode.** `xtask mobile` is the scripted check that CI and agents use:
@@ -96,6 +102,31 @@ cargo run -p xtask -- seed-phone target/phone/g.utopia   # the scratch graph the
   `xtask mobile --ios`) is the check.
 - Disk is tight. A worktree's `target/debug` grows to more than 10 GB; delete it when it
   does (root `AGENTS.md`).
+
+## Working in Bitrig
+
+The owner also opens `mobile/ios` as a project in the Bitrig app. Bitrig builds
+`UtopiaMobile.xcodeproj` with its own build system and shows the app in its built-in iPhone
+simulator, the user's preview. When an agent runs inside Bitrig:
+
+- Build and show a change with `bitrig preview -platform iOS`, run from `mobile/ios`. Use
+  `bitrig build -destination 'generic/platform=iOS Simulator'` only to check that the code
+  compiles. In Bitrig, use these, not `make sim` or `xcodebuild`: builds that go around
+  `bitrig` miss its shared build cache and do not show in Bitrig. Bitrig does not rebuild the
+  preview when the code changes, so run `bitrig preview` when you finish a change to the app.
+- The one scheme is `UtopiaMobile` (`bitrig build -list`). `bitrig run -list` names the
+  destinations: `builtin/iphone` is the user's preview.
+- Bitrig reads the generated project, which is not in git. Run `make project` before the
+  first build in a new clone or worktree, and again after you add a `.swift` file or change
+  `project.yml`. Change the project only in `project.yml`: do not use `xcrun xcodeproj` or
+  edit `project.pbxproj`, because the next `make project` writes over it.
+- The "Build Rust core" phase runs in a Bitrig build too, with the same rules as above. The
+  first build compiles `utopia-ffi` and takes some minutes; run it in the background.
+- The built-in simulator is not one of Xcode's simulators. Drive and capture it with Bitrig's
+  simulator tools. The T3 device tools and `simctl` (next section) work on Xcode's
+  simulators, such as the iPhone 18 Pro.
+- Bitrig does not change the definition of done. `make check` at the repo root is still the
+  check for Rust, and `xtask mobile` is still the check that CI runs for Swift.
 
 ## Look at it on the simulator
 
@@ -130,8 +161,8 @@ cargo run -p xtask -- seed-phone target/phone/g.utopia   # the scratch graph the
    Sizes follow Dynamic Type (`@ScaledMetric` or text styles). Touch targets are 44 × 44 pt
    or larger (G5).
 4. **Native chrome.** Each screen is in a `NavigationStack` with a `.navigationTitle` and
-   `.toolbarTitleDisplayMode(.inlineLarge)`. Its actions are toolbar items: Find and sync status
-   in `.topBarTrailing`; Close (`Button(role: .close)`) in `.cancellationAction`; confirm
+   `.toolbarTitleDisplayMode(.inlineLarge)`. Its actions are toolbar items: sync status, Find and
+   Settings in `.topBarTrailing`; Close (`Button(role: .close)`) in `.cancellationAction`; confirm
    (`Button(role: .confirm)` or a named button) in `.confirmationAction`. Search uses
    `.searchable`. Do not draw a custom header, back button or close button. The one custom
    bar is the action bar inside the compose box, because K8 puts it there.
