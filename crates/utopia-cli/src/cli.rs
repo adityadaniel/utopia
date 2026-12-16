@@ -162,30 +162,7 @@ pub fn open_owned(graph: &Path) -> Result<Owned> {
     })
 }
 
-/// Read a passphrase from the terminal without echoing it. The caller decides when to
-/// prompt (a terminal) and what the prompt says; `utopia sync setup` uses it for its
-/// token and passphrase too.
-pub fn prompt_secret(prompt: &str) -> Result<String> {
-    use std::io::Write;
-    eprint!("{prompt}");
-    std::io::stderr().flush()?;
-    let tty = std::fs::File::open("/dev/tty").ok();
-    let stty = |arg: &str| {
-        if let Some(t) = &tty {
-            let _ = std::process::Command::new("/bin/stty")
-                .arg(arg)
-                .stdin(t.try_clone().expect("tty"))
-                .status();
-        }
-    };
-    stty("-echo");
-    let mut line = String::new();
-    let r = std::io::stdin().read_line(&mut line);
-    stty("echo");
-    eprintln!();
-    r?;
-    Ok(line.trim_end_matches(['\n', '\r']).to_string())
-}
+pub use crate::secret::prompt_secret;
 
 /// Open a graph for a command, unlocking it if it is encrypted at rest.
 pub fn open_store(graph: &Path) -> Result<Store> {
@@ -210,6 +187,7 @@ pub fn encrypt(graph: &Path) -> Result<()> {
     if !graph.exists() {
         bail!("no graph at {}", graph.display());
     }
+    let _owner = take_owner(graph)?;
     let current = if utopia_store::is_encrypted(graph) {
         Some(match crate::paths::db_passphrase(graph) {
             Some(p) => p,
@@ -242,6 +220,10 @@ pub fn encrypt(graph: &Path) -> Result<()> {
 
 /// `utopia decrypt`: back to a plain SQLite file.
 pub fn decrypt(graph: &Path) -> Result<()> {
+    if !graph.exists() {
+        bail!("no graph at {}", graph.display());
+    }
+    let _owner = take_owner(graph)?;
     if !utopia_store::is_encrypted(graph) {
         bail!("{} is not encrypted", graph.display());
     }
@@ -428,6 +410,32 @@ mod tests {
             ),
             "unknown option \"-x\".\n\nusage:\n  ut sync --graph <f>"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn p0_8_encrypt_and_decrypt_wait_for_the_graphs_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = dir.path().join("g.utopia");
+        drop(Store::open(&graph).unwrap());
+        let owner = OwnerLock::try_acquire(&graph).unwrap().expect("free");
+
+        let refused = encrypt(&graph).expect_err("the unlock screen owns the graph");
+        assert!(
+            refused.downcast_ref::<AlreadyOpen>().is_some(),
+            "{refused:#}"
+        );
+        assert!(!utopia_store::is_encrypted(&graph));
+
+        drop(owner);
+        utopia_store::set_encryption(&graph, None, Some("hunter2 horse")).unwrap();
+        let _owner = OwnerLock::try_acquire(&graph).unwrap().expect("free");
+        let refused = decrypt(&graph).expect_err("the unlock screen owns the graph");
+        assert!(
+            refused.downcast_ref::<AlreadyOpen>().is_some(),
+            "{refused:#}"
+        );
+        assert!(utopia_store::is_encrypted(&graph));
     }
 
     #[test]
