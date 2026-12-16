@@ -233,7 +233,8 @@ generates Kotlin bindings (`target/mobile/kotlin`) for an Android shell. `--ios`
 `target/mobile/UtopiaMobile.app` for the simulator. To work in Xcode, `cd mobile/ios && make open`
 (XcodeGen writes the project from `mobile/ios/project.yml`). **`mobile/ios/AGENTS.md` has the rules for
 work on the iPhone app**: platform (iOS 27), build and run, the simulator, native navigation
-bars and toolbars, and its known limits.
+bars and toolbars, and its known limits. The owner also opens `mobile/ios` in the Bitrig app,
+which builds it with `bitrig preview` / `bitrig build` (see "Working in Bitrig" there).
 
 Sync (§12; secrets never go into the graph file, §15.6):
 - **Settings → Sync is the primary setup path.** Choose Off, Relay, Nearby Mac (mDNS), or
