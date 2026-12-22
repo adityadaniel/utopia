@@ -1597,9 +1597,16 @@ fn relay_transport(
 /// The round's answer for the shell: [`SyncStatus`] (the desktop's one reading of a round,
 /// so mobile and desktop cannot drift) plus the counts the shell shows.
 fn outcome_of(result: &std::result::Result<SyncReport, SyncError>, store: &Store) -> SyncOutcome {
+    use utopia_sync::setup::verified_target::UNREADABLE;
+
     // A refusal is read from the error, because only the error knows the relay's protocol
     // version (§12.6).
     match result {
+        Err(SyncError::Transport(message)) if message == UNREADABLE => {
+            return SyncOutcome::LocalError {
+                message: message.clone(),
+            }
+        }
         Err(SyncError::Unauthorized) => return SyncOutcome::NeedsAuth,
         Err(SyncError::ProtocolVersion(version)) => {
             return SyncOutcome::Unsupported { version: *version }
@@ -1997,6 +2004,8 @@ mod tests {
     /// other.
     #[test]
     fn a_refusal_is_not_offline() {
+        use utopia_sync::setup::verified_target::UNREADABLE;
+
         let g = Graph::in_memory().unwrap();
         let outcome = |error: SyncError| {
             g.sync_via(Box::new(Scripted::failing(error)))
@@ -2012,13 +2021,10 @@ mod tests {
             SyncOutcome::Unsupported { version: 9 },
             "§12.6: another protocol version is its own answer"
         );
-        assert!(
-            matches!(
-                outcome(SyncError::Transport("refused".into())),
-                SyncOutcome::Offline { .. }
-            ),
-            "a transport failure is Offline"
-        );
+        let offline = outcome(SyncError::Transport("refused".into()));
+        assert!(matches!(offline, SyncOutcome::Offline { .. }));
+        let unreadable = outcome(SyncError::Transport(UNREADABLE.into()));
+        assert!(matches!(unreadable, SyncOutcome::LocalError { message } if message == UNREADABLE));
         let local = outcome(SyncError::Store(StoreError::Invalid("disk".into())));
         assert!(
             matches!(&local, SyncOutcome::LocalError { message } if message.contains("disk")),
