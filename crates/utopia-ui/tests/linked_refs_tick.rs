@@ -285,3 +285,38 @@ fn le_1_a_click_on_the_row_text_still_opens_the_source_page(cx: &mut TestAppCont
         "a click outside the box opens the page it came from"
     );
 }
+
+const DAY_LINK: &str = "[[November 2nd, 2026]]";
+
+impl Env<'_> {
+    fn in_feed(&mut self) -> bool {
+        self.ws
+            .update(self.cx, |w, cx| w.main_view().read(cx).is_journal())
+    }
+}
+
+#[gpui::test]
+fn ac_le_2_ticking_a_scheduled_to_do_in_the_feed_keeps_the_feed(cx: &mut TestAppContext) {
+    let mut env = setup(cx, DAY_LINK);
+    assert!(env.in_feed(), "the launch view is the Daily Notes feed");
+    let (rent, van) = (env.seeded.rent.clone(), env.seeded.van.clone());
+    let before = env.context();
+
+    let boxed = env.find(|ix| format!("hit-todo-{ix}"));
+    env.click(boxed);
+    assert!(env.checked(&rent), "the tick wrote the source page's shard");
+    assert!(env.in_feed(), "the tick did not leave the feed");
+    assert_eq!(env.context(), before, "the feed's context stays (LE-4)");
+
+    let child = env.find(|ix| format!("hit-child-todo-{ix}-0"));
+    env.click(child);
+    assert!(env.checked(&van), "an inline child ticks in the feed too");
+    assert!(env.in_feed());
+
+    env.undo();
+    assert!(!env.checked(&van), "Cmd+Z clears the child's tick in one step");
+    assert!(env.checked(&rent), "and leaves the first tick");
+    env.undo();
+    assert!(!env.checked(&rent), "the next Cmd+Z clears the first tick");
+    assert!(env.in_feed());
+}
