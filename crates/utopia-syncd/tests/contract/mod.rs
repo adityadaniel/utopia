@@ -104,6 +104,7 @@ macro_rules! contract_suite {
             tampered_blob_is_rejected: Default,
             p0_2_a_zstd_bomb_is_refused_with_413: Default,
             p0_3_two_graphs_accept_the_same_change_id: Default,
+            p0_5b_a_snapshot_past_the_quota_is_refused: SmallQuota,
         );
     };
     (@each $factory:path; $($name:ident: $need:ident),* $(,)?) => {
@@ -848,4 +849,41 @@ pub fn p0_3_two_graphs_accept_the_same_change_id(relay: &dyn RelayUnderTest) {
         )
         .unwrap();
     assert_eq!((again.accepted, again.duplicate), (0, 1));
+}
+
+pub fn p0_5b_a_snapshot_past_the_quota_is_refused(relay: &dyn RelayUnderTest) {
+    let quota = small_quota(relay) as usize;
+    let graph = unique("snapquota");
+    let mut t = transport(relay, &graph);
+    let page = PageId::fresh();
+    let client = unique("client");
+    let push = |t: &mut HttpTransport, n: i64| {
+        let r = t
+            .push(
+                &page,
+                PushRequest {
+                    updates: vec![update(format!("{client}:{n}"), n, vec![1u8; 100])],
+                },
+            )
+            .unwrap();
+        assert_eq!(r.accepted, 1);
+    };
+    push(&mut t, 1);
+    let err = t.put_snapshot(&page, 1, vec![9u8; quota + 1]).unwrap_err();
+    assert!(is_413(&err), "{err}");
+    let first = vec![2u8; quota / 2];
+    t.put_snapshot(&page, 1, first.clone()).unwrap();
+    assert_eq!(t.pull(&page, 0).unwrap().snapshot, Some(first));
+    push(&mut t, 2);
+    let replacement = vec![3u8; quota * 3 / 4];
+    t.put_snapshot(&page, 2, replacement.clone())
+        .expect("a replacement is charged only the bytes it adds");
+    push(&mut t, 3);
+    let err = t.put_snapshot(&page, 3, vec![4u8; quota + 1]).unwrap_err();
+    assert!(is_413(&err), "{err}");
+    let pulled = t.pull(&page, 0).unwrap();
+    assert_eq!(pulled.snapshot, Some(replacement));
+    assert_eq!(pulled.updates.len(), 1);
+    t.put_snapshot(&page, 3, vec![5u8; 10])
+        .expect("a snapshot that shrinks the graph is never refused");
 }

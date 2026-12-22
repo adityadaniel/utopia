@@ -401,7 +401,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         const body = decodeBody(request, await readBody(request));
         parseJsonRequest(body, parseSnapshotRequest);
         return await stub.fetch(
-          `https://graph/snapshot?pid=${encodeURIComponent(route.pid)}`,
+          `https://graph/snapshot?pid=${encodeURIComponent(route.pid)}&quota=${quota}`,
           { method: "POST", body },
         );
       }

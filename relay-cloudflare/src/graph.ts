@@ -383,8 +383,9 @@ export class GraphObject extends DurableObject<Env> {
         }
         case "/snapshot": {
           const pid = url.searchParams.get("pid") ?? "";
+          const quota = quotaFrom(url.searchParams.get("quota"));
           const req = await jsonBody<SnapshotRequest>(request);
-          this.putSnapshot(pid, req);
+          this.putSnapshot(pid, req, quota);
           return new Response(null, { status: 204 });
         }
         case "/blob": {
@@ -600,7 +601,7 @@ export class GraphObject extends DurableObject<Env> {
     return response;
   }
 
-  private putSnapshot(pid: string, req: SnapshotRequest): void {
+  private putSnapshot(pid: string, req: SnapshotRequest, quota: number): void {
     const sql = this.ctx.storage.sql;
     this.ctx.storage.transactionSync(() => {
       const head = headOf(sql, pid);
@@ -616,6 +617,17 @@ export class GraphObject extends DurableObject<Env> {
       // A snapshot not newer than the stored one is a silent no-op: no rev bump either.
       if (current !== undefined && current.seq >= req.covers_seq) return;
       const bytes = decodePayload(req.payload);
+      const freed = sql
+        .exec<{ bytes: number }>(
+          `SELECT ifnull((SELECT payload_len FROM page_snapshot WHERE page_id = ?1), 0)
+                + ifnull((SELECT sum(payload_len) FROM page_log
+                          WHERE page_id = ?1 AND seq <= ?2), 0) AS bytes`,
+          pid,
+          req.covers_seq,
+        )
+        .one().bytes;
+      const added = bytes.length - freed;
+      if (added > 0 && this.usedBytes() + added > quota) throw new QuotaExceeded();
       const payloadId = chunkPayload(sql, bytes);
       sql.exec(
         `INSERT INTO page_snapshot(page_id, seq, frontier, payload_id, payload_len)

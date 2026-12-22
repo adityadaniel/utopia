@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PushResponse } from "../src/protocol";
-import { PID, Graph, pseudoRandom, sha256Hex, update } from "./helpers";
+import { PID, Graph, b64, pseudoRandom, sha256Hex, update } from "./helpers";
 
 /** The Durable Object's own interface, with a quota of this test's choosing. */
 async function pushWithQuota(
@@ -179,7 +179,7 @@ describe("quota", () => {
       200,
     );
     expect(await storedBytes(graph)).toBe(100);
-    // A snapshot is stored (the Rust relay does not quota-check `put_snapshot`); it also
+    // A snapshot within the quota is stored (both relays charge what it adds); it also
     // truncates the log rows it covers, and its own bytes count against the graph.
     expect((await graph.snapshot(1, "s".repeat(500))).status).toBe(204);
     expect(await storedBytes(graph)).toBe(500);
@@ -201,14 +201,27 @@ describe("quota", () => {
     expect(await storedBytes(graph)).toBe(1000);
   });
 
-  it("snapshots are not quota-checked, as in the Rust relay", async () => {
-    // `utopia_syncd::Db::put_snapshot` stores without consulting the quota; the bytes it
-    // adds are counted afterwards (see the previous test). Parity over preference: a
-    // client that compacts its own log must always be able to.
+  it("p0_5b_a_snapshot_is_charged_the_bytes_it_adds", async () => {
     const graph = new Graph();
-    await pushWithQuota(graph, [update("c:1", "x".repeat(10))], 50);
-    const big = pseudoRandom(4096);
-    expect((await graph.snapshot(1, big)).status).toBe(204);
-    expect((await storedBytes(graph))).toBe(4096);
+    const snapshot = (seq: number, size: number) =>
+      graph.direct(`/snapshot?pid=${PID}&quota=1000`, {
+        method: "POST",
+        body: JSON.stringify({ covers_seq: seq, payload: b64(pseudoRandom(size)) }),
+      });
+    await pushWithQuota(graph, [update("c:1", "x".repeat(100))], 1000);
+    const refused = await snapshot(1, 1200);
+    expect(refused.status).toBe(413);
+    expect(await refused.text()).toBe("quota exceeded");
+    expect(await storedBytes(graph)).toBe(100);
+    expect((await snapshot(1, 600)).status).toBe(204);
+    expect(await storedBytes(graph)).toBe(600);
+    await pushWithQuota(graph, [update("c:2", "y".repeat(100), 2)], 1000);
+    expect((await snapshot(2, 900)).status).toBe(204);
+    expect(await storedBytes(graph)).toBe(900);
+    await pushWithQuota(graph, [update("c:3", "z".repeat(50), 3)], 1000);
+    expect((await snapshot(3, 1001)).status).toBe(413);
+    expect(await storedBytes(graph)).toBe(950);
+    expect((await snapshot(3, 10)).status).toBe(204);
+    expect(await storedBytes(graph)).toBe(10);
   });
 });

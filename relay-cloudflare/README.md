@@ -75,7 +75,7 @@ method is 405, errors are plain text with the Rust status codes (401, 400, 413, 
 | `GET /v1/graphs/{gid}/pages/{pid}/updates?since=N` | Snapshot (base64) only when `since < snapshot.seq`, then updates with `seq > since`. |
 | `POST /v1/graphs/{gid}/pages/{pid}/snapshot` | 204; 400 `snapshot covers unknown updates`; a snapshot not newer than the stored one is a silent no-op. Truncates the covered log rows. |
 | `GET /v1/graphs/{gid}/events` | WebSocket upgrade; notices over `acceptWebSocket` (Hibernation API). Incoming frames are ignored. |
-| `PUT|GET /v1/graphs/{gid}/blobs/{hash}` | Write-once, 201 or 200; bytes in R2, 404 when absent. A PUT with a `Content-Length` streams into R2 (see "Differences", 8). |
+| `PUT|GET /v1/graphs/{gid}/blobs/{hash}` | Write-once, 201 or 200; bytes in R2, 404 when absent. A PUT with a `Content-Length` streams into R2 (see "Differences", 7). |
 | `GET /healthz` | `ok`, unauthenticated. |
 
 `gid`/`pid` must be 1–128 characters of `[A-Za-z0-9_-]`; `hash` must be 64 lowercase hex.
@@ -104,12 +104,10 @@ is stopped with a 413 as soon as it passes it.
 4. **Payloads are chunked.** A SQLite row (key plus value) may not exceed about 2 MB, so
    any update or snapshot payload is stored in `payload_chunk` rows of 512 KiB. The
    chunking is invisible to the protocol; a 5 MiB encrypted snapshot round-trips (tested).
-5. **Snapshots are not quota-checked**, matching `utopia_syncd::Db::put_snapshot`, but the
-   bytes they leave behind are counted afterwards — so a client can always compact.
-6. **No hash check on blobs**, matching the Rust relay: blobs may be ciphertext and the
+5. **No hash check on blobs**, matching the Rust relay: blobs may be ciphertext and the
    client verifies after decrypting (`tampered_blob_is_rejected`). Storing bytes under a
    hash they do not match is allowed and tested.
-7. **The token is neither forwarded nor stored.** `utopia-syncd` takes a SHA-256 digest of
+6. **The token is neither forwarded nor stored.** `utopia-syncd` takes a SHA-256 digest of
    the caller's token (`sha256:<hex>`) as its identity and writes it to `graph.owner_id` on a
    graph's first push or upload; nothing reads that column, and a database from before the
    digest has its plaintext values replaced when it opens (audit P0-5a). Here the token
@@ -119,7 +117,7 @@ is stopped with a 413 as soon as it passes it.
    every accepted one in constant time. As there, `client_id` is the part of
    the change id before `:`, and tokens are per relay, not per graph: any accepted token can
    read and write any graph, exactly as with `UTOPIA_SYNCD_TOKENS`.
-8. **Attachment uploads stream.** A Worker isolate has 128 MB of memory, and a 64 MiB
+7. **Attachment uploads stream.** A Worker isolate has 128 MB of memory, and a 64 MiB
    attachment held once in the Worker and again in the Durable Object would not fit. With a
    `Content-Length` (the Rust client's `ureq … send_bytes` always sends one) the Worker hands
    the request's own stream to the object, which checks the quota against the declared size,
@@ -138,6 +136,10 @@ header declares a content size over it is refused before anything is allocated. 
 window over 128 MiB is a 400, as libzstd refuses it in `utopia-syncd` (audit P0-2). The
 ceiling is far above what an isolate's 128 MB can hold after `JSON.parse`, so a very large
 honest body can still fail here for memory; a body that is only a bomb cannot.
+
+Snapshots count against the quota on both relays. A snapshot is charged only the bytes it
+adds over the older snapshot and the log rows it replaces, so a snapshot that makes the
+graph smaller is never refused and a client can always compact (audit P0-5b).
 
 ## Tests
 

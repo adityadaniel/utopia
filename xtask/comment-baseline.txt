@@ -1,6 +1,6 @@
 # Comment ratchet: comment lines each file may still hold (docs/adr/0001-no-code-comments.md).
 # A count may only go down. Regenerate with `cargo run -p xtask -- comments --update`.
-# total 9894
+# total 9891
 34 crates/utopia-api/src/access.rs
 25 crates/utopia-api/src/client.rs
 301 crates/utopia-api/src/lib.rs
@@ -144,7 +144,7 @@
 26 relay-cloudflare/test/helpers.ts
 17 relay-cloudflare/test/large.test.ts
 34 relay-cloudflare/test/protocol.test.ts
-29 relay-cloudflare/test/quota.test.ts
+26 relay-cloudflare/test/quota.test.ts
 15 relay-cloudflare/test/realtime.test.ts
 8 relay-cloudflare/test/token.test.ts
 14 relay-cloudflare/test/unit.test.ts

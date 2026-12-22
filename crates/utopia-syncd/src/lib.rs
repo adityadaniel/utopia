@@ -367,7 +367,13 @@ impl Db {
         })
     }
 
-    pub fn put_snapshot(&self, gid: &str, pid: &str, req: SnapshotRequest) -> ApiResult<()> {
+    pub fn put_snapshot(
+        &self,
+        gid: &str,
+        pid: &str,
+        req: SnapshotRequest,
+        quota: u64,
+    ) -> ApiResult<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let head = Self::head(&tx, gid, pid)?;
@@ -385,6 +391,18 @@ impl Db {
             .optional()?;
         if current.is_some_and(|s| s as u64 >= req.covers_seq) {
             return Ok(());
+        }
+        let freed: i64 = tx.query_row(
+            "SELECT ifnull((SELECT length(payload) FROM page_snapshot
+                            WHERE graph_id=?1 AND page_id=?2), 0)
+                  + ifnull((SELECT sum(length(payload)) FROM page_log
+                            WHERE graph_id=?1 AND page_id=?2 AND seq <= ?3), 0)",
+            params![gid, pid, req.covers_seq as i64],
+            |r| r.get(0),
+        )?;
+        let added = (req.payload.len() as u64).saturating_sub(freed as u64);
+        if added > 0 && Self::graph_bytes_conn(&tx, gid)?.saturating_add(added) > quota {
+            return Err(ApiError::QuotaExceeded);
         }
         tx.execute(
             "INSERT INTO page_snapshot(graph_id, page_id, seq, frontier, payload) VALUES (?1, ?2, ?3, '', ?4)
@@ -648,7 +666,7 @@ async fn snapshot(
     valid_id(&gid)?;
     valid_id(&pid)?;
     let req: SnapshotRequest = decode_body(&headers, &body)?;
-    cx.db.put_snapshot(&gid, &pid, req)?;
+    cx.db.put_snapshot(&gid, &pid, req, cx.cfg.quota_bytes)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

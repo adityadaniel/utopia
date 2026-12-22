@@ -481,7 +481,7 @@ fn quota_script(quota: usize) -> Vec<Case> {
         )
         .body(Body::Octets(vec![8; quota / 16])),
         case("manifest at the quota", "GET", "/v1/graphs/{g}/manifest"),
-        // Snapshots are not quota-checked, so a client can always compact.
+        // A snapshot that shrinks the graph is not refused, so a client can always compact.
         case(
             "snapshot larger than the room left",
             "POST",
@@ -695,10 +695,6 @@ const README_DIFFERENCES: &[(&str, &str)] = &[
     (
         "Payloads are chunked",
         "storage; invisible on the wire (test/large.test.ts)",
-    ),
-    (
-        "Snapshots are not quota-checked",
-        "the same on both relays: \"snapshot larger than the room left\"",
     ),
     (
         "No hash check on blobs",
