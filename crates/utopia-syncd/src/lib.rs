@@ -361,14 +361,17 @@ impl Db {
              WHERE graph_id=?1 AND page_id=?2 AND seq > ?3 ORDER BY seq",
         )?;
         let updates = stmt
-            .query_map(params![gid, pid, since as i64], |r| {
-                Ok(UpdateOut {
-                    seq: r.get::<_, i64>(0)? as u64,
-                    id: r.get(1)?,
-                    frontier: r.get(2)?,
-                    payload: r.get(3)?,
-                })
-            })?
+            .query_map(
+                params![gid, pid, i64::try_from(since).unwrap_or(i64::MAX)],
+                |r| {
+                    Ok(UpdateOut {
+                        seq: r.get::<_, i64>(0)? as u64,
+                        id: r.get(1)?,
+                        frontier: r.get(2)?,
+                        payload: r.get(3)?,
+                    })
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(PullResponse {
             snapshot,
@@ -616,6 +619,8 @@ async fn events(
     Ok(ws.on_upgrade(move |socket| events::forward(socket, sub)))
 }
 
+pub const MAX_SINCE: u64 = (1 << 53) - 1;
+
 #[derive(Deserialize)]
 struct Since {
     #[serde(default)]
@@ -631,6 +636,12 @@ async fn pull(
     cx.auth(&headers)?;
     valid_id(&gid)?;
     valid_id(&pid)?;
+    if q.since > MAX_SINCE {
+        return Err(ApiError::BadRequest(format!(
+            "invalid since \"{}\"",
+            q.since
+        )));
+    }
     Ok(Json(cx.db.pull(&gid, &pid, q.since)?))
 }
 
@@ -789,6 +800,26 @@ mod tests {
         assert!(db
             .put_blob("g", &"c".repeat(64), "anonymous", &[3; 5], 15)
             .unwrap());
+    }
+
+    #[test]
+    fn p0_5e_a_since_past_i64_reads_past_the_head_not_from_the_start() {
+        let db = Db::open_in_memory().unwrap();
+        let req = PushRequest {
+            updates: vec![utopia_proto::UpdateIn {
+                id: "dev:1".into(),
+                client_seq: 1,
+                frontier: String::new(),
+                payload: vec![1; 8],
+            }],
+        };
+        db.push("g", "p", "anonymous", req, DEFAULT_QUOTA_BYTES)
+            .unwrap();
+        for since in [i64::MAX as u64 + 1, u64::MAX] {
+            let pulled = db.pull("g", "p", since).unwrap();
+            assert!(pulled.updates.is_empty(), "since={since}");
+            assert_eq!(pulled.head_seq, 1);
+        }
     }
 
     #[test]

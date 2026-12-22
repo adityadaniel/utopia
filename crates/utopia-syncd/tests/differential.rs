@@ -749,15 +749,6 @@ const NOT_ALLOWED: &[(Aspect, &str, &str)] = &[
     (Aspect::ContentType, "<none>", TEXT),
     (Aspect::Body, "\"\"", "\"method not allowed\""),
 ];
-const SINCE_ABOVE_2_53: Why = Why::KnownFailure(
-    "the Worker refuses a `since` a JavaScript number cannot hold exactly (above 2^53 - 1) \
-     with 400; utopia-syncd takes any u64. No real seq comes near 2^53.",
-);
-const SINCE_WRAPS: Why = Why::KnownFailure(
-    "utopia-syncd binds `since as i64`, so a `since` above i64::MAX wraps negative and the \
-     pull answers every update in the log (and no snapshot); the Worker answers 400. A \
-     utopia-syncd bug the real client cannot reach.",
-);
 const EVENTS_AUTH_ORDER: Why = Why::KnownFailure(
     "utopia-syncd's WebSocketUpgrade extractor refuses a plain GET (400) before the handler \
      checks the token; the Worker checks the token first (401). Only the order of two \
@@ -831,34 +822,6 @@ const EXCEPTIONS: &[Exception] = &[
         case: "trailing slash",
         diffs: NOT_FOUND,
         why: AXUM_DEFAULT_BODIES,
-    },
-    Exception {
-        script: P,
-        case: "since above 2^53",
-        diffs: &[
-            (Aspect::Status, "200", "400"),
-            (Aspect::ContentType, "application/json", TEXT),
-            (
-                Aspect::Body,
-                r#"{"head_seq":6,"updates":[]}"#,
-                r#""invalid since \"9007199254740993\"""#,
-            ),
-        ],
-        why: SINCE_ABOVE_2_53,
-    },
-    Exception {
-        script: P,
-        case: "since above i64::MAX",
-        diffs: &[
-            (Aspect::Status, "200", "400"),
-            (Aspect::ContentType, "application/json", TEXT),
-            (
-                Aspect::Body,
-                r#"{"head_seq":6,"updates":[{"frontier":"f-dev:3","id":"dev:3","payload":"AwMDAwMDAwMDAwMDAwMDAwMDAwM=","seq":3},{"frontier":"f-dev:4","id":"dev:4","payload":"BAQEBAQEBAQEBA==","seq":4},{"frontier":"f-dev:5","id":"dev:5","payload":"BQUFBQUFBQUFBQUF","seq":5},{"frontier":"f-dev:1","id":"dev:1","payload":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==","seq":6}]}"#,
-                r#""invalid since \"9223372036854775808\"""#,
-            ),
-        ],
-        why: SINCE_WRAPS,
     },
     Exception {
         script: P,

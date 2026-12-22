@@ -105,6 +105,7 @@ macro_rules! contract_suite {
             p0_2_a_zstd_bomb_is_refused_with_413: Default,
             p0_3_two_graphs_accept_the_same_change_id: Default,
             p0_5b_a_snapshot_past_the_quota_is_refused: SmallQuota,
+            p0_5e_a_since_past_i64_never_returns_the_log: Default,
         );
     };
     (@each $factory:path; $($name:ident: $need:ident),* $(,)?) => {
@@ -886,4 +887,39 @@ pub fn p0_5b_a_snapshot_past_the_quota_is_refused(relay: &dyn RelayUnderTest) {
     assert_eq!(pulled.updates.len(), 1);
     t.put_snapshot(&page, 3, vec![5u8; 10])
         .expect("a snapshot that shrinks the graph is never refused");
+}
+
+pub fn p0_5e_a_since_past_i64_never_returns_the_log(relay: &dyn RelayUnderTest) {
+    let graph = unique("since");
+    let mut t = transport(relay, &graph);
+    let page = PageId::fresh();
+    let client = unique("client");
+    let updates = (1..=3)
+        .map(|n| update(format!("{client}:{n}"), n, vec![n as u8; 16]))
+        .collect();
+    t.push(&page, PushRequest { updates }).unwrap();
+    assert_eq!(t.pull(&page, 0).unwrap().updates.len(), 3);
+    let max_safe = utopia_syncd::MAX_SINCE;
+    assert!(t.pull(&page, max_safe).unwrap().updates.is_empty());
+    for since in [max_safe + 1, i64::MAX as u64 + 1, u64::MAX] {
+        let path = format!(
+            "{}/v1/graphs/{graph}/pages/{page}/updates?since={since}",
+            relay.url()
+        );
+        let mut req = ureq::get(&path);
+        if let Some(token) = relay.token() {
+            req = req.set("Authorization", &format!("Bearer {token}"));
+        }
+        let (status, body) = match req.call() {
+            Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+            Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+            Err(e) => panic!("GET since={since}: {e}"),
+        };
+        assert_eq!(
+            (status, body),
+            (400, format!("invalid since \"{since}\"")),
+            "since={since}"
+        );
+        assert!(t.pull(&page, since).is_err(), "since={since}");
+    }
 }
