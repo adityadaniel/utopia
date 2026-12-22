@@ -166,21 +166,29 @@ impl Db {
         bytes: &[u8],
         quota: u64,
     ) -> ApiResult<bool> {
-        if self.get_blob(gid, hash)?.is_some() {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM blob WHERE graph_id=?1 AND hash=?2)",
+            params![gid, hash],
+            |r| r.get(0),
+        )?;
+        if exists {
             return Ok(false);
         }
-        if self.graph_bytes(gid)? + bytes.len() as u64 > quota {
+        let after = Self::graph_bytes_conn(&tx, gid)?.checked_add(bytes.len() as u64);
+        if after.is_none_or(|total| total > quota) {
             return Err(ApiError::QuotaExceeded);
         }
-        let conn = self.lock()?;
-        conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO graph(id, created_at, owner_id) VALUES (?1, ?2, ?3)",
             params![gid, now_ms(), owner],
         )?;
-        let n = conn.execute(
+        let n = tx.execute(
             "INSERT OR IGNORE INTO blob(graph_id, hash, payload, received_at) VALUES (?1, ?2, ?3, ?4)",
             params![gid, hash, bytes, now_ms()],
         )?;
+        tx.commit()?;
         Ok(n > 0)
     }
 
@@ -768,6 +776,45 @@ mod tests {
         assert!(!tokens_match(&[], "alpha"));
         assert_eq!(token_identity("alpha"), token_identity("alpha"));
         assert!(!token_identity("alpha").contains("alpha"));
+    }
+
+    #[test]
+    fn p0_5c_concurrent_blob_uploads_cannot_pass_the_quota_together() {
+        let quota = 1000u64;
+        for round in 0..40 {
+            let db = Arc::new(Db::open_in_memory().unwrap());
+            let start = Arc::new(std::sync::Barrier::new(8));
+            let uploads: Vec<_> = (0..8u8)
+                .map(|i| {
+                    let (db, start) = (db.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        let hash = format!("{i:064x}");
+                        start.wait();
+                        db.put_blob("g", &hash, "anonymous", &[i; 600], quota)
+                    })
+                })
+                .collect();
+            let stored = uploads
+                .into_iter()
+                .map(|u| u.join().unwrap())
+                .filter(|r| matches!(r, Ok(true)))
+                .count();
+            assert_eq!(stored, 1, "round {round}");
+            assert_eq!(db.graph_bytes("g").unwrap(), 600, "round {round}");
+        }
+    }
+
+    #[test]
+    fn p0_5c_a_blob_fits_up_to_the_quota_exactly() {
+        let db = Db::open_in_memory().unwrap();
+        db.put_blob("g", &"a".repeat(64), "anonymous", &[1; 10], u64::MAX)
+            .unwrap();
+        assert!(db
+            .put_blob("g", &"b".repeat(64), "anonymous", &[2; 10], 15)
+            .is_err());
+        assert!(db
+            .put_blob("g", &"c".repeat(64), "anonymous", &[3; 5], 15)
+            .unwrap());
     }
 
     #[test]
