@@ -1763,12 +1763,9 @@ fn help_shots() -> Result<()> {
         "keys cmd-shift-g".to_string(),
         "wait 1200".to_string(),
         format!("shot {}", png("graph")),
-        "keys cmd-,".to_string(),
+        "settings assistants".to_string(),
         "wait 1500".to_string(),
         "target last".to_string(),
-        "wait 700".to_string(),
-        format!("shot {}", scratch.join("settings-throwaway.png").display()),
-        "click 60 245".to_string(),
         "wait 900".to_string(),
         format!("shot {}", png("assistants")),
     ]
