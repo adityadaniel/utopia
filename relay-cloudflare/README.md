@@ -129,11 +129,13 @@ is stopped with a 413 as soon as it passes it.
    since the client sends all of it before reading the answer. `utopia-syncd` reads every
    body into memory (axum's `Bytes`), which a native process can afford.
 
-Also unchanged from Rust, and worth knowing: the body limit applies to the **compressed**
-bytes, and the decompressed size is not capped (a small zstd body can expand far beyond
-64 MiB, and a Durable Object has 128 MB of memory). `utopia-syncd`'s `zstd::decode_all` has
-the same property; capping it here would be a protocol change, so it is left for a later
-slice to decide together with the Rust relay.
+Also the same as Rust: the body limit applies to the **compressed** bytes, and a zstd
+body may decode to at most `MAX_DECODED_BYTES` (twice the body limit). The decoder stops
+with a 413 `payload too large` as soon as the output passes that ceiling, and a frame whose
+header declares a content size over it is refused before anything is allocated. A frame
+window over 128 MiB is a 400, as libzstd refuses it in `utopia-syncd` (audit P0-2). The
+ceiling is far above what an isolate's 128 MB can hold after `JSON.parse`, so a very large
+honest body can still fail here for memory; a body that is only a bomb cannot.
 
 ## Tests
 

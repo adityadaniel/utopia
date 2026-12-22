@@ -102,6 +102,7 @@ macro_rules! contract_suite {
             realtime_notice_on_push: Default,
             attachments_sync_encrypted_and_verified: Default,
             tampered_blob_is_rejected: Default,
+            p0_2_a_zstd_bomb_is_refused_with_413: Default,
         );
     };
     (@each $factory:path; $($name:ident: $need:ident),* $(,)?) => {
@@ -291,6 +292,40 @@ impl Transport for LostAck {
         payload: Vec<u8>,
     ) -> utopia_sync::Result<()> {
         self.inner.put_snapshot(page, covers_seq, payload)
+    }
+}
+
+pub fn zstd_padded(prefix: &[u8], total: usize) -> Vec<u8> {
+    const BLOCK: usize = 128 << 10;
+    assert!(prefix.len() <= BLOCK && prefix.len() < total);
+    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38];
+    let header = |last: bool, kind: u32, size: usize| {
+        let h = u32::from(last) | (kind << 1) | ((size as u32) << 3);
+        h.to_le_bytes()[..3].to_vec()
+    };
+    out.extend(header(false, 0, prefix.len()));
+    out.extend_from_slice(prefix);
+    let mut left = total - prefix.len();
+    while left > 0 {
+        let size = left.min(BLOCK);
+        left -= size;
+        out.extend(header(left == 0, 1, size));
+        out.push(b' ');
+    }
+    out
+}
+
+fn post_zstd(relay: &dyn RelayUnderTest, path: &str, body: &[u8]) -> (u16, String) {
+    let mut req = ureq::post(&format!("{}{path}", relay.url()))
+        .set("Content-Type", "application/json")
+        .set("Content-Encoding", "zstd");
+    if let Some(t) = relay.token() {
+        req = req.set("Authorization", &format!("Bearer {t}"));
+    }
+    match req.send_bytes(body) {
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Err(e) => panic!("POST {path}: {e}"),
     }
 }
 
@@ -752,4 +787,30 @@ pub fn tampered_blob_is_rejected(relay: &dyn RelayUnderTest) {
         "a blob that fails its hash is never stored"
     );
     assert_eq!(b.missing_blobs().unwrap(), vec![att.hash.clone()]);
+}
+
+pub fn p0_2_a_zstd_bomb_is_refused_with_413(relay: &dyn RelayUnderTest) {
+    let graph = unique("bomb");
+    let ceiling = utopia_syncd::MAX_DECODED_BYTES;
+    let push = format!("/v1/graphs/{graph}/pages/page-a/updates");
+    let snapshot = format!("/v1/graphs/{graph}/pages/page-a/snapshot");
+    let bomb = zstd_padded(br#"{"updates":[]}"#, ceiling + 1);
+    assert!(bomb.len() < 8 << 10, "{} bytes on the wire", bomb.len());
+    assert_eq!(
+        post_zstd(relay, &push, &bomb),
+        (413, "payload too large".to_string())
+    );
+    let bomb = zstd_padded(br#"{"covers_seq":0,"payload":""}"#, ceiling + 1);
+    assert_eq!(
+        post_zstd(relay, &snapshot, &bomb),
+        (413, "payload too large".to_string())
+    );
+    let honest = zstd_padded(br#"{"updates":[]}"#, 1 << 20);
+    let (status, body) = post_zstd(relay, &push, &honest);
+    assert_eq!(status, 200, "{body}");
+    let (mut a, mut ca) = device(relay, &graph);
+    let p = a.create_page("After the bomb").unwrap();
+    write(&mut a, &p, "still syncing");
+    ca.sync_once(&mut a).unwrap();
+    assert_eq!(SyncClient::<HttpTransport>::queued(&mut a).unwrap(), 0);
 }

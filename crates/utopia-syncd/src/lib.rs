@@ -53,6 +53,7 @@ pub enum ApiError {
     Unauthorized,
     BadRequest(String),
     QuotaExceeded,
+    PayloadTooLarge,
     Internal(String),
 }
 
@@ -70,6 +71,10 @@ impl IntoResponse for ApiError {
             ApiError::QuotaExceeded => {
                 (StatusCode::PAYLOAD_TOO_LARGE, "quota exceeded".to_string())
             }
+            ApiError::PayloadTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload too large".to_string(),
+            ),
             ApiError::Internal(m) => (StatusCode::INTERNAL_SERVER_ERROR, m),
         };
         (code, msg).into_response()
@@ -449,6 +454,8 @@ pub const DEFAULT_QUOTA_BYTES: u64 = 1 << 30;
 /// bytes on the wire (compressed), as `relay-cloudflare` does (`tests/worker_constants.rs`).
 pub const MAX_BODY_BYTES: usize = (64 << 20) + (64 << 10);
 
+pub const MAX_DECODED_BYTES: usize = 2 * MAX_BODY_BYTES;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Accepted bearer tokens; empty disables auth (local development only).
@@ -526,11 +533,26 @@ fn decode_body<T: DeserializeOwned>(headers: &HeaderMap, body: &Bytes) -> ApiRes
         .get(header::CONTENT_ENCODING)
         .is_some_and(|v| v.as_bytes() == b"zstd");
     let raw = if zstd {
-        zstd::decode_all(&body[..]).map_err(|e| ApiError::BadRequest(e.to_string()))?
+        inflate(body, MAX_DECODED_BYTES)?
     } else {
         body.to_vec()
     };
     serde_json::from_slice(&raw).map_err(|e| ApiError::BadRequest(e.to_string()))
+}
+
+pub fn inflate(body: &[u8], limit: usize) -> ApiResult<Vec<u8>> {
+    use std::io::Read;
+    let decoder = zstd::stream::read::Decoder::with_buffer(body)
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let mut out = Vec::new();
+    decoder
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    if out.len() > limit {
+        return Err(ApiError::PayloadTooLarge);
+    }
+    Ok(out)
 }
 
 async fn manifest(
@@ -693,4 +715,36 @@ pub use axum::Router;
 /// Serve the relay on an already-bound listener.
 pub async fn serve(listener: tokio::net::TcpListener, app: Router) -> std::io::Result<()> {
     axum::serve(listener, app).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(bytes: &[u8]) -> Vec<u8> {
+        zstd::encode_all(bytes, 3).unwrap()
+    }
+
+    #[test]
+    fn p0_2_inflate_passes_a_body_of_exactly_the_limit() {
+        let body = vec![b' '; 4096];
+        assert_eq!(inflate(&frame(&body), 4096).unwrap(), body);
+    }
+
+    #[test]
+    fn p0_2_inflate_stops_one_byte_past_the_limit() {
+        let body = vec![b' '; 4097];
+        assert!(matches!(
+            inflate(&frame(&body), 4096),
+            Err(ApiError::PayloadTooLarge)
+        ));
+    }
+
+    #[test]
+    fn p0_2_inflate_refuses_a_frame_that_is_not_zstd() {
+        assert!(matches!(
+            inflate(b"not a zstd frame", 4096),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
 }
