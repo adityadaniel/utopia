@@ -77,9 +77,9 @@ enum PreviewData {
     )
 
     static let budgetReferences: [RefView] = [
-        RefView(pageId: todayID, pageTitle: today.title, blockId: "t1a", text: "She thinks the Budget is too tight"),
-        RefView(pageId: yesterdayID, pageTitle: yesterday.title, blockId: "y1", text: "Draft the Budget for next year"),
-        RefView(pageId: danaID, pageTitle: "Dana", blockId: "d1", text: "Owns the Budget this year"),
+        RefView(pageId: todayID, pageTitle: today.title, blockId: "t1a", text: "She thinks the Budget is too tight", kind: "bullet", headingLevel: 0, checked: false),
+        RefView(pageId: yesterdayID, pageTitle: yesterday.title, blockId: "y1", text: "Draft the Budget for next year", kind: "bullet", headingLevel: 0, checked: false),
+        RefView(pageId: danaID, pageTitle: "Dana", blockId: "d1", text: "Owns the Budget this year", kind: "bullet", headingLevel: 0, checked: false),
     ]
 
     static let recent: [PageRef] = [

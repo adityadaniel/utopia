@@ -38,7 +38,9 @@ check(written.blocks[2].depth == 1 && written.blocks[2].kind == "todo", "a line 
 check(written.blocks[0].parts.contains { $0.kind == .page }, "the link is a part the app can draw")
 let dana = try g.findPage(title: "dana")
 check(dana != nil, "a link created its page")
-check(try g.backlinks(pageId: dana!.id).count == 1, "backlinks over FFI")
+let danaRefs = try g.backlinks(pageId: dana!.id)
+check(danaRefs.count == 1, "backlinks over FFI")
+check(danaRefs[0].kind == "bullet" && danaRefs[0].headingLevel == 0 && !danaRefs[0].checked, "a reference names its kind and done state")
 check(try g.searchTitles(query: "Da", limit: 5) == ["Dana"], "title search for [[")
 
 // Suggestions and the text a link writes (AC-4.1, AC-4.11).
