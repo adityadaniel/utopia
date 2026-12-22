@@ -27,6 +27,29 @@ annoyances, major for time sinks, blocker for hard walls. Run `papercuts schema`
 once if you need the full contract. Attach `--cmd`, `--exit`, or `--stderr-file`
 when filing tool failures; never feed raw environment dumps.
 
+## Working as a team of agents
+
+When more than one agent works on this repository at once (subagents, parallel sessions,
+several worktrees), they coordinate through one shared SQLite board instead of messaging
+each other. It has five tables: `announce` (the lead's orders), `subtasks` (the to-do list;
+first to claim owns), `assign` (who holds what), `notes` (findings and questions) and
+`landed` (finished work with its commit and checks).
+
+```shell
+C=.agents/skills/agent-coord/scripts/coord
+$C --agent <your-name> brief     # orders, your work, what is ready, what others hold
+$C --agent <your-name> claim     # take a subtask before you edit anything
+```
+
+- The agent that splits the work is the lead: it runs `$C --agent lead init`, posts the goal
+  and rules, and adds subtasks with a `--scope` (the paths each may change).
+- A helper starts with `brief`, holds one subtask at a time, stays inside its scope, writes
+  what it learns to `notes`, and finishes with `land` after the checks pass.
+- The board lives in the Git common directory (`$C path`), so every worktree sees the same
+  one and nothing is committed.
+
+The full procedure, for the lead and for helpers: `.agents/skills/agent-coord/SKILL.md`.
+
 ## Visual system
 
 **`DESIGN.md` is the visual spec ("Quiet paper").** Read it before changing anything on

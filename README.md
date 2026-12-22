@@ -138,6 +138,10 @@ working on a graph through `ut` and `utopia mcp`: what each path can do and the 
 the graph safe. To use it outside this repository, copy `.agents/skills/utopia-graph` (the folder
 the `skills/` link points to) into `~/.claude/skills/`.
 
+[`skills/agent-coord`](skills/agent-coord/SKILL.md) lets several agents work on this repository at
+once: they share one SQLite board in the Git directory (orders, to-do list, who holds what,
+notes, finished work) instead of messaging each other. `AGENTS.md` has the short version.
+
 ## Keyboard essentials
 
 These are the defaults. Change any of them in Settings → Keybindings; Cmd+/ shows the full

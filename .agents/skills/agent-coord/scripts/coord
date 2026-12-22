@@ -1,0 +1,700 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+VERSION = "1"
+ANNOUNCE_KINDS = ("goal", "rule", "decision", "warning", "stop", "resume", "info")
+NOTE_KINDS = ("finding", "decision", "question", "answer", "blocker", "handoff")
+STATUSES = ("open", "assigned", "landed", "blocked", "cancelled")
+
+SCHEMA_FILE = Path(__file__).resolve().with_name("schema.sql")
+
+
+def die(message, code=1):
+    print(f"error: {message}", file=sys.stderr)
+    sys.exit(code)
+
+
+def git(*args):
+    try:
+        done = subprocess.run(["git", *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def db_path(args):
+    chosen = getattr(args, "db", None) or os.environ.get("COORD_DB")
+    if chosen:
+        return Path(chosen).expanduser().resolve()
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        die("not inside a git repository; set COORD_DB or pass --db")
+    return Path(common) / "agent-coord" / "coord.db"
+
+
+def agent_name(args, required=True):
+    name = getattr(args, "agent", None) or os.environ.get("COORD_AGENT")
+    if not name and required:
+        die("who are you? set COORD_AGENT or pass --agent NAME")
+    return name
+
+
+def connect(path, readonly=False):
+    if not path.exists():
+        die(f"no database at {path}; the orchestrator runs `coord init` first")
+    if readonly:
+        conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30, isolation_level=None)
+    else:
+        conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+@contextmanager
+def writing(conn):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    else:
+        conn.execute("COMMIT")
+
+
+def text_arg(words, file=None):
+    if file:
+        text = sys.stdin.read() if file == "-" else Path(file).read_text()
+    elif words == ["-"]:
+        text = sys.stdin.read()
+    else:
+        text = " ".join(words or [])
+    text = text.strip()
+    if not text:
+        die("empty text")
+    return text
+
+
+def scope_root(pattern):
+    pattern = pattern.strip()
+    while pattern.startswith("./"):
+        pattern = pattern[2:]
+    cut = min([pattern.index(ch) for ch in "*?[" if ch in pattern] or [len(pattern)])
+    globbed = cut < len(pattern)
+    root = pattern[:cut]
+    return (root if globbed else root.rstrip("/")), globbed
+
+
+def overlaps(one, other):
+    a, a_glob = scope_root(one)
+    b, b_glob = scope_root(other)
+    if not a or not b:
+        return True
+
+    def under(path, base, base_glob):
+        if base_glob:
+            return path.startswith(base)
+        return path == base or path.startswith(base + "/")
+
+    return under(a, b, b_glob) or under(b, a, a_glob)
+
+
+def family(conn, subtask_id):
+    rows = conn.execute(
+        "WITH RECURSIVE up(id) AS ("
+        " SELECT parent_id FROM subtasks WHERE id = ?1"
+        " UNION SELECT s.parent_id FROM subtasks s JOIN up ON s.id = up.id),"
+        " down(id) AS ("
+        " SELECT id FROM subtasks WHERE parent_id = ?1"
+        " UNION SELECT s.id FROM subtasks s JOIN down ON s.parent_id = down.id)"
+        " SELECT id FROM up WHERE id IS NOT NULL UNION SELECT id FROM down",
+        (subtask_id,),
+    )
+    return {row[0] for row in rows} | {subtask_id}
+
+
+def scope_conflicts(conn, subtask_id, scope):
+    hits = []
+    own = family(conn, subtask_id)
+    for row in conn.execute("SELECT * FROM active"):
+        if row["subtask_id"] in own:
+            continue
+        for theirs in json.loads(row["scope"]):
+            mine = [p for p in scope if overlaps(p, theirs)]
+            if mine:
+                hits.append(f"#{row['subtask_id']} ({row['agent']}) holds {theirs}, which overlaps {mine[0]}")
+                break
+    return hits
+
+
+def short(at):
+    return at[5:16].replace("T", " ") if at else "-"
+
+
+def scope_text(raw):
+    items = json.loads(raw)
+    return ",".join(items) if items else "-"
+
+
+def subtask_line(row, extra=""):
+    after = json.loads(row["depends_on"])
+    tail = f" under=#{row['parent_id']}" if row["parent_id"] else ""
+    tail += f" after={','.join('#' + str(i) for i in after)}" if after else ""
+    return f"#{row['id']} p{row['priority']} {row['title']}  scope={scope_text(row['scope'])}{tail}{extra}"
+
+
+def lead_name(conn):
+    row = conn.execute("SELECT value FROM meta WHERE key = 'lead'").fetchone()
+    return row[0] if row else "lead"
+
+
+def require_lead(conn, me, action):
+    lead = lead_name(conn)
+    if me != lead:
+        die(f"only the lead ({lead}) can {action}; write a note instead: coord note --kind question ...")
+
+
+def cmd_init(args):
+    if args.tmp:
+        path = Path(tempfile.mkdtemp(prefix="utopia-coord-")) / "coord.db"
+    else:
+        path = db_path(args)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and args.fresh:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        archived = path.with_name(f"coord-{stamp}.db")
+        conn = sqlite3.connect(str(path))
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.close()
+        path.rename(archived)
+        for suffix in ("-wal", "-shm"):
+            leftover = Path(str(path) + suffix)
+            if leftover.exists():
+                leftover.unlink()
+        print(f"archived {archived}")
+    created = not path.exists()
+    conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    if created:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript("BEGIN IMMEDIATE;" + SCHEMA_FILE.read_text() + "COMMIT;")
+        conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (VERSION,))
+        conn.execute("INSERT INTO meta VALUES ('lead', ?)", (agent_name(args, required=False) or "lead",))
+    lead = conn.execute("SELECT value FROM meta WHERE key = 'lead'").fetchone()[0]
+    conn.close()
+    print(f"{'created' if created else 'exists'} {path}  lead {lead}")
+    if args.tmp:
+        print(f"export COORD_DB={path}")
+
+
+def cmd_path(args):
+    print(db_path(args))
+
+
+def cmd_schema(args):
+    sys.stdout.write(SCHEMA_FILE.read_text())
+
+
+def cmd_announce(args):
+    me = agent_name(args)
+    body = text_arg(args.body, args.file)
+    conn = connect(db_path(args))
+    require_lead(conn, me, "announce")
+    with writing(conn):
+        cur = conn.execute(
+            "INSERT INTO announce (agent, kind, body) VALUES (?, ?, ?)", (me, args.kind, body)
+        )
+    print(f"announce #{cur.lastrowid} {args.kind}")
+
+
+def cmd_add(args):
+    me = agent_name(args)
+    spec = text_arg(None, args.spec_file) if args.spec_file else (args.spec or "")
+    conn = connect(db_path(args))
+    with writing(conn):
+        for dep in args.after:
+            if not conn.execute("SELECT 1 FROM subtasks WHERE id = ?", (dep,)).fetchone():
+                die(f"--after #{dep}: no such subtask")
+        cur = conn.execute(
+            "INSERT INTO subtasks (agent, parent_id, title, spec, scope, depends_on, priority) VALUES (?,?,?,?,?,?,?)",
+            (me, args.parent, " ".join(args.title), spec, json.dumps(args.scope), json.dumps(args.after), args.priority),
+        )
+    print(f"subtask #{cur.lastrowid}")
+
+
+def cmd_list(args):
+    conn = connect(db_path(args), readonly=True)
+    where, params = "", ()
+    if args.status:
+        where, params = "WHERE s.status = ?", (args.status,)
+    rows = conn.execute(
+        "SELECT s.*, (SELECT agent FROM assign a WHERE a.subtask_id = s.id AND a.released_at IS NULL) AS holder "
+        f"FROM subtasks s {where} ORDER BY s.id",
+        params,
+    ).fetchall()
+    if args.json:
+        print(json.dumps([dict(r) for r in rows], indent=1))
+        return
+    for row in rows:
+        holder = f" [{row['holder']}]" if row["holder"] else ""
+        print(f"{row['status']:<9} {subtask_line(row)}{holder}")
+    if not rows:
+        print("no subtasks")
+
+
+def cmd_show(args):
+    conn = connect(db_path(args), readonly=True)
+    row = conn.execute("SELECT * FROM subtasks WHERE id = ?", (args.id,)).fetchone()
+    if not row:
+        die(f"no subtask #{args.id}")
+    print(f"{row['status']} {subtask_line(row)}  (added by {row['agent']} {short(row['at'])})")
+    if row["spec"]:
+        print(f"\n{row['spec']}\n")
+    for a in conn.execute("SELECT * FROM assign WHERE subtask_id = ? ORDER BY id", (args.id,)):
+        end = f"released {short(a['released_at'])} ({a['release_reason']})" if a["released_at"] else "active"
+        print(f"assign {a['agent']} by {a['assigned_by']} {short(a['at'])} {end}")
+    for n in conn.execute("SELECT * FROM notes WHERE subtask_id = ? ORDER BY id", (args.id,)):
+        print(note_line(n))
+    done = conn.execute("SELECT * FROM landed WHERE subtask_id = ?", (args.id,)).fetchone()
+    if done:
+        print(landed_line(done))
+
+
+def take(conn, subtask_id, agent, by, allow_overlap):
+    row = conn.execute("SELECT * FROM subtasks WHERE id = ?", (subtask_id,)).fetchone()
+    if not row:
+        die(f"no subtask #{subtask_id}")
+    if not allow_overlap:
+        hits = scope_conflicts(conn, subtask_id, json.loads(row["scope"]))
+        if hits:
+            die("scope overlap: " + "; ".join(hits) + ". Pick another subtask or wait.", 3)
+    conn.execute(
+        "INSERT INTO assign (subtask_id, agent, assigned_by) VALUES (?, ?, ?)", (subtask_id, agent, by)
+    )
+    return row
+
+
+def cmd_claim(args):
+    me = agent_name(args)
+    conn = connect(db_path(args))
+    with writing(conn):
+        if args.id is not None:
+            row = take(conn, args.id, me, me, args.allow_overlap)
+        else:
+            row = None
+            for candidate in conn.execute("SELECT id, scope FROM ready").fetchall():
+                if args.allow_overlap or not scope_conflicts(conn, candidate["id"], json.loads(candidate["scope"])):
+                    row = take(conn, candidate["id"], me, me, True)
+                    break
+            if row is None:
+                print("nothing to claim: no ready subtask is free of scope overlap")
+                sys.exit(3)
+    print(f"claimed {subtask_line(row)}")
+    if row["spec"]:
+        print(f"\n{row['spec']}")
+
+
+def cmd_assign(args):
+    me = agent_name(args)
+    conn = connect(db_path(args))
+    require_lead(conn, me, "assign work to another agent")
+    with writing(conn):
+        row = take(conn, args.id, args.to, me, args.allow_overlap)
+    print(f"assigned to {args.to}: {subtask_line(row)}")
+
+
+def active_row(conn, subtask_id):
+    return conn.execute(
+        "SELECT * FROM assign WHERE subtask_id = ? AND released_at IS NULL", (subtask_id,)
+    ).fetchone()
+
+
+def cmd_heartbeat(args):
+    me = agent_name(args)
+    conn = connect(db_path(args))
+    with writing(conn):
+        clause, params = "", [me]
+        if args.id is not None:
+            clause = " AND subtask_id = ?"
+            params.append(args.id)
+        cur = conn.execute(
+            "UPDATE assign SET heartbeat_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') "
+            f"WHERE agent = ? AND released_at IS NULL{clause}",
+            params,
+        )
+    print(f"heartbeat on {cur.rowcount} assignment(s)")
+
+
+def release(conn, subtask_id, me, reason, force):
+    held = active_row(conn, subtask_id)
+    if not held:
+        return False
+    if held["agent"] != me:
+        if not force:
+            die(f"#{subtask_id} is held by {held['agent']}; only the lead releases it, with --force")
+        require_lead(conn, me, "release another agent's subtask")
+    conn.execute(
+        "UPDATE assign SET released_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), release_reason = ? WHERE id = ?",
+        (reason, held["id"]),
+    )
+    return True
+
+
+def cmd_release(args):
+    me = agent_name(args)
+    reason = args.reason
+    conn = connect(db_path(args))
+    with writing(conn):
+        if not release(conn, args.id, me, reason, args.force):
+            die(f"#{args.id} has no active assignment")
+    print(f"released #{args.id}")
+
+
+def set_status(args, status, kind):
+    me = agent_name(args)
+    reason = text_arg(args.reason)
+    conn = connect(db_path(args))
+    with writing(conn):
+        row = conn.execute("SELECT status FROM subtasks WHERE id = ?", (args.id,)).fetchone()
+        if not row:
+            die(f"no subtask #{args.id}")
+        held = active_row(conn, args.id)
+        if status == "cancelled" or not (held and held["agent"] == me):
+            require_lead(conn, me, f"mark #{args.id} {status} (a helper can block only a subtask it holds)")
+        conn.execute("UPDATE subtasks SET status = ? WHERE id = ?", (status, args.id))
+        release(conn, args.id, me, f"{status}: {reason}", True)
+        conn.execute(
+            "INSERT INTO notes (agent, subtask_id, kind, body) VALUES (?, ?, ?, ?)",
+            (me, args.id, kind, f"{status}: {reason}"),
+        )
+    print(f"#{args.id} {status}")
+
+
+def cmd_block(args):
+    set_status(args, "blocked", "blocker")
+
+
+def cmd_cancel(args):
+    set_status(args, "cancelled", "decision")
+
+
+def cmd_reopen(args):
+    me = agent_name(args)
+    conn = connect(db_path(args))
+    require_lead(conn, me, "reopen a subtask")
+    with writing(conn):
+        cur = conn.execute(
+            "UPDATE subtasks SET status = 'open' WHERE id = ? AND status IN ('blocked','cancelled')", (args.id,)
+        )
+        if cur.rowcount == 0:
+            die(f"#{args.id} is not blocked or cancelled")
+        conn.execute(
+            "INSERT INTO notes (agent, subtask_id, kind, body) VALUES (?, ?, 'decision', 'reopened')", (me, args.id)
+        )
+    print(f"#{args.id} open")
+
+
+def cmd_note(args):
+    me = agent_name(args)
+    body = text_arg(args.body, args.file)
+    conn = connect(db_path(args))
+    with writing(conn):
+        cur = conn.execute(
+            "INSERT INTO notes (agent, subtask_id, kind, body, refs) VALUES (?, ?, ?, ?, ?)",
+            (me, args.subtask, args.kind, body, json.dumps(args.ref)),
+        )
+    print(f"note #{cur.lastrowid} {args.kind}")
+
+
+def note_line(n):
+    where = f" #{n['subtask_id']}" if n["subtask_id"] else ""
+    refs = json.loads(n["refs"])
+    tail = f"  refs={','.join(refs)}" if refs else ""
+    return f"n{n['id']} {n['kind']}{where} {n['agent']} {short(n['at'])}: {n['body']}{tail}"
+
+
+def landed_line(row):
+    pr = f" pr={row['pr']}" if row["pr"] else ""
+    return (
+        f"landed #{row['subtask_id']} {row['agent']} {short(row['at'])} {row['branch']}@{row['commit_sha'][:10]}{pr}: "
+        f"{row['summary']}  checks: {row['checks']}"
+    )
+
+
+def cmd_notes(args):
+    conn = connect(db_path(args), readonly=True)
+    clauses, params = [], []
+    if args.subtask is not None:
+        clauses.append("subtask_id = ?")
+        params.append(args.subtask)
+    if args.kind:
+        clauses.append("kind = ?")
+        params.append(args.kind)
+    if args.grep:
+        clauses.append("body LIKE ?")
+        params.append(f"%{args.grep}%")
+    if args.after:
+        clauses.append("id > ?")
+        params.append(args.after)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = conn.execute(
+        f"SELECT * FROM (SELECT * FROM notes {where} ORDER BY id DESC LIMIT ?) ORDER BY id", (*params, args.limit)
+    ).fetchall()
+    for n in rows:
+        print(note_line(n))
+    if not rows:
+        print("no notes")
+
+
+def cmd_land(args):
+    me = agent_name(args)
+    summary = text_arg(args.summary)
+    branch = args.branch or git("rev-parse", "--abbrev-ref", "HEAD")
+    commit = args.commit or git("rev-parse", "HEAD")
+    if not branch or not commit:
+        die("pass --branch and --commit (not inside a git work tree)")
+    if not args.commit and not args.allow_dirty and git("status", "--porcelain", "--untracked-files=no"):
+        die("uncommitted changes: landed means committed. Commit first, or pass --commit SHA")
+    conn = connect(db_path(args))
+    with writing(conn):
+        conn.execute(
+            "INSERT INTO landed (subtask_id, agent, branch, commit_sha, pr, summary, checks) VALUES (?,?,?,?,?,?,?)",
+            (args.id, me, branch, commit, args.pr, summary, args.checks),
+        )
+        opened = [r["id"] for r in conn.execute("SELECT id FROM ready")]
+    print(f"landed #{args.id} {branch}@{commit[:10]}")
+    if opened:
+        print("ready now: " + ", ".join(f"#{i}" for i in opened))
+
+
+def stop_in_effect(conn):
+    row = conn.execute(
+        "SELECT * FROM announce WHERE kind IN ('stop','resume') ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return row if row and row["kind"] == "stop" else None
+
+
+def cmd_brief(args):
+    me = agent_name(args, required=False)
+    path = db_path(args)
+    conn = connect(path, readonly=True)
+    after_a, after_n = 0, 0
+    if args.since:
+        try:
+            after_a, after_n = (int(part[1:]) for part in args.since.split(","))
+        except ValueError:
+            die("--since takes the cursor printed by the last brief, like a12,n40")
+    print(f"db {path}  lead {lead_name(conn)}  you {me or '(no name)'}")
+    stop = stop_in_effect(conn)
+    if stop:
+        print(f"STOP in effect (a{stop['id']} by {stop['agent']}): {stop['body']}")
+    if args.since:
+        announces = conn.execute("SELECT * FROM announce WHERE id > ? ORDER BY id", (after_a,)).fetchall()
+    else:
+        announces = conn.execute(
+            "SELECT * FROM announce WHERE kind <> 'info' OR id IN (SELECT id FROM announce WHERE kind = 'info' "
+            "ORDER BY id DESC LIMIT 5) ORDER BY id"
+        ).fetchall()
+    print("ANNOUNCE" + ("" if announces else " none new"))
+    for a in announces:
+        print(f" a{a['id']} {a['kind']} {a['agent']} {short(a['at'])}: {a['body']}")
+    if me:
+        mine = conn.execute(
+            "SELECT s.* FROM assign a JOIN subtasks s ON s.id = a.subtask_id "
+            "WHERE a.agent = ? AND a.released_at IS NULL ORDER BY s.id",
+            (me,),
+        ).fetchall()
+        print("YOURS" + ("" if mine else " none"))
+        for row in mine:
+            print(" " + subtask_line(row))
+    ready = conn.execute("SELECT * FROM ready").fetchall()
+    print("READY" + ("" if ready else " none"))
+    for row in ready:
+        print(" " + subtask_line(row))
+    others = conn.execute("SELECT * FROM active WHERE agent IS NOT ?", (me,)).fetchall()
+    print("HELD BY OTHERS" + ("" if others else " none"))
+    for row in others:
+        print(f" #{row['subtask_id']} {row['agent']} {row['title']}  scope={scope_text(row['scope'])}")
+    if args.since:
+        notes = conn.execute("SELECT * FROM notes WHERE id > ? ORDER BY id", (after_n,)).fetchall()
+    else:
+        notes = conn.execute(
+            "SELECT * FROM (SELECT * FROM notes ORDER BY id DESC LIMIT ?) ORDER BY id", (args.notes,)
+        ).fetchall()
+    print("NOTES" + ("" if notes else " none new"))
+    for n in notes:
+        print(" " + note_line(n))
+    last_a = conn.execute("SELECT COALESCE(MAX(id), 0) FROM announce").fetchone()[0]
+    last_n = conn.execute("SELECT COALESCE(MAX(id), 0) FROM notes").fetchone()[0]
+    print(f"cursor a{last_a},n{last_n}  (next time: coord brief --since a{last_a},n{last_n})")
+
+
+def cmd_status(args):
+    conn = connect(db_path(args), readonly=True)
+    counts = dict(conn.execute("SELECT status, COUNT(*) FROM subtasks GROUP BY status").fetchall())
+    print("  ".join(f"{name} {counts.get(name, 0)}" for name in STATUSES))
+    stop = stop_in_effect(conn)
+    if stop:
+        print(f"STOP in effect (a{stop['id']}): {stop['body']}")
+    for row in conn.execute("SELECT * FROM active"):
+        stale = "  STALE" if row["idle_min"] >= args.stale_min else ""
+        print(f"#{row['subtask_id']} {row['agent']} idle {row['idle_min']}m  {row['title']}{stale}")
+    for row in conn.execute("SELECT * FROM subtasks WHERE status = 'blocked' ORDER BY id"):
+        print(f"blocked {subtask_line(row)}")
+    for row in conn.execute("SELECT * FROM landed ORDER BY id DESC LIMIT ?", (args.landed,)):
+        print(landed_line(row))
+
+
+def cmd_sql(args):
+    conn = connect(db_path(args), readonly=True)
+    cur = conn.execute(" ".join(args.query))
+    if cur.description:
+        print("\t".join(col[0] for col in cur.description))
+    for row in cur:
+        print("\t".join("" if value is None else str(value) for value in row))
+
+
+def cmd_export(args):
+    conn = connect(db_path(args), readonly=True)
+    out = ["# Agent coordination record", ""]
+    out.append("## Announcements")
+    for a in conn.execute("SELECT * FROM announce ORDER BY id"):
+        out.append(f"- a{a['id']} **{a['kind']}** ({a['agent']}, {a['at']}): {a['body']}")
+    out += ["", "## Subtasks"]
+    for s in conn.execute("SELECT * FROM subtasks ORDER BY id"):
+        out.append(f"### #{s['id']} {s['title']} ({s['status']})")
+        out.append(f"Scope: {scope_text(s['scope'])}. Added by {s['agent']} at {s['at']}.")
+        if s["spec"]:
+            out += ["", s["spec"]]
+        done = conn.execute("SELECT * FROM landed WHERE subtask_id = ?", (s["id"],)).fetchone()
+        if done:
+            out += ["", f"Landed by {done['agent']} on `{done['branch']}` at `{done['commit_sha']}`: {done['summary']}"]
+            out.append(f"Checks: {done['checks']}")
+        for n in conn.execute("SELECT * FROM notes WHERE subtask_id = ? ORDER BY id", (s["id"],)):
+            out.append(f"- {n['kind']} ({n['agent']}, {n['at']}): {n['body']}")
+        out.append("")
+    loose = conn.execute("SELECT * FROM notes WHERE subtask_id IS NULL ORDER BY id").fetchall()
+    if loose:
+        out.append("## Notes without a subtask")
+        out += [f"- {n['kind']} ({n['agent']}, {n['at']}): {n['body']}" for n in loose]
+    text = "\n".join(out) + "\n"
+    if args.out:
+        Path(args.out).write_text(text)
+        print(f"wrote {args.out}")
+    else:
+        sys.stdout.write(text)
+
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--agent", default=argparse.SUPPRESS, help="your name (or set COORD_AGENT)")
+    common.add_argument("--db", default=argparse.SUPPRESS, help="database file (or set COORD_DB)")
+    parser = argparse.ArgumentParser(
+        prog="coord", parents=[common], description="Shared SQLite board for agents working on one repository."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add(name, func, text):
+        p = sub.add_parser(name, parents=[common], help=text)
+        p.set_defaults(func=func)
+        return p
+
+    p = add("init", cmd_init, "create the database; the caller becomes the lead")
+    p.add_argument("--fresh", action="store_true", help="archive the current database and start empty")
+    p.add_argument("--tmp", action="store_true", help="create a throwaway database in the temp folder")
+    add("path", cmd_path, "print the database path")
+    add("schema", cmd_schema, "print the SQL schema")
+    p = add("brief", cmd_brief, "everything a starting agent needs, in one read")
+    p.add_argument("--since", help="cursor from the last brief, like a12,n40: only what is new")
+    p.add_argument("--notes", type=int, default=15, help="how many recent notes to show")
+    p = add("status", cmd_status, "counts, held subtasks, stale claims, recent landings (lead)")
+    p.add_argument("--stale-min", type=int, default=30)
+    p.add_argument("--landed", type=int, default=5)
+    p = add("announce", cmd_announce, "the lead's orders to every agent (lead)")
+    p.add_argument("--kind", choices=ANNOUNCE_KINDS, default="info")
+    p.add_argument("--file", help="read the text from a file, or - for stdin")
+    p.add_argument("body", nargs="*")
+    p = add("add", cmd_add, "add a subtask; any agent can, --parent splits a bigger one")
+    p.add_argument("title", nargs="+")
+    p.add_argument("--spec", help="what done looks like")
+    p.add_argument("--spec-file", help="read the spec from a file, or - for stdin")
+    p.add_argument("--scope", action="append", default=[], help="path or glob this subtask may change; repeat")
+    p.add_argument("--parent", type=int, help="id of the subtask this one is a piece of")
+    p.add_argument("--after", action="append", default=[], type=int, help="id that must land first; repeat")
+    p.add_argument("--priority", type=int, default=0)
+    p = add("list", cmd_list, "list subtasks")
+    p.add_argument("--status", choices=STATUSES)
+    p.add_argument("--json", action="store_true")
+    p = add("show", cmd_show, "one subtask with its spec, assignments, notes and landing")
+    p.add_argument("id", type=int)
+    p = add("claim", cmd_claim, "take a subtask; without an id, the best ready one")
+    p.add_argument("id", type=int, nargs="?")
+    p.add_argument("--allow-overlap", action="store_true")
+    p = add("assign", cmd_assign, "give a subtask to a named agent (lead)")
+    p.add_argument("id", type=int)
+    p.add_argument("to")
+    p.add_argument("--allow-overlap", action="store_true")
+    p = add("heartbeat", cmd_heartbeat, "show that you are still working")
+    p.add_argument("id", type=int, nargs="?")
+    p = add("release", cmd_release, "give a subtask back")
+    p.add_argument("id", type=int)
+    p.add_argument("--reason", default="released")
+    p.add_argument("--force", action="store_true", help="release another agent's claim (lead)")
+    p = add("block", cmd_block, "mark a subtask blocked, with the reason")
+    p.add_argument("id", type=int)
+    p.add_argument("reason", nargs="+")
+    p = add("cancel", cmd_cancel, "cancel a subtask, with the reason (lead)")
+    p.add_argument("id", type=int)
+    p.add_argument("reason", nargs="+")
+    p = add("reopen", cmd_reopen, "reopen a blocked or cancelled subtask (lead)")
+    p.add_argument("id", type=int)
+    p = add("note", cmd_note, "write a finding, decision, question, answer, blocker or handoff")
+    p.add_argument("--subtask", type=int)
+    p.add_argument("--kind", choices=NOTE_KINDS, default="finding")
+    p.add_argument("--ref", action="append", default=[], help="file path or URL the note is about; repeat")
+    p.add_argument("--file", help="read the text from a file, or - for stdin")
+    p.add_argument("body", nargs="*")
+    p = add("notes", cmd_notes, "read notes")
+    p.add_argument("--subtask", type=int)
+    p.add_argument("--kind", choices=NOTE_KINDS)
+    p.add_argument("--grep")
+    p.add_argument("--after", type=int, help="only notes with a higher id")
+    p.add_argument("--limit", type=int, default=30)
+    p = add("land", cmd_land, "record finished, committed, checked work")
+    p.add_argument("id", type=int)
+    p.add_argument("summary", nargs="+")
+    p.add_argument("--checks", required=True, help="the checks you ran and their result, quoted")
+    p.add_argument("--branch")
+    p.add_argument("--commit")
+    p.add_argument("--pr")
+    p.add_argument("--allow-dirty", action="store_true")
+    p = add("sql", cmd_sql, "run a read-only query")
+    p.add_argument("query", nargs="+")
+    p = add("export", cmd_export, "write the whole record as Markdown")
+    p.add_argument("--out")
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
+    try:
+        args.func(args)
+    except sqlite3.Error as error:
+        die(str(error))
+    except BrokenPipeError:
+        pass
+
+
+if __name__ == "__main__":
+    main()
