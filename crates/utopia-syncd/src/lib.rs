@@ -3,6 +3,7 @@
 //! quota, generates the manifest, and truncates logs when a client uploads a snapshot.
 //! It never parses payloads, so it needs no CRDT and works on ciphertext (§11.7).
 
+mod events;
 pub mod lan;
 mod schema;
 
@@ -11,12 +12,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::Json;
+pub use events::Events;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -477,28 +479,11 @@ impl Default for Config {
     }
 }
 
-/// Per-graph broadcast of `{"page_id","head_seq"}` notices (§12.3 realtime).
-type Events = Arc<Mutex<std::collections::HashMap<String, tokio::sync::broadcast::Sender<String>>>>;
-
 #[derive(Clone)]
 struct Ctx {
     db: Arc<Db>,
     cfg: Arc<Config>,
     events: Events,
-}
-
-impl Ctx {
-    fn channel(&self, gid: &str) -> tokio::sync::broadcast::Sender<String> {
-        let mut map = self.events.lock().unwrap_or_else(|p| p.into_inner());
-        map.entry(gid.to_string())
-            .or_insert_with(|| tokio::sync::broadcast::channel(256).0)
-            .clone()
-    }
-
-    fn notify(&self, gid: &str, pid: &str, head: u64) {
-        let msg = serde_json::json!({ "page_id": pid, "head_seq": head }).to_string();
-        let _ = self.channel(gid).send(msg);
-    }
 }
 
 impl Ctx {
@@ -614,7 +599,7 @@ async fn push(
     let req: PushRequest = decode_body(&headers, &body)?;
     let resp = cx.db.push(&gid, &pid, &owner, req, cx.cfg.quota_bytes)?;
     if resp.accepted > 0 {
-        cx.notify(&gid, &pid, resp.head_seq);
+        cx.events.notify(&gid, &pid, resp.head_seq);
     }
     Ok(Json(resp))
 }
@@ -627,23 +612,8 @@ async fn events(
 ) -> ApiResult<Response> {
     cx.auth(&headers)?;
     valid_id(&gid)?;
-    let rx = cx.channel(&gid).subscribe();
-    Ok(ws.on_upgrade(move |socket| forward(socket, rx)))
-}
-
-async fn forward(mut socket: WebSocket, mut rx: tokio::sync::broadcast::Receiver<String>) {
-    loop {
-        match rx.recv().await {
-            Ok(msg) => {
-                if socket.send(Message::Text(msg.into())).await.is_err() {
-                    return;
-                }
-            }
-            // Missed notices are harmless: the client's next pull catches up.
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(_) => return,
-        }
-    }
+    let sub = cx.events.subscribe(&gid);
+    Ok(ws.on_upgrade(move |socket| events::forward(socket, sub)))
 }
 
 #[derive(Deserialize)]
@@ -720,6 +690,10 @@ async fn get_blob(
 }
 
 pub fn router(db: Arc<Db>, cfg: Config) -> Router {
+    router_with_events(db, cfg, Events::default())
+}
+
+pub fn router_with_events(db: Arc<Db>, cfg: Config, notices: Events) -> Router {
     Router::new()
         .route("/v1/graphs/{gid}/manifest", get(manifest))
         .route("/v1/graphs/{gid}/pages/{pid}/updates", post(push).get(pull))
@@ -731,7 +705,7 @@ pub fn router(db: Arc<Db>, cfg: Config) -> Router {
         .with_state(Ctx {
             db,
             cfg: Arc::new(cfg),
-            events: Arc::default(),
+            events: notices,
         })
 }
 
