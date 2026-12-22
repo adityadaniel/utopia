@@ -22,6 +22,9 @@ pub mod realtime;
 pub mod relay;
 pub mod runner;
 pub mod setup;
+mod snapshots;
+
+pub use snapshots::{QueuedSnapshot, SnapshotFate};
 
 /// The v1 wire format, shared with the relay server.
 pub use utopia_proto as wire;
@@ -55,6 +58,8 @@ pub enum SyncError {
     /// Network failure or 5xx: retry with backoff; the outbox keeps every payload.
     #[error("transport: {0}")]
     Transport(String),
+    #[error("refused: HTTP {status}: {message}")]
+    Refused { status: u16, message: String },
     /// The relay speaks a protocol this client does not; never push (§12.6).
     #[error("unsupported protocol version {0}")]
     ProtocolVersion(u32),
@@ -91,6 +96,9 @@ impl FailureKind {
             SyncError::Unauthorized => FailureKind::Unauthorized,
             SyncError::ProtocolVersion(v) => FailureKind::ProtocolVersion(*v),
             SyncError::Transport(m) => FailureKind::Transport(m.clone()),
+            SyncError::Refused { status, message } => {
+                FailureKind::Transport(format!("HTTP {status}: {message}"))
+            }
             SyncError::Store(e) => FailureKind::Store(e.to_string()),
         }
     }
@@ -364,24 +372,6 @@ impl SyncStatus {
     }
 }
 
-/// A compaction snapshot queued for upload (§12.3 step 5), bound to the relay that asked
-/// for it.
-///
-/// The snapshot is this device's whole page, so it may only truncate a log whose head this
-/// device actually covered. Uploading it to another relay — or to the same graph id on
-/// another server — would delete that relay's entries up to `covers_seq`, which this
-/// snapshot may not contain (AGENTS.md rule 5). [`exchange`] therefore drops a snapshot
-/// whose space is not the destination's; a destination that still wants compaction asks for
-/// it on its own manifest and gets a fresh snapshot on a later round.
-#[derive(Debug, Clone)]
-pub struct QueuedSnapshot {
-    pub page: PageId,
-    pub covers_seq: u64,
-    /// The cursor space whose head `covers_seq` was measured in.
-    pub space: CursorSpace,
-    pub payload: Vec<u8>,
-}
-
 /// Everything a round needs from the store, gathered on the store's thread.
 #[derive(Debug, Clone, Default)]
 pub struct Outgoing {
@@ -424,6 +414,7 @@ pub struct Incoming {
     /// Per-page outcome, keyed by page.
     pub pages: BTreeMap<PageId, PageExchange>,
     pub snapshots_sent: usize,
+    pub snapshot_fates: Vec<(PageId, u64, SnapshotFate)>,
     pub manifest: Option<Manifest>,
     /// The space the `head_seq` values above were measured in.
     pub cursor_space: Option<CursorSpace>,
@@ -515,26 +506,7 @@ pub fn exchange<T: Transport + ?Sized>(t: &mut T, out: Outgoing) -> Result<Incom
             }
         }
     }
-    for snap in out.snapshots {
-        if snap.space != space {
-            // The destination changed since this snapshot was measured (another relay, or
-            // the same graph id on another server): sending it would truncate a log this
-            // device never read, to a head it may not have (rule 5). Drop it; the
-            // destination that wants compaction re-queues one.
-            continue;
-        }
-        let page = snap.page;
-        match t.put_snapshot(&page, snap.covers_seq, snap.payload) {
-            Ok(()) => inc.snapshots_sent += 1,
-            Err(e) => {
-                let f = Failure::page(&page, &e);
-                if f.is_terminal() {
-                    return Err(e);
-                }
-                inc.failed.push(f);
-            }
-        }
-    }
+    snapshots::send(t, out.snapshots, &space, &mut inc)?;
     for (hash, bytes) in out.blob_puts {
         match t.put_blob(&hash, bytes) {
             Ok(true) => inc.blobs_put.push(hash),
@@ -660,7 +632,7 @@ pub fn exchange<T: Transport + ?Sized>(t: &mut T, out: Outgoing) -> Result<Incom
 /// The store half of the client (§12.3 steps 3–5), independent of any transport.
 pub struct SyncEngine {
     client_id: String,
-    pending_snapshots: Vec<QueuedSnapshot>,
+    snapshots: snapshots::SnapshotQueue,
 }
 
 impl SyncEngine {
@@ -693,7 +665,7 @@ impl SyncEngine {
         }
         Ok(Self {
             client_id,
-            pending_snapshots: Vec::new(),
+            snapshots: Default::default(),
         })
     }
 
@@ -719,7 +691,7 @@ impl SyncEngine {
             rev: store
                 .sync_get("rev")?
                 .and_then(|raw| ManifestRev::decode(&raw)),
-            snapshots: std::mem::take(&mut self.pending_snapshots),
+            snapshots: self.snapshots.outgoing(),
             ..Default::default()
         };
         let mut by_page: BTreeMap<PageId, Vec<(i64, i64, Vec<u8>)>> = BTreeMap::new();
@@ -893,33 +865,9 @@ impl SyncEngine {
             }
         }
         store.sync_set("synced_at", &store.now().to_string())?;
-        for (page, head) in inc.compact {
-            let local = store
-                .sync_get(&cursor_key(&page))?
-                .and_then(|raw| Cursor::decode(&raw));
-            // Only a cursor written by this very transport may cover a head it measured:
-            // another space's position (a previous relay, a folder, a wiped store) says
-            // nothing about what this client pulled, and a snapshot over unseen updates
-            // would delete them from the relay (§12.6, rule 5).
-            let covered = match (&local, &inc.cursor_space) {
-                (Some(c), Some(space)) if c.covers(space, head) => Some(space),
-                _ => None,
-            };
-            if let Some(space) = covered {
-                // A snapshot never holds changes that wait for missing ones, and the relay
-                // drops every row it covers: compacting here would delete the only relay
-                // copy of the other device's changes (§2.3.7, rule 5). The page is
-                // compacted by a device that has them all, or once they apply.
-                if store.page_exists(&page)? && !store.has_waiting(&page)? {
-                    let full = store.export_since(&page, &Frontier::default())?;
-                    self.pending_snapshots.push(QueuedSnapshot {
-                        page,
-                        covers_seq: head,
-                        space: space.clone(),
-                        payload: full,
-                    });
-                }
-            }
+        if let Some(space) = &inc.cursor_space {
+            self.snapshots.settle(&inc.snapshot_fates, space);
+            self.snapshots.offer(store, inc.compact, space)?;
         }
         Ok(report)
     }
@@ -1003,7 +951,7 @@ where
         };
         let nothing_moved = pass.imported.is_empty()
             && !had_work
-            && engine.pending_snapshots.is_empty()
+            && engine.snapshots.is_empty()
             && pass.blobs_up == 0
             && pass.blobs_down == 0;
         let stopped = failed || !pass.failed.is_empty();

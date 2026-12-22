@@ -68,7 +68,14 @@ fn map_err(e: ureq::Error) -> SyncError {
         ureq::Error::Status(401 | 403, _) => SyncError::Unauthorized,
         ureq::Error::Status(code, resp) => {
             let body = resp.into_string().unwrap_or_default();
-            SyncError::Transport(format!("HTTP {code}: {}", body.trim()))
+            let message = body.trim().to_string();
+            match code {
+                400..=499 if code != 408 && code != 429 => SyncError::Refused {
+                    status: code,
+                    message,
+                },
+                _ => SyncError::Transport(format!("HTTP {code}: {message}")),
+            }
         }
         ureq::Error::Transport(t) => SyncError::Transport(t.to_string()),
     }
@@ -302,6 +309,49 @@ mod tests {
             matches!(&err, SyncError::Transport(m) if m.contains("inflates past")),
             "{err}"
         );
+        server.join().unwrap();
+    }
+
+    fn answer_once(status: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 65536];
+            let _ = std::io::Read::read(&mut socket, &mut request).unwrap();
+            let body = "quota exceeded";
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).unwrap();
+        });
+        (format!("http://{addr}"), server)
+    }
+
+    #[test]
+    fn p0_9a_a_snapshot_the_relay_will_not_store_is_refused() {
+        let (url, server) = answer_once("413 Payload Too Large");
+        let mut t = HttpTransport::new(&url, "g", None).unwrap();
+        let err = t
+            .put_snapshot(&PageId("p".into()), 1, vec![1, 2, 3])
+            .unwrap_err();
+        assert!(
+            matches!(&err, SyncError::Refused { status: 413, message } if message == "quota exceeded"),
+            "{err}"
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn p0_9a_a_busy_relay_is_a_transport_error_worth_retrying() {
+        let (url, server) = answer_once("503 Service Unavailable");
+        let mut t = HttpTransport::new(&url, "g", None).unwrap();
+        let err = t
+            .put_snapshot(&PageId("p".into()), 1, vec![1, 2, 3])
+            .unwrap_err();
+        assert!(matches!(&err, SyncError::Transport(_)), "{err}");
         server.join().unwrap();
     }
 
