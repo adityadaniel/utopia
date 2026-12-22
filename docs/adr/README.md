@@ -24,6 +24,7 @@ is where the "why" lives. Cite an ADR from a test name, a commit or a PR, not fr
 | [0016](0016-obsidian-vault-export.md) | The Markdown export is an Obsidian vault, written as documents |
 | [0017](0017-property-icons-on-a-config-page.md) | Property icon choices live on a `config/properties` page; icon names are frozen |
 | [0018](0018-opened-blocks-on-the-phone.md) | An opened block on the phone: its own draft, one compose area, and taps that links win |
+| [0019](0019-linked-references-edited-in-place.md) | Linked References are edited in place: Enter makes a child, the right sidebar keeps click-to-open |
 
 To add one: copy the shape of an existing file (Status, Context, Decision, Consequences),
 take the next number, and add a row here.
