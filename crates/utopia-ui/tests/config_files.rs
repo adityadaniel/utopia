@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
