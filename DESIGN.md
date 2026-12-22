@@ -132,6 +132,7 @@ Two layout paddings are off the scale on purpose: the content column's 36px side
 | Ghost text button / quiet control | 32 / 28 tall |
 | Tag chip / Today pill / ref type label | 18 / 20 / 20 tall |
 | Property row | min 36 tall, key column 140 |
+| Edit ring (`EDIT_RING`): a property row or a reference being edited | 1.5, drawn inside the edge |
 | Pane | 560 wide, header 44, spine 40 |
 
 ### 2.4 Radius
@@ -184,7 +185,7 @@ Each component lists its states. A state that is not listed does not change the 
 
 - The row height follows the **density's line grid** (§2.2; Normal: 24px lines and 2px between blocks, 1px above and 1px below the row). Bullets, carets and checkboxes are vertically centered within the first line.
 - Layout from left: caret slot (20px, sits in the left gutter outside the text column) → bullet slot (24px) → content. A top-level bullet's left edge sits on the page title's left edge; the text starts 15px further in (the rest of the bullet slot).
-- Bullet: 6px circle, `--bullet`.
+- Bullet: 6px circle, `--bullet`. In a reference row (§3.7) the bullet opens the block's page; it is not a drag handle there.
 - Collapsed block: the bullet gets a 12px `--line-strong` ring around a 6px `--ink-3` dot, and the caret points right.
 - Caret: 12px chevron, `--bullet`. Shown on a block that has children, on hover and on the row being edited. The keyboard folds with the Collapse action, so the caret is not the only way.
 - Children: indent by 45px (31 margin + 13 padding + the 1px `--line` thread line). The thread line lines up under the parent bullet's center. Settings → Appearance → Indent offers a 26px step instead; the thread line follows.
@@ -319,11 +320,21 @@ Spacing in this panel says what belongs together: a group title is close to its 
 - Referenced blocks render with the Reference block text style. Children keep their thread line. The current page's name inside a reference is shown as **bold `--ink` text, not a link** (linking to the page you're already on is pointless). Inside a day of the feed, the current page is that day: a link to the day is bold `--ink` too, in any date form that resolves to it.
 - A path above a nested reference names its parent blocks, in Caption `--muted`; each part is a link. It does not start with the page: the group title right above already names it. A part longer than 40 characters is cut at the last whole word and ends with "…"; it is never cut in the middle of a word without one. The path wraps when it is wider than the panel.
 - **More references than the group shows** (more than 3): a row of its own at the group's level, after the last reference: a chevron-down and "Show 2 more from Atlas Launch" in 13px `--ink-3`, 28px tall, radius 6, `--hover` fill and `--ink` text on hover. It names the group, so it does not read as a child of the last reference.
+- **A reference is a place to work** (PRD §9.2.4). Each line of a reference, the referencing block and each inline child, has the same three parts from the left: the bullet, then the checkbox when the block is a to-do, then the text. Each part takes its own click, and the pointer tells which one is under it before the click:
+  - **Bullet: the "open" handle.** The §3.1 bullet (`BULLET_SIZE`, `--bullet`) in its `BULLET_SLOT`. A click opens the block on its page; Shift+Click opens it in the right panel. It has the tooltip "Open on its page" (§3.14). It is not a drag handle and does not become a grip.
+  - **Checkbox.** A to-do shows the §3.1 checkbox: `TODO_SIZE`, `RADIUS_CHIP`, `TODO_GAP` before the text, centred on the first line of the Reference role. Done is the `--link` fill and border with the `TODO_CHECK_SIZE` check in `--paper`, and the text in `--muted` with a strikethrough. A click ticks it in place.
+  - **Text.** The other kinds show what they are, at the Reference size so the panel stays quiet (§3.11): a heading is weight 600 `--ink` and does not grow; a quote has its bar and `--ink-3` italic text; code is the `--code-bg` card in the Code role. A numbered block shows the bullet, because its number counts siblings the panel does not show. A link in the text is followed. A click anywhere else in the text edits the block in place.
+- **Editing a reference.** The text of the block being edited sits in the edit ring of a property row being edited (§3.8): `EDIT_RING` of `--link` inside the edge, `--paper` fill, `RADIUS_CONTROL`, and `SPACING[0]` (4px) between the ring and the text. The ring is drawn in the room around the text, so the text does not move when the edit starts. The bullet and the checkbox stay outside the ring, where they were. Inside it the block is as §3.1 "Editing": raw markup, the text caret, the Reference size. Only one block is in the ring at a time. A new child made with Enter appears under the referencing block with its own bullet and takes the ring.
+- **The right panel's references** (§4.6) draw the same bullets, checkboxes and kinds, and the checkbox ticks there too. A click on the text opens the block's page, as before: the panel is narrow and shows each reference alone, so it has no edit ring. The pointer says so: over the text it is the text cursor in the main column and the pointer in the right panel.
 - **Unlinked references** is the other half of "who mentions this page", so it is the same kind of panel, 8px below the linked one: the same well and border. Where the two panels meet, the Linked panel's bottom corners and the Unlinked panel's top corners are both 2px (half of `RADIUS_CHIP`): the Linked panel closes with a 2px strip, and gpui rounds a corner by at most half the element's height. Their outer corners are 10px (`RADIUS_PANEL`), and the Unlinked panel has 12px below it. (Chosen 2026-12-02: the two join corners match.) It has a 44px header with a chevron, the heading "Unlinked references" in UI 14/600 `--ink`, and its count badge once it has been searched. It starts collapsed and is searched only when it is opened, so a closed panel has no count. Open, its rows (source page link in Caption `--link`, the mention with its `--highlight-bg` fill, a small "Link" button: Caption `--link`, 1px `--line` border, radius 4) sit inside the panel with 16px side padding, and "Link all" sits on the header's right edge.
 
 | State | Look |
 |---|---|
-| Hover on a reference | `--hover` fill on the block, inside the panel border |
+| Hover on a reference | `--hover` fill on the block, inside the panel border, `RADIUS_CONTROL`. Over its text: the text cursor in the main column, the pointer in the right panel. Over a link, the bullet or a checkbox: the pointer |
+| Hover on a reference's bullet | The bullet in `--ink-3`, the pointer, the tooltip "Open on its page" |
+| Hover on a reference's checkbox | The pointer only (§3.1) |
+| Editing a reference | The edit ring around its text, `--paper` inside it; no hover fill on that block while it is edited |
+| A done to-do in a reference | Checkbox as §3.1 Done; text `--muted` with a strikethrough |
 | Hover on a group title row | `--hover` fill on the row |
 | Collapsed (feed) | Header only, rounded on all four corners |
 | Controls open | Filter has the `--selected` fill; the controls and the chips sit between the header and the first group |
@@ -351,7 +362,7 @@ Layout:
 - Last row (no hover): quiet "Add property" on the left, and on the right "First mentioned <date link>" in Caption `--muted`. A daily page has no "First mentioned": its title is its date, and a day opened before it comes is made on the day it was opened.
 
 Editing:
-- Clicking a row (anywhere except a link inside it) turns that row back into its **raw block text**, in place, at the same height. Example: **status:** in progress, with the key in 600 weight. Edit mode shows an inset 1.5px `--link` ring, `--paper` fill, and the caret at the end.
+- Clicking a row (anywhere except a link inside it) turns that row back into its **raw block text**, in place, at the same height. Example: **status:** in progress, with the key in 600 weight. Edit mode shows an inset `EDIT_RING` `--link` ring, `--paper` fill, and the caret at the end.
 - Enter or Escape commits the edit and draws the row again. Enter at the end of the **last** property row leaves the bar and creates or focuses the first body block below it.
 - "Add property" inserts a new empty property block at the end of the bar, in edit mode.
 - Arrow up from the first body block moves into the last property row. Arrow down from the last property row moves into the first body block. The bar takes part in normal block keyboard navigation.
@@ -647,7 +658,7 @@ A second column at the right of the main area, for a page, a block or the refere
 - **Order, top to bottom:** the local graph (§4.7, 400 tall), the page cards, then the inspector.
 - **Page card** (the newest first): a header row with a fold chevron, the title in Caption 500 `--muted` and a close icon button; under it the page as a compact page view (22px indent step, 90px property keys). An open card takes the free height, at least 140; a folded card is its header. 1px `--line` between cards.
 - **Inspector** (for the page in focus): fills the panel when there are no cards, otherwise 260 tall. Choice chips (§3.16) pick References, Outline or Pinned.
-  - References: chips Incoming, Outgoing, Unresolved, each with its count. Incoming is the groups of §3.7 in the Reference role. Outgoing is one row for each linked page: Small `--ink`, with the count. Unresolved is one entry for each link whose page does not exist: the title in `--danger`, then quiet controls "Create page", "Redirect…", "Show as text".
+  - References: chips Incoming, Outgoing, Unresolved, each with its count. Incoming is the groups of §3.7 in the Reference role: its checkboxes tick, and a click on a reference's text opens its page (§3.7, "The right panel's references"). Outgoing is one row for each linked page: Small `--ink`, with the count. Unresolved is one entry for each link whose page does not exist: the title in `--danger`, then quiet controls "Create page", "Redirect…", "Show as text".
   - Outline: one row for each heading block, in its heading role, indented 10px for each level.
   - Pinned: a quiet "Pin this page" or "Unpin this page", then the pinned pages, each with a close icon button.
 - **Empty lines:** "Shift-click a link to open it here." (no cards, inspector off), "No references yet.", "No unresolved references", "No headings in this page.", "No pinned pages yet.": Caption `--muted`, padding 4 8.
@@ -762,7 +773,9 @@ The sections above say what each piece is. The app does not match these yet. Eac
 | Create row is `--link` (§3.14, §3.15) | `--ink` in autocomplete | `editor.rs` |
 | A notice that is not a link is `--warning` or `--muted` (§4.9) | `--link` text for the override notice, the saved-settings notice and the Assistants notice | `sync_setup.rs`, `assistants.rs` |
 | The graph has the top bar of §3.3; the PDF header is weight 600 (§4.7, §4.8) | Their own header rows, weight 700, no back button | `graph_view.rs`, `pdf_view.rs` |
-| A row hover is radius 6 (§2.4) | No radius on a query hit; radius 4 in the right panel | `page_view.rs`, `workspace.rs` |
+| A reference is a place to work (§3.7, PRD §9.2.4) | Every line of a reference is a text "•" in a 14px slot, whatever its kind; no checkbox and no edit ring; any click outside a link opens the block's page, in the main column and in the right panel | `reference.rs`, `page_view/reference_items.rs`, `workspace.rs` |
+| The edit ring is `EDIT_RING` (§2.3) | A literal 1.5 in the property row; `theme.rs` has no `EDIT_RING` yet | `page_view/properties.rs` |
+| A row hover is radius 6 (§2.4) | No radius on a query hit; radius 4 in the right panel and on a reference row | `page_view.rs`, `workspace.rs`, `reference.rs` |
 | The right panel toggle is `--selected` while open (§4.6) | The `--hover` fill, the same as its hover | `workspace.rs` |
 | Card radius 10 (§2.4, §4.9) | 8 | `settings.rs` |
 | One calendar look (§3.2) | The calendar on a daily page has 26 × 22 cells and marks today with a `--line-soft` fill and `--link` text | `calendar.rs` |
