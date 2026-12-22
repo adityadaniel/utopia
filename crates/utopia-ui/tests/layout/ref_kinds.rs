@@ -175,3 +175,115 @@ fn ac_le_11_the_sidebar_references_draw_the_checkbox(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape cmd-shift-\\");
     assert_two_to_do_hits(cx, "ref-block");
 }
+
+fn seed_text_kinds(store: &mut Store) -> Seeded {
+    let target = store.create_page("Ana").unwrap();
+    let notes = store.create_page("Notes").unwrap();
+    let heading = insert(
+        store,
+        &notes,
+        None,
+        None,
+        "Plan the week with [[Ana]]",
+        BlockKind::Heading(1),
+        false,
+    );
+    let quote = insert(
+        store,
+        &notes,
+        None,
+        Some(&heading),
+        "Boxes first, furniture last. [[Ana]]",
+        BlockKind::Quote,
+        false,
+    );
+    let script = insert(
+        store,
+        &notes,
+        None,
+        Some(&quote),
+        "[[Ana]] wrote a script",
+        BlockKind::Bullet,
+        false,
+    );
+    insert(
+        store,
+        &notes,
+        Some(&script),
+        None,
+        "python\nboxes = 42\nprint(boxes)",
+        BlockKind::Code,
+        false,
+    );
+    store.sync_index().unwrap();
+    Seeded { target }
+}
+
+fn open_text_kinds(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let seeded = std::cell::RefCell::new(None);
+    let cx = setup_seeded(cx, |store| {
+        *seeded.borrow_mut() = Some(seed_text_kinds(store))
+    });
+    let target = seeded.borrow_mut().take().expect("seeded").target;
+    let ws = cx
+        .update(|window, _| window.root::<Workspace>())
+        .flatten()
+        .expect("workspace root");
+    cx.simulate_keystrokes("escape");
+    ws.update_in(cx, |w, window, cx| {
+        w.open(target, None, None, false, window, cx)
+    });
+    cx.run_until_parked();
+    cx
+}
+
+fn find(cx: &mut VisualTestContext, pattern: impl Fn(usize) -> String) -> (usize, Bounds<Pixels>) {
+    (0..60)
+        .find_map(|ix| Some((ix, drawn(cx, pattern(ix))?)))
+        .unwrap_or_else(|| panic!("{} was not rendered", pattern(0)))
+}
+
+#[gpui::test]
+fn fr_2_13_a_heading_reference_keeps_the_reference_size(cx: &mut TestAppContext) {
+    let cx = open_text_kinds(cx);
+    let (ix, heading) = find(cx, |ix| format!("hit-heading-{ix}"));
+    assert!(
+        approx(heading.size.height, REFERENCE.line),
+        "an H1 stays one Reference line, not a 28 px heading line: {heading:?}"
+    );
+    let text = bounds_of(cx, format!("hit-{ix}"));
+    assert!(
+        approx(heading.origin.x, f32::from(text.origin.x)),
+        "a heading adds no inset: {heading:?} {text:?}"
+    );
+}
+
+#[gpui::test]
+fn fr_2_13_a_quote_reference_has_its_bar(cx: &mut TestAppContext) {
+    let cx = open_text_kinds(cx);
+    let (ix, quote) = find(cx, |ix| format!("hit-quote-{ix}"));
+    let line = bounds_of(cx, format!("hit-{ix}"));
+    assert!(
+        approx(quote.origin.x - line.origin.x, 2. + 8.),
+        "the 2 px bar and 8 px before the text: {quote:?} {line:?}"
+    );
+}
+
+#[gpui::test]
+fn fr_2_13_a_code_child_is_a_card(cx: &mut TestAppContext) {
+    let cx = open_text_kinds(cx);
+    let (ix, code) = find(cx, |ix| format!("hit-child-code-{ix}-0"));
+    let card = bounds_of(cx, format!("hit-child-text-{ix}-0"));
+    assert!(
+        approx(code.origin.x - card.origin.x, 1. + 8.),
+        "the code sits inside the card's border and padding: {code:?} {card:?}"
+    );
+    assert!(
+        code.size.height >= px(2. * REFERENCE.line - 1.),
+        "the two code lines below the language line are drawn: {code:?}"
+    );
+    assert!(
+        card.size.height > code.size.height + px(REFERENCE.line - 1.),
+        "the language name sits above the code: {code:?} {card:?}"
+    );
+}
