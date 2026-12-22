@@ -378,7 +378,13 @@ impl LoroPageDoc {
             blocks,
             version,
         };
-        self.state.recompute_liveness();
+        let cycles = self.state.recompute_liveness();
+        if !cycles.is_empty() {
+            eprintln!(
+                "utopia: page {} has a parent cycle through {:?}; moves into it are refused",
+                self.state.page_id, cycles
+            );
+        }
         self.index = winners;
     }
 
@@ -552,7 +558,7 @@ impl LoroPageDoc {
                 let t = self.tid(id)?;
                 let parent_t = parent.as_ref().map(|p| self.tid(p)).transpose()?;
                 if let Some(p) = parent {
-                    if p == id || self.state.is_ancestor(id, p) {
+                    if self.state.would_cycle(id, p) {
                         return Err(DomainError::CycleDetected(id.clone()).into());
                     }
                 }
