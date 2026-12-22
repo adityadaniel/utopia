@@ -6,12 +6,16 @@
 
 use std::ops::Range;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, MouseButton, StyledText, Window};
-use utopia_core::{BlockId, PageId};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, Div, ElementId, Entity, MouseButton, StyledText,
+    Window,
+};
+use utopia_core::{BlockId, BlockKind, PageId};
 use utopia_store::{BlockRefStatus, RefChild, RefHit, Store};
 
 use crate::rich::{self, ChipState, LinkTarget};
-use crate::theme::{Theme, CAPTION_SIZE, REFERENCE};
+use crate::theme::{Theme, CAPTION_SIZE, REFERENCE, TODO_GAP};
+use crate::todo_box::todo_box;
 
 /// How a `((uid))` chip should look in a row of `store` (FR-4.3, FR-4.7, AC-4.5).
 pub fn chip_state(store: &Store, uid: &str, row_block: &BlockId) -> ChipState {
@@ -95,6 +99,23 @@ struct Body {
     element: AnyElement,
     layout: gpui::TextLayout,
     rendered: rich::Rendered,
+}
+
+fn to_do_box(kind: BlockKind, checked: bool, id: String, th: &Theme) -> Option<AnyElement> {
+    (kind == BlockKind::Todo).then(|| {
+        let selector = id.clone();
+        todo_box(ElementId::Name(id.into()), checked, REFERENCE.line, th)
+            .debug_selector(move || selector.clone())
+            .mr(px(TODO_GAP))
+            .into_any_element()
+    })
+}
+
+fn text_look(d: Div, kind: BlockKind, checked: bool, th: &Theme) -> Div {
+    match kind {
+        BlockKind::Todo if checked => d.text_color(th.muted).line_through(),
+        _ => d,
+    }
 }
 
 fn body(text: &str, block: &BlockId, theme: &Theme, store: &Store, self_titles: &[String]) -> Body {
@@ -210,7 +231,24 @@ pub fn reference_row<H: RefRowHost + 'static>(
                 .border_l_1()
                 .border_color(th.line)
                 .child(bullet())
-                .child(child_body.element)
+                .children(to_do_box(
+                    child.kind,
+                    child.checked,
+                    format!("{prefix}-child-todo-{ix}-{i}"),
+                    &th,
+                ))
+                .child(
+                    text_look(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| format!("hit-child-text-{ix}-{i}")),
+                        child.kind,
+                        child.checked,
+                        &th,
+                    )
+                    .child(child_body.element),
+                )
                 .on_mouse_down(MouseButton::Left, move |e, window, cx| {
                     let Ok(i) = child_body.layout.index_for_position(e.position) else {
                         return;
@@ -265,14 +303,25 @@ pub fn reference_row<H: RefRowHost + 'static>(
             div()
                 .flex()
                 .child(bullet())
+                .children(to_do_box(
+                    hit.kind,
+                    hit.checked,
+                    format!("{prefix}-todo-{ix}"),
+                    &th,
+                ))
                 // A flex item's minimum width is its unwrapped text unless `min_w_0`, so
                 // the body would run wide instead of wrapping at the panel's edge.
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .debug_selector(|| format!("{prefix}-{ix}"))
-                        .child(main_body.element),
+                    text_look(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| format!("{prefix}-{ix}")),
+                        hit.kind,
+                        hit.checked,
+                        &th,
+                    )
+                    .child(main_body.element),
                 ),
         )
         .when(!row.children.is_empty(), |d| d.child(kids))

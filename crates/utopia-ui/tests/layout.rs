@@ -5213,3 +5213,6 @@ fn vim_block_cursor_stops_blinking_when_its_row_leaves_view_in_a_tall_block(
         "the block still shows its later rows, but the cursor's row is out of view"
     );
 }
+
+#[path = "layout/ref_kinds.rs"]
+mod ref_kinds;
