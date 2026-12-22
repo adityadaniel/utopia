@@ -1,5 +1,5 @@
 use gpui::{Context, Window};
-use utopia_core::{BlockId, PageId};
+use utopia_core::{BlockId, BlockKind, PageId};
 
 use super::Workspace;
 
@@ -40,10 +40,23 @@ impl crate::reference::RefRowHost for Workspace {
         &mut self,
         page: PageId,
         block: BlockId,
-        _checked: bool,
-        window: &mut Window,
+        checked: bool,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_shifted(page, None, Some(block), false, window, cx);
+        let hits = self.inspector.incoming.iter_mut();
+        hits.flat_map(|g| g.hits.iter_mut())
+            .filter(|h| h.block == block)
+            .for_each(|h| h.checked = checked);
+        self.app.update(cx, |app, cx| {
+            app.set_block_kind(&page, &block, BlockKind::Todo, checked, cx)
+        });
+        cx.notify();
+    }
+}
+
+impl Workspace {
+    pub fn open_task_count(&self) -> usize {
+        self.sidebar.open_tasks
     }
 }

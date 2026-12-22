@@ -241,9 +241,11 @@ fn ac_le_2_ticking_a_reference_to_do_writes_it_and_stays_on_the_page(cx: &mut Te
     let rent = env.seeded.rent.clone();
     assert!(!env.checked(&rent));
     let before = env.set_up_reference_context();
+    let open = env.tasks_count();
 
     let boxed = env.newest(|ix| format!("hit-todo-{ix}"));
     env.click(boxed);
+    assert_eq!(env.tasks_count(), open - 1, "the Tasks count went down");
     assert!(env.checked(&rent), "the tick wrote the source page's shard");
     assert_eq!(env.main_page(), ana, "the tick did not navigate");
     assert_eq!(
@@ -255,6 +257,7 @@ fn ac_le_2_ticking_a_reference_to_do_writes_it_and_stays_on_the_page(cx: &mut Te
     env.undo();
     assert!(!env.checked(&rent), "Cmd+Z clears the tick in one step");
     assert_eq!(env.main_page(), ana);
+    assert_eq!(env.tasks_count(), open, "the Tasks count is back");
 }
 
 #[gpui::test]
@@ -314,9 +317,42 @@ fn ac_le_2_ticking_a_scheduled_to_do_in_the_feed_keeps_the_feed(cx: &mut TestApp
     assert!(env.in_feed());
 
     env.undo();
-    assert!(!env.checked(&van), "Cmd+Z clears the child's tick in one step");
+    assert!(
+        !env.checked(&van),
+        "Cmd+Z clears the child's tick in one step"
+    );
     assert!(env.checked(&rent), "and leaves the first tick");
     env.undo();
     assert!(!env.checked(&rent), "the next Cmd+Z clears the first tick");
     assert!(env.in_feed());
+}
+
+impl Env<'_> {
+    fn tasks_count(&mut self) -> usize {
+        self.cx.run_until_parked();
+        self.ws.update(self.cx, |w, _| w.open_task_count())
+    }
+}
+
+#[gpui::test]
+fn ac_le_11_the_sidebar_checkbox_ticks_and_the_tasks_count_follows(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    env.cx.simulate_keystrokes("escape cmd-shift-\\");
+    env.cx.run_until_parked();
+    let ana = Some(env.seeded.ana.clone());
+    let rent = env.seeded.rent.clone();
+    let open = env.tasks_count();
+    let before = env.context();
+
+    let boxed = env.find(|ix| format!("ref-block-todo-{ix}"));
+    env.click(boxed);
+    assert!(env.checked(&rent), "the sidebar's box ticked the block");
+    assert_eq!(env.main_page(), ana, "the column did not change");
+    assert_eq!(env.context(), before, "the column's context stays (LE-4)");
+    assert_eq!(env.tasks_count(), open - 1, "the Tasks count went down");
+
+    env.undo();
+    assert!(!env.checked(&rent), "Cmd+Z clears it in one step");
+    assert_eq!(env.tasks_count(), open, "the Tasks count is back");
 }
