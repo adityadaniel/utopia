@@ -757,11 +757,14 @@ impl SyncEngine {
     pub fn apply(&mut self, store: &mut Store, inc: Incoming) -> Result<SyncReport> {
         store.mark_blobs_uploaded(&inc.blobs_put)?;
         let mut blobs_in = 0;
+        let mut failed = inc.failed;
         for (hash, bytes) in &inc.blobs_got {
-            // A blob that does not match its hash is dropped, never stored (§15.6).
             match store.put_synced_blob(hash, bytes) {
                 Ok(()) => blobs_in += 1,
-                Err(StoreError::Invalid(e)) => eprintln!("utopia-sync: {e}"),
+                Err(StoreError::Invalid(e)) => failed.push(Failure {
+                    page: None,
+                    kind: FailureKind::Transport(e),
+                }),
                 Err(e) => return Err(e.into()),
             }
         }
@@ -772,7 +775,7 @@ impl SyncEngine {
             pulled_pages: inc.pages.values().filter(|p| p.pull.is_some()).count(),
             blobs_up: inc.blobs_put.len(),
             blobs_down: blobs_in,
-            failed: inc.failed,
+            failed,
             ..Default::default()
         };
         // One batch on the happy path, so a round keeps the merge ordering it had before
