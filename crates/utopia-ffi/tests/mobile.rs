@@ -114,14 +114,12 @@ fn phone_and_desktop_sync_through_a_relay() {
         texts.contains(&"reply from the desk".to_string()),
         "{texts:?}"
     );
-    // Wrong E2E passphrase is a failed round, not corruption: the payloads it cannot
-    // decrypt are the other device's, so it reads as unreachable, and the outbox keeps
-    // what it queued.
+    // Wrong E2E passphrase is refused on this device before anything is pushed.
     let stranger = Graph::in_memory().unwrap();
     let e = stranger
         .sync(url.clone(), "g1".into(), None, Some("wrong".into()))
         .unwrap();
-    assert!(matches!(e, SyncOutcome::Offline { .. }), "{e:?}");
+    assert!(matches!(e, SyncOutcome::LocalError { .. }), "{e:?}");
 }
 
 async fn axum_serve(listener: tokio::net::TcpListener, app: utopia_syncd::Router) {
