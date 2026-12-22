@@ -12,8 +12,8 @@ use utopia_core::property::{query_reveals_hidden_pages, HIDDEN_PAGE_TITLES};
 use utopia_core::title::normalize_title;
 use utopia_core::{BlockId, BlockKind, PageId, PageKind};
 
-pub use crate::ref_hits::RefHit;
 use crate::ref_hits::{hit_row, kind_at, HitRow};
+pub use crate::ref_hits::{RefChild, RefChildren, RefHit};
 use crate::{Result, Store, StoreError};
 
 pub(crate) fn visible_page_sql(alias: &str) -> String {
@@ -135,14 +135,6 @@ pub struct CoReference {
 
 /// How many co-reference chips a panel offers.
 pub const CO_REFERENCE_LIMIT: usize = 6;
-
-/// A referencing block's children for an inline preview (LR-4): the ones shown and how many
-/// the block has in total, so the view can fold the rest behind its chip.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RefChildren {
-    pub shown: Vec<(BlockId, String)>,
-    pub total: usize,
-}
 
 impl LinkedRefs {
     pub fn shown(&self) -> usize {
@@ -1136,51 +1128,6 @@ impl Store {
             }),
         }
         Ok(LinkedRefs { total, groups: out })
-    }
-
-    /// The first `limit` live children of each referencing block, in outline order, and how
-    /// many live children it has in total (LR-4). Read from the `block` projection, so a
-    /// reference panel can show them without doing the work at paint time (rule 3).
-    /// `usize::MAX` means every child (the "+N more" chip was opened).
-    pub fn ref_children(
-        &self,
-        parents: &[BlockId],
-        limit: usize,
-    ) -> Result<HashMap<BlockId, RefChildren>> {
-        self.read_barrier()?;
-        let mut out = HashMap::with_capacity(parents.len());
-        let mut count = self.conn.prepare_cached(
-            "SELECT count(*) FROM block WHERE parent_id=?1 AND deleted_at IS NULL",
-        )?;
-        let mut rows = self.conn.prepare_cached(
-            "SELECT id, text FROM block WHERE parent_id=?1 AND deleted_at IS NULL
-             ORDER BY position LIMIT ?2",
-        )?;
-        // SQLite reads a negative LIMIT as "no limit".
-        let sql_limit: i64 = if limit == usize::MAX {
-            -1
-        } else {
-            limit as i64
-        };
-        for parent in parents {
-            let total: i64 = count.query_row([parent.as_str()], |r| r.get(0))?;
-            let shown: Vec<(BlockId, String)> = if limit == 0 {
-                Vec::new()
-            } else {
-                rows.query_map(rusqlite::params![parent.as_str(), sql_limit], |r| {
-                    Ok((BlockId(r.get(0)?), r.get(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            out.insert(
-                parent.clone(),
-                RefChildren {
-                    shown,
-                    total: total as usize,
-                },
-            );
-        }
-        Ok(out)
     }
 
     /// The pages the current hits co-reference, each with the number of hits that selecting

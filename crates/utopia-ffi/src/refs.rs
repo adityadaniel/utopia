@@ -3,24 +3,19 @@ use utopia_store::{RefQuery, RefSort};
 
 use crate::{kind_name, Graph, Result};
 
-/// One block that links to a page, as the phone lists it under Linked References.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct RefView {
     pub page_id: String,
     pub page_title: String,
     pub block_id: String,
     pub text: String,
-    /// `bullet`, `numbered`, `todo`, `quote`, `code` or `heading` (FR-2.13).
     pub kind: String,
-    /// The level of a heading; 0 for every other kind.
     pub heading_level: u32,
-    /// Whether a to-do is done.
     pub checked: bool,
 }
 
 #[uniffi::export]
 impl Graph {
-    /// Linked References of a page, newest source pages first.
     pub fn backlinks(&self, page_id: String) -> Result<Vec<RefView>> {
         self.with(|s| {
             let page = PageId(page_id);

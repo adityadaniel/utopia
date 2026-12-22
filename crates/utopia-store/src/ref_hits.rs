@@ -1,6 +1,3 @@
-//! The blocks that reference a page or block, as Linked References and "Referenced by" show
-//! them (§7, FR-3.1, FR-3.5), with each block's kind and done state (FR-2.13, PRD §9.2.4).
-
 use std::collections::HashMap;
 
 use rusqlite::Row;
@@ -10,7 +7,6 @@ use utopia_core::{BlockId, BlockKind, PageId};
 
 use crate::{Result, Store};
 
-/// A block's kind from its `block_type` column at `at` and its `heading_level` right after.
 pub(crate) fn kind_at(r: &Row<'_>, at: usize) -> rusqlite::Result<BlockKind> {
     Ok(BlockKind::from_parts(
         &r.get::<_, String>(at)?,
@@ -18,8 +14,6 @@ pub(crate) fn kind_at(r: &Row<'_>, at: usize) -> rusqlite::Result<BlockKind> {
     ))
 }
 
-/// One reference edge into a page or block, with what breadcrumbs, ordering and the row's
-/// look need.
 pub(crate) struct HitRow {
     block: String,
     page: String,
@@ -33,8 +27,6 @@ pub(crate) struct HitRow {
     checked: bool,
 }
 
-/// Reads the columns `src_block_id, src_page_id, anchor_start, anchor_end, text,
-/// updated_at, parent_id, position, block_type, heading_level, checked`.
 pub(crate) fn hit_row(r: &Row<'_>) -> rusqlite::Result<HitRow> {
     Ok(HitRow {
         block: r.get(0)?,
@@ -50,20 +42,15 @@ pub(crate) fn hit_row(r: &Row<'_>) -> rusqlite::Result<HitRow> {
     })
 }
 
-/// One referencing block. As JSON its kind is named the way the API names a block's kind:
-/// `"kind"` (`"todo"`, `"heading"`, …), `"heading"` (the level, or null) and `"checked"`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefHit {
     pub block: BlockId,
     pub page: PageId,
     pub text: String,
-    /// Ancestors of the referencing block, root first: `(id, plain text)`.
     pub breadcrumb: Vec<(BlockId, String)>,
-    /// Byte ranges of the matching tokens in `text` (FR-4.9).
     pub anchors: Vec<(usize, usize)>,
     pub updated_at: i64,
     pub kind: BlockKind,
-    /// The to-do's done state; false for every other kind.
     pub checked: bool,
     pub(crate) order: String,
 }
@@ -84,7 +71,68 @@ impl Serialize for RefHit {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefChild {
+    pub block: BlockId,
+    pub text: String,
+    pub kind: BlockKind,
+    pub checked: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefChildren {
+    pub shown: Vec<RefChild>,
+    pub total: usize,
+}
+
+const SQLITE_NO_LIMIT: i64 = -1;
+
 impl Store {
+    pub fn ref_children(
+        &self,
+        parents: &[BlockId],
+        limit: usize,
+    ) -> Result<HashMap<BlockId, RefChildren>> {
+        self.read_barrier()?;
+        let mut out = HashMap::with_capacity(parents.len());
+        let mut count = self.conn.prepare_cached(
+            "SELECT count(*) FROM block WHERE parent_id=?1 AND deleted_at IS NULL",
+        )?;
+        let mut rows = self.conn.prepare_cached(
+            "SELECT id, text, block_type, heading_level, checked FROM block
+             WHERE parent_id=?1 AND deleted_at IS NULL ORDER BY position LIMIT ?2",
+        )?;
+        let sql_limit: i64 = if limit == usize::MAX {
+            SQLITE_NO_LIMIT
+        } else {
+            limit as i64
+        };
+        for parent in parents {
+            let total: i64 = count.query_row([parent.as_str()], |r| r.get(0))?;
+            let shown: Vec<RefChild> = if limit == 0 {
+                Vec::new()
+            } else {
+                rows.query_map(rusqlite::params![parent.as_str(), sql_limit], |r| {
+                    Ok(RefChild {
+                        block: BlockId(r.get(0)?),
+                        text: r.get(1)?,
+                        kind: kind_at(r, 2)?,
+                        checked: r.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            out.insert(
+                parent.clone(),
+                RefChildren {
+                    shown,
+                    total: total as usize,
+                },
+            );
+        }
+        Ok(out)
+    }
+
     pub(crate) fn hits_from(&self, rows: Vec<HitRow>) -> Result<Vec<RefHit>> {
         let mut cache = HashMap::new();
         let mut by_block: Vec<RefHit> = Vec::new();

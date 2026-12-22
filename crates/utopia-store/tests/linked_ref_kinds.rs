@@ -1,6 +1,3 @@
-//! Linked References and block backlinks carry each block's kind and done state
-//! (FR-1.12, FR-2.13, PRD §9.2.4), read in the same pass as the hit.
-
 use chrono::NaiveDate;
 use utopia_core::outline;
 use utopia_core::{BlockId, BlockKind, PageId};
@@ -174,4 +171,51 @@ fn fr_2_13_a_code_block_is_never_a_referencing_block() {
 
     let refs = s.linked_references(&target, &Default::default()).unwrap();
     assert_eq!(refs.total, 0);
+}
+
+#[test]
+fn fr_2_13_reference_children_carry_kind_and_done_state() {
+    let (mut s, _d) = store();
+    let src = s.create_page("Source").unwrap();
+    let parent = write_under(&mut s, &src, None, "the plan for [[Target]]");
+    let mut expected = Vec::new();
+    for (n, (kind, checked)) in referencing_kinds()
+        .into_iter()
+        .chain([(BlockKind::Code, false), (BlockKind::Numbered, false)])
+        .enumerate()
+    {
+        let id = kinded(
+            &mut s,
+            &src,
+            Some(&parent),
+            &format!("child {n}"),
+            kind,
+            checked,
+        );
+        expected.push((id, format!("child {n}"), kind, checked));
+    }
+    s.sync_index().unwrap();
+
+    let all = s
+        .ref_children(std::slice::from_ref(&parent), usize::MAX)
+        .unwrap()
+        .remove(&parent)
+        .unwrap();
+    assert_eq!(all.total, expected.len());
+    let got: Vec<_> = all
+        .shown
+        .iter()
+        .map(|c| (c.block.clone(), c.text.clone(), c.kind, c.checked))
+        .collect();
+    assert_eq!(got, expected, "in outline order, each with its kind");
+
+    let folded = s
+        .ref_children(std::slice::from_ref(&parent), 3)
+        .unwrap()
+        .remove(&parent)
+        .unwrap();
+    assert_eq!(folded.shown.len(), 3);
+    assert_eq!(folded.shown[2].kind, BlockKind::Todo);
+    assert!(folded.shown[2].checked, "the done to-do is the third child");
+    assert!(s.doctor().unwrap().is_ok());
 }
