@@ -85,9 +85,9 @@ UTOPIA_SYNC_TOKEN and UTOPIA_SYNC_PASSPHRASE override the stored credentials wit
 being saved.
 
 exit codes: 0 synced (or the command succeeded); 1 bad arguments, an unreachable target, a
-refused credential, a wrong E2E passphrase, or a sync that left changes queued; 2 Sync is
-Off for this graph; 3 another process owns the graph (the open app or serve-api already
-syncs it).";
+refused credential, a wrong E2E passphrase, or a sync that left changes queued or
+attachments missing; 2 Sync is Off for this graph; 3 another process owns the graph (the
+open app or serve-api already syncs it).";
 
 /// Synced (or the command changed the settings).
 pub const EXIT_OK: i32 = 0;
@@ -95,12 +95,6 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_OFF: i32 = 2;
 /// Another process owns the graph and syncs it (MC-4).
 pub const EXIT_OWNED: i32 = 3;
-
-/// How many one-shot rounds to run before giving up with the outbox still full. One
-/// `SyncEngine::sync_once` already loops until a round moves nothing; this outer bound only
-/// covers an edit that keeps arriving between rounds (a store another process cannot use,
-/// because this run owns the graph).
-const MAX_ROUNDS: usize = 8;
 
 /// `utopia sync …`.
 pub fn run(args: &[String]) -> Result<i32> {
@@ -868,30 +862,25 @@ fn one_shot(options: &Options, config_dir: &Path) -> Result<i32> {
 
     let mut totals = Totals::default();
     let mut errors: Vec<String> = Vec::new();
-    for _ in 0..MAX_ROUNDS {
-        let result = engine.sync_once(&mut store, &mut transport);
-        sync_log.record(&result, &store, destination.as_deref());
+    crate::sync_rounds::drive(&mut store, |store| {
+        let result = engine.sync_once(store, &mut transport);
+        sync_log.record(&result, store, destination.as_deref());
         match result {
+            Ok(report) if report.failed.is_empty() => {
+                totals.add(&report);
+                Some(report)
+            }
             Ok(report) => {
                 totals.add(&report);
-                if !report.failed.is_empty() {
-                    errors.extend(report.failed.iter().map(failure_text));
-                    break;
-                }
-                // A round that moved attachments is not quiet even when it moved no pages:
-                // `sync_once` sends at most `BLOBS_PER_ROUND` per pass, so an attachment
-                // backlog needs more rounds before the queue is empty.
-                let moved = !report.is_quiet() || report.blobs_up > 0 || report.blobs_down > 0;
-                if !moved && store.outbox_count()? == 0 {
-                    break;
-                }
+                errors.extend(report.failed.iter().map(failure_text));
+                None
             }
             Err(error) => {
                 errors.push(error_text(&error));
-                break;
+                None
             }
         }
-    }
+    })?;
     // Flush anything still in memory before the count and the exit; nothing is left
     // half-written when the process stops.
     store.sync_index()?;
@@ -902,7 +891,7 @@ fn one_shot(options: &Options, config_dir: &Path) -> Result<i32> {
     let attachments_pending = !store.blobs_to_upload(1)?.is_empty();
     if errors.is_empty() && pending > 0 {
         errors.push(format!(
-            "{pending} change(s) are still queued after {MAX_ROUNDS} rounds."
+            "{pending} change(s) are still queued after rounds that moved nothing."
         ));
     }
     // §12.6, §2.3.7: another device's changes are held, not applied. The run is not a
@@ -916,6 +905,8 @@ fn one_shot(options: &Options, config_dir: &Path) -> Result<i32> {
             blocked.len()
         ));
     }
+    let missing = store.missing_blobs()?.len();
+    errors.extend(crate::sync_rounds::missing_attachments(missing));
     if errors.is_empty() && attachments_pending {
         errors.push(
             "Attachment(s) are still queued for upload; run `utopia sync` again to finish.".into(),
@@ -938,6 +929,7 @@ fn one_shot(options: &Options, config_dir: &Path) -> Result<i32> {
             "blobs_up": totals.blobs_up,
             "blobs_down": totals.blobs_down,
             "attachments_pending": attachments_pending,
+            "attachments_missing": missing,
             "pending": pending,
             "blocked_pages": blocked_json(&blocked),
             "errors": errors,
