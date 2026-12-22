@@ -581,9 +581,9 @@ Known limits (pick these up deliberately, don't paper over them):
   would otherwise open a second Settings window instead of raising the first.
 - The iPhone app (`docs/ios-prd.md`) has run on the iPhone 18 Pro simulator (iOS 27.2) and not on
   a device. Widgets and the Control Center/Action button control (IO-2) are not built, so a
-  capture always starts from the app's own icon. The day log's time column shows equal times for
-  seeded blocks: a block's creation time is its ULID's timestamp, so `Store::set_clock` cannot
-  fake a day for a screenshot. Android: Kotlin bindings generate; no Compose shell (the PRD
+  capture always starts from the app's own icon. A block's creation time is its ULID's
+  timestamp: a seed sets `Store::set_clock` and takes ids from `Store::new_block_id`
+  (`BlockId::at`), so `xtask seed-phone` gives each day-log entry its own time. Android: Kotlin bindings generate; no Compose shell (the PRD
   ships iOS first, §14.2, M4) and no kotlinc here to compile them.
 - PDF highlights select text the way a reader does (per-line rectangles + quoted text); Option-drag
   highlights an area instead. New highlights go under the block the PDF was opened from. PDF

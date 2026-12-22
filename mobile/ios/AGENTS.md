@@ -190,8 +190,6 @@ Read these before you write Swift:
 - The app has run on the simulator only, not on an iPhone.
 - Widgets and the Control Center and Action button control (IO-2) are not built.
 - No sync round with a real relay has run from the phone (AC-9.2 to 9.5, AC-10.2, AC-10.3).
-- The day log shows equal times for seeded blocks: a block's creation time is its ULID's
-  timestamp, so a seed cannot fake it.
 - Open review findings for the first build (Send and typing at the same time, a kill during
   Send, the first Send in two commits, link ranges after edits, and others) are listed in
   the pull request that added the app.

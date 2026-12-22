@@ -44,6 +44,11 @@ impl BlockId {
         BlockId(ulid::Ulid::new().to_string())
     }
 
+    pub fn at(ms: i64) -> Self {
+        let random = ulid::Ulid::new().random();
+        BlockId(ulid::Ulid::from_parts(ms.max(0) as u64, random).to_string())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -121,5 +126,14 @@ mod tests {
         assert!(BlockId::is_valid_ref(id.as_str()));
         assert!(!BlockId::is_valid_ref("has space"));
         assert!(!BlockId::is_valid_ref(""));
+    }
+
+    #[test]
+    fn e4_a_block_id_minted_at_a_time_carries_that_time() {
+        let at = 1_798_794_600_000;
+        let (a, b) = (BlockId::at(at), BlockId::at(at));
+        assert_eq!(a.timestamp_ms(), Some(at));
+        assert_ne!(a, b);
+        assert!(BlockId::is_valid_ref(a.as_str()));
     }
 }
