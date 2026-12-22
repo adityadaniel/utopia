@@ -1337,29 +1337,6 @@ fn ago(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// The daemon's stop flag, set by SIGTERM/SIGINT. A signal handler may only touch atomics;
-/// the loop notices it between steps and lets a round that already started finish.
-static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-extern "C" fn request_stop(_: libc::c_int) {
-    STOP.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-fn install_stop_handlers() {
-    STOP.store(false, std::sync::atomic::Ordering::SeqCst);
-    // SAFETY: `request_stop` only stores to an atomic, which is async-signal-safe.
-    unsafe {
-        libc::signal(
-            libc::SIGTERM,
-            request_stop as *const () as libc::sighandler_t,
-        );
-        libc::signal(
-            libc::SIGINT,
-            request_stop as *const () as libc::sighandler_t,
-        );
-    }
-}
-
 /// The network half of a round, running on its own thread while the main loop keeps
 /// draining the API. The result is the exchange's answer and the transport coming home.
 struct InFlight {
@@ -1443,16 +1420,6 @@ fn nearby_discovery_failure(preferences: &Preferences, error: &anyhow::Error) ->
         && error.to_string() == sync_target::NO_NEARBY_HOST
 }
 
-/// The discovery file names this process. It is removed on every exit, clean or fatal;
-/// nothing else can own the graph while the lock is held.
-struct DiscoveryGuard(PathBuf);
-
-impl Drop for DiscoveryGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// One line per finished round, on stderr and without secrets (§15.6). A refused or failed
 /// round still says what happened and what the next cadence is.
 fn log_round(round: u64, result: &Result<SyncReport, SyncError>, runner: &SyncRound) {
@@ -1504,7 +1471,7 @@ pub fn continuous(graph: &Path, config_dir: &Path, addr: &str) -> Result<i32> {
             graph.display()
         );
     }
-    install_stop_handlers();
+    crate::stop::install_handlers();
     // Another process owning the graph is a routine answer (the app or a daemon already
     // syncs it), so it gets the one-shot command's exit code instead of a generic failure.
     let owner = match owner_or_exit(graph, false)? {
@@ -1529,7 +1496,7 @@ pub fn continuous(graph: &Path, config_dir: &Path, addr: &str) -> Result<i32> {
         return Ok(EXIT_OFF);
     }
     let level = crate::api_launch::load_access(config_dir, graph).level;
-    let _discovery = DiscoveryGuard(utopia_api::discovery_file(config_dir, graph));
+    let _discovery = crate::stop::DiscoveryGuard(utopia_api::discovery_file(config_dir, graph));
     let api = crate::api_launch::serve(addr, level, config_dir, graph)?;
     eprintln!("utopia: automation API on {}", api.url());
     eprintln!("utopia: assistant access: {level:?}");
@@ -1550,7 +1517,7 @@ pub fn continuous(graph: &Path, config_dir: &Path, addr: &str) -> Result<i32> {
     let destination = target_text(&preferences);
 
     loop {
-        if !STOP.load(std::sync::atomic::Ordering::SeqCst) {
+        if !crate::stop::requested() {
             drain_api(&api, &mut store, &nudge);
         }
         if let Some(current) = runner.as_mut() {
@@ -1573,7 +1540,7 @@ pub fn continuous(graph: &Path, config_dir: &Path, addr: &str) -> Result<i32> {
                         break;
                     }
                 }
-            } else if !STOP.load(std::sync::atomic::Ordering::SeqCst) {
+            } else if !crate::stop::requested() {
                 let due = std::time::Instant::now() >= next_due;
                 let nudged =
                     !current.is_refused() && nudge.swap(false, std::sync::atomic::Ordering::SeqCst);
@@ -1589,9 +1556,7 @@ pub fn continuous(graph: &Path, config_dir: &Path, addr: &str) -> Result<i32> {
                     }
                 }
             }
-        } else if !STOP.load(std::sync::atomic::Ordering::SeqCst)
-            && std::time::Instant::now() >= next_prepare
-        {
+        } else if !crate::stop::requested() && std::time::Instant::now() >= next_prepare {
             match prepare_transport(&mut store, graph, config_dir, &env, &preferences) {
                 Ok(Prepared {
                     id,
@@ -1644,7 +1609,7 @@ pub fn continuous(graph: &Path, config_dir: &Path, addr: &str) -> Result<i32> {
                 }
             }
         }
-        if STOP.load(std::sync::atomic::Ordering::SeqCst) && inflight.is_none() {
+        if crate::stop::requested() && inflight.is_none() {
             break;
         }
         let now = std::time::Instant::now();

@@ -116,7 +116,8 @@ attachments in `attachments/`, PRD Appendix B.1, ADR 0016), `graph.json` and `gr
 `capture <text…>` appends to today's note (when another process owns the graph and runs the
 API, it sends the text to that owner instead, see below); `encrypt` / `decrypt <file>` switch encryption at rest
 (`UTOPIA_DB_PASSPHRASE`, `UTOPIA_DB_NEW_PASSPHRASE`, keychain service `utopia-db`, or a
-prompt); `serve-api <file> [addr] [--sync]` runs the automation API without a window;
+prompt); `serve-api <file> [addr] [--sync]` runs the automation API without a window until
+SIGTERM/SIGINT, then flushes the store and removes its discovery file (the app removes it on quit);
 `sync --continuous --graph <file>` (alias: `serve-api <file> --sync`) is the headless
 daemon: it owns the graph, runs the app's sync rounds on notices and after local writes, and
 serves the API until SIGTERM/SIGINT; `sync launchd-plist --graph <file>` prints a
@@ -202,7 +203,7 @@ cargo run -p xtask --release -- bench --ui      # --ui opens a real window for <
 Automation (P2): `UTOPIA_API=1` (or `=127.0.0.1:<port>`) starts the loopback HTTP API with the
 app, and so does an assistant access level `read` or `write` for the graph (address
 `127.0.0.1:0`). The owner (app or `serve-api`) writes `{url, token}` to
-`<config>/api/<graph_key>.json` (mode 0600), one file for each graph; `graph_key` is
+`<config>/api/<graph_key>.json` (mode 0600, atomically), one file for each graph; `graph_key` is
 `utopia_store::graph_key`, the SHA-256 hex of the canonical graph path (the same key names
 the sync settings file). Routes are documented in `crates/utopia-api/src/lib.rs`; `POST /v1/op`
 takes one `utopia_api::Op` as JSON (the MCP bridge, PRD §13.8) and is the only route the

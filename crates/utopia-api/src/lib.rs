@@ -80,6 +80,7 @@ use utopia_core::{outline, title::normalize_title, BlockId, BlockKind, PageId};
 use utopia_store::{resolve_page_key, RefQuery, Store, StoreError};
 
 pub mod access;
+pub mod atomic;
 mod client;
 mod url;
 pub use access::{Access, Level};
@@ -1043,25 +1044,9 @@ impl ApiServer {
     /// Write `{"url", "token"}` for scripts to discover the server, readable by the user
     /// only. The token is a per-launch secret and lives outside the graph file (§15.6).
     pub fn write_discovery(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         let body = serde_json::to_vec_pretty(&json!({ "url": self.url(), "token": self.token }))
             .map_err(std::io::Error::other)?;
-        #[cfg(unix)]
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let _ = std::fs::remove_file(path);
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)?;
-            f.write_all(&body)
-        }
-        #[cfg(not(unix))]
-        std::fs::write(path, body)
+        atomic::write(path, &body)
     }
 }
 

@@ -152,22 +152,13 @@ impl Access {
     /// Write the setting atomically: a temporary file in the same directory, flushed, then
     /// renamed over the old one, so a reader sees the old file or the new one, never a part.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        use std::io::Write;
-        let dir = path.parent().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent directory")
-        })?;
-        std::fs::create_dir_all(dir)?;
         let body = serde_json::to_vec_pretty(&File {
             version: VERSION,
             access: self.level,
             when_closed: self.when_closed,
         })
         .map_err(std::io::Error::other)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(&body)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(path).map_err(|e| e.error)?;
-        Ok(())
+        crate::atomic::write(path, &body)
     }
 }
 
