@@ -27,6 +27,29 @@ annoyances, major for time sinks, blocker for hard walls. Run `papercuts schema`
 once if you need the full contract. Attach `--cmd`, `--exit`, or `--stderr-file`
 when filing tool failures; never feed raw environment dumps.
 
+## Working as a team of agents
+
+When more than one agent works on this repository at once (subagents, parallel sessions,
+several worktrees), they coordinate through one shared SQLite board instead of messaging
+each other. It has five tables: `announce` (the lead's orders), `subtasks` (the to-do list;
+first to claim owns), `assign` (who holds what), `notes` (findings and questions) and
+`landed` (finished work with its commit and checks).
+
+```shell
+C=.agents/skills/agent-coord/scripts/coord
+$C --agent <your-name> brief     # orders, your work, what is ready, what others hold
+$C --agent <your-name> claim     # take a subtask before you edit anything
+```
+
+- The agent that splits the work is the lead: it runs `$C --agent lead init`, posts the goal
+  and rules, and adds subtasks with a `--scope` (the paths each may change).
+- A helper starts with `brief`, holds one subtask at a time, stays inside its scope, writes
+  what it learns to `notes`, and finishes with `land` after the checks pass.
+- The board lives in the Git common directory (`$C path`), so every worktree sees the same
+  one and nothing is committed.
+
+The full procedure, for the lead and for helpers: `.agents/skills/agent-coord/SKILL.md`.
+
 ## Visual system
 
 **`DESIGN.md` is the visual spec ("Quiet paper").** Read it before changing anything on
@@ -175,7 +198,10 @@ from Finder),
 `ws open-pdf` / `ws highlight <page> <x> <y> <w> <h>` (area) / `ws select <page> <x0> <y0> <x1> <y1>`
 (text selection), `target main|last` (which window the steps after it drive and capture —
 `last` is the most recently opened, which is how the Settings window is reached:
-`keys cmd-,; wait 800; target last; shot …`). Then read the PNG. Do this for any visible
+`keys cmd-,; wait 800; target last; shot …`), `settings <tab>` (opens Settings on a tab by
+name — `appearance`, `keybindings`, `shortcuts`, `sync`, `assistants`, `help` — through the
+same action as the menu, so no click depends on where the tab is drawn; follow it with
+`wait 1200; target last`). Then read the PNG. Do this for any visible
 change: it has caught bugs the geometry tests could not.
 
 UI behaviour is tested without a screen: `crates/utopia-ui/tests/workspace.rs` drives the real
@@ -541,8 +567,9 @@ Known limits (pick these up deliberately, don't paper over them):
   destination changes (a one-time cost proportional to the graph, run from Apply); "Test
   connection" on a shared folder creates its `pages/` directory; Nearby Mac hosting and mDNS
   discovery were verified by tests and by eye in the UI, not between two real Macs; the
-  shot script's clicks only land on a freshly painted frame, so scripted captures of the
-  pane take a throwaway `shot` after each click.
+  shot script's `click` now presents a fresh frame before it clicks (a click used to need a
+  throwaway `shot` first; on 2026-12-22 that failure did not reproduce, so the step is a
+  guard, not a proven fix), and `settings <tab>` reaches a Settings tab with no click.
 - The first launch after a fresh build takes ~1 s (binary page-in plus runtime Metal shader
   compilation, because the Metal toolchain is not installed); later launches draw in ~150 ms.
 - Screenshots come from the app capturing its own window (`UTOPIA_SHOT_SCRIPT`); colours and
@@ -559,9 +586,9 @@ Known limits (pick these up deliberately, don't paper over them):
   would otherwise open a second Settings window instead of raising the first.
 - The iPhone app (`docs/ios-prd.md`) has run on the iPhone 18 Pro simulator (iOS 27.2) and not on
   a device. Widgets and the Control Center/Action button control (IO-2) are not built, so a
-  capture always starts from the app's own icon. The day log's time column shows equal times for
-  seeded blocks: a block's creation time is its ULID's timestamp, so `Store::set_clock` cannot
-  fake a day for a screenshot. Android: Kotlin bindings generate; no Compose shell (the PRD
+  capture always starts from the app's own icon. A block's creation time is its ULID's
+  timestamp: a seed sets `Store::set_clock` and takes ids from `Store::new_block_id`
+  (`BlockId::at`), so `xtask seed-phone` gives each day-log entry its own time. Android: Kotlin bindings generate; no Compose shell (the PRD
   ships iOS first, §14.2, M4) and no kotlinc here to compile them.
 - PDF highlights select text the way a reader does (per-line rectangles + quoted text); Option-drag
   highlights an area instead. New highlights go under the block the PDF was opened from. PDF

@@ -105,7 +105,7 @@ impl Tab {
     }
 
     /// How a debug selector names the tab.
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Tab::Appearance => "appearance",
             Tab::Keybindings => "keybindings",
@@ -116,7 +116,7 @@ impl Tab {
         }
     }
 
-    fn all() -> &'static [Tab] {
+    pub fn all() -> &'static [Tab] {
         &[
             Tab::Appearance,
             Tab::Keybindings,

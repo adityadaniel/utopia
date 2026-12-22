@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::NaiveDate;
 use gpui::{div, prelude::*, px, Context, SharedString, Window};
 use utopia_core::{BlockId, BlockKind, PageId, PageKind};
-use utopia_store::{LinkedRefs, Mention, PageRow, RefHit, RefSort};
+use utopia_store::{LinkedRefs, Mention, PageRow, RefChild, RefHit, RefSort};
 
 use super::journal::JOURNAL_BATCH;
 use super::properties::PropertyBlock;
@@ -51,7 +51,7 @@ pub(super) enum Item {
     },
     Hit {
         hit: RefHit,
-        children: Vec<(BlockId, String)>,
+        children: Vec<RefChild>,
         hidden: usize,
         day_title: Option<SharedString>,
     },

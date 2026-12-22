@@ -132,6 +132,25 @@ fn write_then_read_over_http() {
 }
 
 #[test]
+fn fr_2_13_backlinks_name_each_hit_kind_and_done_state() {
+    let r = start();
+    r.server.set_level(utopia_api::Level::Write);
+    let b = ok(req(&r, "POST", "/v1/pages/Plans/blocks")
+        .send_string_json(json!({"text": "call [[Dana]]", "create": true})));
+    let id = b["id"].as_str().unwrap().to_string();
+    ok(op(
+        &r,
+        json!({"op": "update_block", "id": id, "text": "call [[Dana]]", "kind": "todo", "checked": true}),
+    ));
+    let back = ok(req(&r, "GET", "/v1/pages/Dana/backlinks").call());
+    let hit = &back["groups"][0]["hits"][0];
+    assert_eq!(hit["block"], id.as_str());
+    assert_eq!(hit["kind"], "todo");
+    assert!(hit["heading"].is_null());
+    assert_eq!(hit["checked"], true);
+}
+
+#[test]
 fn errors_are_json_with_status() {
     let r = start();
     assert_eq!(status(req(&r, "GET", "/v1/pages/Nowhere").call()), 404);

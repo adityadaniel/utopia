@@ -10,13 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::NaiveDate;
 use utopia_core::{outline, BlockId, PageId};
-use utopia_store::{RefQuery, Store, StoreError};
+use utopia_store::{Store, StoreError};
 use utopia_sync::{StoreDone, StoreStep, SyncEngine, SyncError, SyncReport, SyncStatus, Transport};
 
 uniffi::setup_scaffolding!();
 
 mod children;
+mod refs;
 mod verified;
+pub use refs::RefView;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
@@ -425,14 +427,6 @@ pub struct SearchHit {
 pub struct SearchResults {
     pub pages: Vec<PageRef>,
     pub blocks: Vec<SearchHit>,
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct RefView {
-    pub page_id: String,
-    pub page_title: String,
-    pub block_id: String,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
@@ -1493,35 +1487,6 @@ impl Graph {
             s.commit_block(&row.page_id, &block)?;
             s.flush()?;
             Ok(())
-        })
-    }
-
-    /// Linked References of a page, newest source pages first.
-    pub fn backlinks(&self, page_id: String) -> Result<Vec<RefView>> {
-        self.with(|s| {
-            let page = PageId(page_id);
-            let refs = s.linked_references(
-                &page,
-                &RefQuery {
-                    sort: utopia_store::RefSort::Recency,
-                    ..Default::default()
-                },
-            )?;
-            Ok(refs
-                .groups
-                .into_iter()
-                .flat_map(|g| {
-                    let title = g.page.title.clone();
-                    let pid = g.page.id.as_str().to_string();
-                    g.hits.into_iter().map(move |h| RefView {
-                        page_id: pid.clone(),
-                        page_title: title.clone(),
-                        block_id: h.block.as_str().to_string(),
-                        // A row the phone draws is readable text, never raw markup (§4.4).
-                        text: utopia_core::inline::plain_text(&h.text),
-                    })
-                })
-                .collect())
         })
     }
 

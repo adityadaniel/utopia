@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, MouseButton, StyledText, Window};
 use utopia_core::{BlockId, PageId};
-use utopia_store::{BlockRefStatus, RefHit, Store};
+use utopia_store::{BlockRefStatus, RefChild, RefHit, Store};
 
 use crate::rich::{self, ChipState, LinkTarget};
 use crate::theme::{Theme, CAPTION_SIZE, REFERENCE};
@@ -29,7 +29,7 @@ pub fn chip_state(store: &Store, uid: &str, row_block: &BlockId) -> ChipState {
 pub struct RefRow<'a> {
     pub hit: &'a RefHit,
     /// The first children of the referencing block and how many more there are (LR-4).
-    pub children: &'a [(BlockId, String)],
+    pub children: &'a [RefChild],
     pub hidden: usize,
 }
 
@@ -198,8 +198,8 @@ pub fn reference_row<H: RefRowHost + 'static>(
     // own shaped text, so it gets its own hit-testing: a link inside it is followed, and a
     // click on anything else falls through to the row, which opens the referencing block.
     let mut kids = div().flex().flex_col();
-    for (i, (child, child_text)) in row.children.iter().enumerate() {
-        let child_body = body(child_text, child, &th, store, self_titles);
+    for (i, child) in row.children.iter().enumerate() {
+        let child_body = body(&child.text, &child.block, &th, store, self_titles);
         let child_host = host.clone();
         kids = kids.child(
             div()
