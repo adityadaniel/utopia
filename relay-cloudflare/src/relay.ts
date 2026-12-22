@@ -57,17 +57,26 @@ export function acceptedTokens(env: Env): string[] {
  * Whether the request may proceed: its bearer token is one of `RELAY_TOKENS`, or there are
  * no tokens and `ALLOW_ANONYMOUS=1`.
  *
- * The token stops here. `utopia_syncd::Ctx::auth` returns it as the caller's identity and
- * the Rust relay stores it in `graph.owner_id`; nothing ever reads that column, so this relay
+ * The token stops here. `utopia_syncd::Ctx::auth` returns its digest as the identity, and
+ * the Rust relay stores that in `graph.owner_id`; nothing reads that column, so this relay
  * neither forwards the token to a Durable Object (an internal URL or header ends up in
  * request traces) nor stores it.
  */
-export function authorize(env: Env, headers: Headers): boolean {
+export async function authorize(env: Env, headers: Headers): Promise<boolean> {
   const tokens = acceptedTokens(env);
   if (tokens.length === 0) return env.ALLOW_ANONYMOUS === "1";
   const bearer = /^Bearer (.+)$/.exec(headers.get("authorization") ?? "");
   if (bearer === null) return false;
-  return tokens.includes(bearer[1] ?? "");
+  const presented = await sha256(bearer[1] ?? "");
+  let matched = false;
+  for (const token of tokens) {
+    if (crypto.subtle.timingSafeEqual(presented, await sha256(token))) matched = true;
+  }
+  return matched;
+}
+
+function sha256(text: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 }
 
 /** 1–128 characters of `[A-Za-z0-9_-]`: safe in a URL and in an R2 key. */
@@ -355,7 +364,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   }
   if (route.kind === "healthz") return text(200, "ok");
 
-  if (!authorize(env, request.headers)) return text(401, "unauthorized");
+  if (!(await authorize(env, request.headers))) return text(401, "unauthorized");
   if (!validId(route.gid)) return text(400, invalid("id", route.gid));
 
   const stub = env.GRAPH.get(env.GRAPH.idFromName(route.gid));

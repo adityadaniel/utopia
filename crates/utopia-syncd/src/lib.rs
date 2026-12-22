@@ -20,6 +20,7 @@ use axum::Json;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use utopia_proto::{
     Manifest, ManifestPage, PullResponse, PushRequest, PushResponse, SnapshotRequest, UpdateOut,
     PROTOCOL_VERSION,
@@ -475,7 +476,7 @@ impl Ctx {
 }
 
 impl Ctx {
-    /// Returns the caller identity (the token) or 401.
+    /// Returns the caller identity (a digest of the token) or 401.
     fn auth(&self, headers: &HeaderMap) -> ApiResult<String> {
         if self.cfg.tokens.is_empty() {
             return Ok("anonymous".into());
@@ -485,12 +486,33 @@ impl Ctx {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or(ApiError::Unauthorized)?;
-        if self.cfg.tokens.iter().any(|t| t == token) {
-            Ok(token.to_string())
+        if tokens_match(&self.cfg.tokens, token) {
+            Ok(token_identity(token))
         } else {
             Err(ApiError::Unauthorized)
         }
     }
+}
+
+pub fn token_identity(token: &str) -> String {
+    let hex: String = Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
+
+fn tokens_match(accepted: &[String], presented: &str) -> bool {
+    let presented = Sha256::digest(presented.as_bytes());
+    let mut differs = 1u8;
+    for token in accepted {
+        let diff = Sha256::digest(token.as_bytes())
+            .iter()
+            .zip(presented.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b));
+        differs &= u8::from(std::hint::black_box(diff) != 0);
+    }
+    differs == 0
 }
 
 fn valid_id(s: &str) -> ApiResult<()> {
@@ -715,6 +737,19 @@ mod tests {
             inflate(&frame(&body), 4096),
             Err(ApiError::PayloadTooLarge)
         ));
+    }
+
+    #[test]
+    fn p0_5a_a_token_matches_only_itself() {
+        let accepted = vec!["alpha".to_string(), "beta".to_string()];
+        assert!(tokens_match(&accepted, "alpha"));
+        assert!(tokens_match(&accepted, "beta"));
+        for wrong in ["", "alph", "alphaa", "gamma", "beta "] {
+            assert!(!tokens_match(&accepted, wrong), "{wrong:?}");
+        }
+        assert!(!tokens_match(&[], "alpha"));
+        assert_eq!(token_identity("alpha"), token_identity("alpha"));
+        assert!(!token_identity("alpha").contains("alpha"));
     }
 
     #[test]

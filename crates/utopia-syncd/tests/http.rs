@@ -172,3 +172,47 @@ fn lan_relay_serves_and_is_discoverable() {
         None => eprintln!("mDNS discovery unavailable in this environment"),
     }
 }
+
+#[test]
+fn p0_5a_the_relay_database_holds_no_token() {
+    let token = "token-8d0c4a7e-never-stored";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("relay.db");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let db = std::sync::Arc::new(Db::open(&path).unwrap());
+    let app = router(
+        db.clone(),
+        Config {
+            tokens: vec![token.into()],
+            ..Config::default()
+        },
+    );
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut a = Store::open_in_memory().unwrap();
+    let transport = HttpTransport::new(&base, "graph-1", Some(token.into())).unwrap();
+    let mut ca = SyncClient::new(transport, &a).unwrap();
+    let page = a.create_page("Owned").unwrap();
+    write(&mut a, &page, "a line");
+    let blob = a.add_blob("a.txt", b"bytes").unwrap();
+    write(&mut a, &page, &format!("[a.txt](blob:{})", blob.hash));
+    ca.sync_once(&mut a).unwrap();
+    assert_eq!(SyncClient::<HttpTransport>::queued(&mut a).unwrap(), 0);
+    drop(rt);
+    drop(db);
+    let holding: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            std::fs::read(e.path())
+                .unwrap()
+                .windows(token.len())
+                .any(|w| w == token.as_bytes())
+        })
+        .map(|e| e.file_name())
+        .collect();
+    assert!(holding.is_empty(), "the token is stored in {holding:?}");
+}

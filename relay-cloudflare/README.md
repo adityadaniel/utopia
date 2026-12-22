@@ -109,12 +109,14 @@ is stopped with a 413 as soon as it passes it.
 6. **No hash check on blobs**, matching the Rust relay: blobs may be ciphertext and the
    client verifies after decrypting (`tampered_blob_is_rejected`). Storing bytes under a
    hash they do not match is allowed and tested.
-7. **The token is neither forwarded nor stored.** `utopia-syncd` takes the caller's token
-   as its identity and writes it, in plain text, to `graph.owner_id` on a graph's first push
-   or upload; nothing reads that column. Here the token authenticates the request in the
-   Worker and goes no further: it is not in the URL or headers of the request to the Durable
-   Object (those reach request traces) and the `graph` table has no `owner_id`
-   (`test/token.test.ts`). The Rust relay is unchanged. As there, `client_id` is the part of
+7. **The token is neither forwarded nor stored.** `utopia-syncd` takes a SHA-256 digest of
+   the caller's token (`sha256:<hex>`) as its identity and writes it to `graph.owner_id` on a
+   graph's first push or upload; nothing reads that column, and a database from before the
+   digest has its plaintext values replaced when it opens (audit P0-5a). Here the token
+   authenticates the request in the Worker and goes no further: it is not in the URL or
+   headers of the request to the Durable Object (those reach request traces) and the `graph`
+   table has no `owner_id` (`test/token.test.ts`). Both relays compare a presented token with
+   every accepted one in constant time. As there, `client_id` is the part of
    the change id before `:`, and tokens are per relay, not per graph: any accepted token can
    read and write any graph, exactly as with `UTOPIA_SYNCD_TOKENS`.
 8. **Attachment uploads stream.** A Worker isolate has 128 MB of memory, and a 64 MiB

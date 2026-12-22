@@ -43,8 +43,8 @@ export const DEFAULT_QUOTA_BYTES = 1 << 30;
 export const BLOB_SIZE_HEADER = "x-utopia-blob-size";
 
 const SCHEMA = [
-  // The Rust relay's `graph` table also has `owner_id`, the caller's bearer token in plain
-  // text, which nothing reads. This relay never receives the token, so it has no such
+  // The Rust relay's `graph` table also has `owner_id`, a digest of the caller's bearer
+  // token, which nothing reads. This relay never receives the token, so it has no such
   // column (relay-cloudflare/README.md, "Differences").
   `CREATE TABLE IF NOT EXISTS graph (
      id INTEGER PRIMARY KEY CHECK (id = 1),

@@ -55,25 +55,53 @@ fn change_ids_are_global(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(sql.contains("change_id TEXT NOT NULL UNIQUE"))
 }
 
-pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(SCHEMA)?;
-    if user_version(conn)? < 1 {
-        conn.execute_batch("BEGIN IMMEDIATE")?;
-        let step = (|| {
-            if change_ids_are_global(conn)? {
-                conn.execute_batch(GRAPH_SCOPED_CHANGE_IDS)?;
-            }
-            conn.execute_batch("PRAGMA user_version = 1")
-        })();
-        match step {
-            Ok(()) => conn.execute_batch("COMMIT")?,
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                return Err(e);
-            }
-        }
+fn hash_plaintext_owners(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA secure_delete = ON")?;
+    let owners = conn
+        .prepare(
+            "SELECT id, owner_id FROM graph WHERE owner_id IS NOT NULL
+             AND owner_id <> 'anonymous' AND owner_id NOT LIKE 'sha256:%'",
+        )?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, owner) in owners {
+        conn.execute(
+            "UPDATE graph SET owner_id=?1 WHERE id=?2",
+            rusqlite::params![crate::token_identity(&owner), id],
+        )?;
     }
     Ok(())
+}
+
+fn step(
+    conn: &Connection,
+    version: i64,
+    change: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
+    if user_version(conn)? >= version {
+        return Ok(());
+    }
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let done =
+        change(conn).and_then(|()| conn.execute_batch(&format!("PRAGMA user_version = {version}")));
+    match done {
+        Ok(()) => conn.execute_batch("COMMIT"),
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
+pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    step(conn, 1, |conn| {
+        if change_ids_are_global(conn)? {
+            conn.execute_batch(GRAPH_SCOPED_CHANGE_IDS)?;
+        }
+        Ok(())
+    })?;
+    step(conn, 2, hash_plaintext_owners)
 }
 
 #[cfg(test)]
@@ -128,6 +156,52 @@ INSERT INTO relay_meta(key, value) VALUES ('instance', 'old-instance');
         (r.accepted, r.duplicate)
     }
 
+    fn file_holds(dir: &std::path::Path, needle: &[u8]) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                std::fs::read(e.path())
+                    .unwrap()
+                    .windows(needle.len())
+                    .any(|w| w == needle)
+            })
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn p0_5a_an_old_plaintext_owner_becomes_a_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay.db");
+        let token = "plain-token-6b1f0e";
+        {
+            let old = rusqlite::Connection::open(&path).unwrap();
+            old.execute_batch(SCHEMA_BEFORE_VERSIONS).unwrap();
+            old.execute(
+                "INSERT INTO graph VALUES ('graph-a', 1, ?1), ('graph-b', 1, 'anonymous')",
+                params![token],
+            )
+            .unwrap();
+        }
+        assert_eq!(file_holds(dir.path(), token.as_bytes()), vec!["relay.db"]);
+        drop(Db::open(&path).unwrap());
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let owners: Vec<String> = conn
+            .prepare("SELECT owner_id FROM graph ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            owners,
+            vec![crate::token_identity(token), "anonymous".to_string()]
+        );
+        drop(conn);
+        assert!(file_holds(dir.path(), token.as_bytes()).is_empty());
+    }
+
     #[test]
     fn p0_3_a_relay_database_from_before_versions_keeps_its_rows_and_scopes_change_ids() {
         let dir = tempfile::tempdir().unwrap();
@@ -158,6 +232,6 @@ INSERT INTO relay_meta(key, value) VALUES ('instance', 'old-instance');
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
     }
 }
