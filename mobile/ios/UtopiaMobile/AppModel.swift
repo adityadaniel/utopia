@@ -153,20 +153,30 @@ final class AppModel {
     func connect(relayURL: String, graphID: String, token: String, passphrase: String, databasePassphrase: String?) async {
         settings = SyncSettings(relayURL: relayURL.trimmingCharacters(in: .whitespaces), graphID: graphID.trimmingCharacters(in: .whitespaces))
         settings.save()
-        Keychain.set(Keychain.relayToken, token)
-        Keychain.set(Keychain.e2ePassphrase, passphrase)
-        if let databasePassphrase, !databasePassphrase.isEmpty {
-            Keychain.set(Keychain.databasePassphrase, databasePassphrase)
+        do {
+            try Keychain.set(Keychain.relayToken, token)
+            try Keychain.set(Keychain.e2ePassphrase, passphrase)
+            if let databasePassphrase, !databasePassphrase.isEmpty {
+                try Keychain.set(Keychain.databasePassphrase, databasePassphrase)
+            }
+        } catch {
+            errorMessage = Self.describe(error)
+            return
         }
         await startNewGraph()
     }
 
     func unlock(passphrase: String) async {
         do {
-            Keychain.set(Keychain.databasePassphrase, passphrase)
             try await openGraph(passphrase: passphrase)
         } catch {
             errorMessage = "That passphrase does not open this graph."
+            return
+        }
+        do {
+            try Keychain.set(Keychain.databasePassphrase, passphrase)
+        } catch {
+            errorMessage = Self.describe(error)
         }
     }
 
@@ -696,14 +706,21 @@ final class AppModel {
         await refreshRecents()
     }
 
-    func setSync(relayURL: String, graphID: String, token: String, passphrase: String) {
+    @discardableResult
+    func setSync(relayURL: String, graphID: String, token: String, passphrase: String) -> Bool {
         settings = SyncSettings(
             relayURL: relayURL.trimmingCharacters(in: .whitespaces),
             graphID: graphID.trimmingCharacters(in: .whitespaces)
         )
         settings.save()
-        Keychain.set(Keychain.relayToken, token)
-        Keychain.set(Keychain.e2ePassphrase, passphrase)
+        do {
+            try Keychain.set(Keychain.relayToken, token)
+            try Keychain.set(Keychain.e2ePassphrase, passphrase)
+            return true
+        } catch {
+            errorMessage = Self.describe(error)
+            return false
+        }
     }
 
     // MARK: - Parts for the draft

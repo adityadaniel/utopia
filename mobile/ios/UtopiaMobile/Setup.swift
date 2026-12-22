@@ -197,8 +197,9 @@ struct SyncSettingsScreen: View {
                 }
                 Section {
                     Button(model.syncState.text) {
-                        model.setSync(relayURL: relayURL, graphID: graphID, token: token, passphrase: passphrase)
-                        Task { await model.syncNow() }
+                        if model.setSync(relayURL: relayURL, graphID: graphID, token: token, passphrase: passphrase) {
+                            Task { await model.syncNow() }
+                        }
                     }
                     .disabled(relayURL.isEmpty || graphID.isEmpty)
                 }
@@ -213,8 +214,9 @@ struct SyncSettingsScreen: View {
                     Button(role: .confirm) {
                         // Whatever is in the fields is what is kept, including an empty relay
                         // turned off on purpose. Saved settings sync at once (AC-10.2).
-                        model.setSync(relayURL: relayURL, graphID: graphID, token: token, passphrase: passphrase)
-                        Task { await model.syncNow() }
+                        if model.setSync(relayURL: relayURL, graphID: graphID, token: token, passphrase: passphrase) {
+                            Task { await model.syncNow() }
+                        }
                         dismiss()
                     }
                 }

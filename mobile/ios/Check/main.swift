@@ -342,4 +342,87 @@ work.enqueue(for: workLine) {
 }
 await work.waitForAll()
 check(order == ["absorbed", "chip"], "Send awaits a delayed per-line conversion in order (AC-4.14)")
+final class FakeKeychain: SecretItems {
+    var stored: [String: [String: Any]] = [:]
+    var calls: [String] = []
+    var failAdd: OSStatus?
+    var failUpdate: OSStatus?
+    var failDelete: OSStatus?
+
+    private func service(_ query: [String: Any]) -> String {
+        query[kSecAttrService as String] as! String
+    }
+
+    func copy(_ query: [String: Any]) -> (OSStatus, Data?) {
+        guard let item = stored[service(query)] else { return (errSecItemNotFound, nil) }
+        return (errSecSuccess, item[kSecValueData as String] as? Data)
+    }
+
+    func add(_ attributes: [String: Any]) -> OSStatus {
+        calls.append("add")
+        if let failAdd { return failAdd }
+        stored[service(attributes)] = attributes
+        return errSecSuccess
+    }
+
+    func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus {
+        calls.append("update")
+        if let failUpdate { return failUpdate }
+        guard var item = stored[service(query)] else { return errSecItemNotFound }
+        item.merge(changes) { _, new in new }
+        stored[service(query)] = item
+        return errSecSuccess
+    }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+        calls.append("delete")
+        if let failDelete { return failDelete }
+        return stored.removeValue(forKey: service(query)) == nil ? errSecItemNotFound : errSecSuccess
+    }
+}
+
+func keychainError(_ body: () throws -> Void) -> OSStatus? {
+    do {
+        try body()
+        return nil
+    } catch let error as KeychainError {
+        return error.status
+    } catch {
+        return -1
+    }
+}
+
+let keys = FakeKeychain()
+check(keychainError { try Keychain.set("token", "first", in: keys) } == nil, "a first secret is saved (P0-6)")
+check(Keychain.get("token", in: keys) == "first", "the saved secret reads back")
+check(
+    keys.stored["token"]?[kSecAttrAccessible as String] as? String
+        == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String,
+    "a secret says when it may be read and that it stays on this phone (P0-6)"
+)
+keys.calls = []
+check(keychainError { try Keychain.set("token", "second", in: keys) } == nil, "a changed secret is saved")
+check(keys.calls == ["update"], "a changed secret is updated in place, never deleted first (P0-6)")
+check(Keychain.get("token", in: keys) == "second", "the changed secret reads back")
+keys.failUpdate = errSecInteractionNotAllowed
+check(
+    keychainError { try Keychain.set("token", "third", in: keys) } == errSecInteractionNotAllowed,
+    "a save the Keychain refuses reaches the caller (P0-6)"
+)
+check(Keychain.get("token", in: keys) == "second", "a refused save keeps the secret that was there (P0-6)")
+keys.failUpdate = nil
+keys.failAdd = errSecDuplicateItem
+check(
+    keychainError { try Keychain.set("passphrase", "new", in: keys) } == errSecDuplicateItem,
+    "a first save the Keychain refuses reaches the caller (P0-6)"
+)
+keys.failAdd = nil
+check(keychainError { try Keychain.set("token", "", in: keys) } == nil, "a blank secret clears the saved one")
+check(Keychain.get("token", in: keys) == nil, "a cleared secret is gone")
+check(keychainError { try Keychain.set("token", nil, in: keys) } == nil, "clearing a secret that is not there is not an error")
+keys.failDelete = errSecInteractionNotAllowed
+check(
+    keychainError { try Keychain.set("missing", nil, in: keys) } == errSecInteractionNotAllowed,
+    "a clear the Keychain refuses reaches the caller"
+)
 print("all checks passed")
