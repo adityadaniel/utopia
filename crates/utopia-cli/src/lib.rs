@@ -2,6 +2,7 @@ pub mod api_launch;
 pub mod cli;
 pub mod mcp;
 pub mod paths;
+mod secret;
 pub mod sync_cli;
 pub mod sync_target;
 

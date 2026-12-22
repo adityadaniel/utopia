@@ -20,7 +20,8 @@ change, and write its id in tests and comments. A change to §4 goes through the
 | `UtopiaMobile/Composer.swift` | The compose area under the navigation stack, and the compose box in full screen (§4.12). |
 | `UtopiaMobile/BlockScreen.swift` | An opened block (§4.10), and the outline row that page and block screens share. |
 | `UtopiaMobile/QuickFind.swift` | The pull to Quick Find, its card, and the Find rows that the card and the Find sheet share (§4.11). |
-| `UtopiaMobile/Storage.swift` | Paths, relay settings (`UserDefaults`) and secrets (Keychain). |
+| `UtopiaMobile/Storage.swift` | Paths and relay settings (`UserDefaults`). |
+| `UtopiaMobile/Keychain.swift` | The secrets (Keychain), changed in place: a failed save keeps the old value and throws. `Check/main.swift` tests it through the `SecretItems` seam. |
 | `UtopiaMobile/SettingsScreen.swift` | Settings, from the gear in the Today bar: the App Icon picker (`AppIconChoice`). |
 | `UtopiaMobile/Assets.xcassets` | The asset catalog: the app icon `AppIcon`, the alternate icons `AppIcon-Moon`, `AppIcon-U` and `AppIcon-UReflected`, and a 256 px `AppIconPreview-*` picture of each for Settings. |
 | `Check/main.swift` | A Swift program that runs the bindings against the real core on macOS. |

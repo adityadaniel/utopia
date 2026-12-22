@@ -10,12 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::NaiveDate;
 use utopia_core::{outline, BlockId, PageId};
-use utopia_store::{RefQuery, Store, StoreError};
+use utopia_store::{Store, StoreError};
 use utopia_sync::{StoreDone, StoreStep, SyncEngine, SyncError, SyncReport, SyncStatus, Transport};
 
 uniffi::setup_scaffolding!();
 
 mod children;
+mod refs;
+mod verified;
+pub use refs::RefView;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
@@ -426,14 +429,6 @@ pub struct SearchResults {
     pub blocks: Vec<SearchHit>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct RefView {
-    pub page_id: String,
-    pub page_title: String,
-    pub block_id: String,
-    pub text: String,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
 pub struct SyncSummary {
     pub pushed: u32,
@@ -551,12 +546,21 @@ impl Graph {
     /// The round itself, over whatever transport is in force: the HTTP relay for the shell,
     /// an in-memory one for tests. The store lock is taken for `prepare` and `apply` only;
     /// the exchange runs outside it (issue 1).
-    fn sync_via(&self, mut transport: Box<dyn Transport>) -> Result<SyncOutcome> {
+    #[cfg(test)]
+    fn sync_via(&self, transport: Box<dyn Transport>) -> Result<SyncOutcome> {
         // One round at a time: a second call while this one is on the wire does nothing
         // rather than queueing a whole round behind it (issue 2).
-        let Some(mut engine) = self.take_engine()? else {
+        let Some(engine) = self.take_engine()? else {
             return Ok(SyncOutcome::Busy);
         };
+        self.round(engine, transport)
+    }
+
+    fn round(
+        &self,
+        mut engine: SyncEngine,
+        mut transport: Box<dyn Transport>,
+    ) -> Result<SyncOutcome> {
         let result = utopia_sync::sync_round(&mut engine, transport.as_mut(), |engine, step| {
             let mut store = self.guard()?;
             match step {
@@ -1486,35 +1490,6 @@ impl Graph {
         })
     }
 
-    /// Linked References of a page, newest source pages first.
-    pub fn backlinks(&self, page_id: String) -> Result<Vec<RefView>> {
-        self.with(|s| {
-            let page = PageId(page_id);
-            let refs = s.linked_references(
-                &page,
-                &RefQuery {
-                    sort: utopia_store::RefSort::Recency,
-                    ..Default::default()
-                },
-            )?;
-            Ok(refs
-                .groups
-                .into_iter()
-                .flat_map(|g| {
-                    let title = g.page.title.clone();
-                    let pid = g.page.id.as_str().to_string();
-                    g.hits.into_iter().map(move |h| RefView {
-                        page_id: pid.clone(),
-                        page_title: title.clone(),
-                        block_id: h.block.as_str().to_string(),
-                        // A row the phone draws is readable text, never raw markup (§4.4).
-                        text: utopia_core::inline::plain_text(&h.text),
-                    })
-                })
-                .collect())
-        })
-    }
-
     /// Page titles for `[[` autocomplete.
     pub fn search_titles(&self, query: String, limit: u32) -> Result<Vec<String>> {
         self.with(|s| {
@@ -1538,8 +1513,26 @@ impl Graph {
         token: Option<String>,
         e2e_passphrase: Option<String>,
     ) -> Result<SyncOutcome> {
-        let transport = relay_transport(&relay_url, &graph_id, token, e2e_passphrase)?;
-        self.sync_via(transport)
+        let Some(engine) = self.take_engine()? else {
+            return Ok(SyncOutcome::Busy);
+        };
+        let target = verified::RelayTarget {
+            url: relay_url,
+            graph_id,
+            token,
+            passphrase: e2e_passphrase,
+        };
+        match target.verify(self) {
+            Ok(verified::Verified::Ready(transport)) => self.round(engine, transport),
+            Ok(verified::Verified::Refused(outcome)) => {
+                self.put_engine(engine)?;
+                Ok(outcome)
+            }
+            Err(error) => {
+                self.put_engine(engine)?;
+                Err(error)
+            }
+        }
     }
 }
 

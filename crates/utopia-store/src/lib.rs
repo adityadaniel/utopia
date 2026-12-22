@@ -24,6 +24,7 @@ mod pagegraph;
 mod pages;
 mod project;
 mod query;
+mod ref_hits;
 mod schema;
 mod sync_destination;
 pub use sync_destination::Destination;
