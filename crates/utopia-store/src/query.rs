@@ -12,6 +12,8 @@ use utopia_core::property::{query_reveals_hidden_pages, HIDDEN_PAGE_TITLES};
 use utopia_core::title::normalize_title;
 use utopia_core::{BlockId, BlockKind, PageId, PageKind};
 
+use crate::ref_hits::{hit_row, kind_at, HitRow};
+pub use crate::ref_hits::{RefChild, RefChildren, RefHit};
 use crate::{Result, Store, StoreError};
 
 pub(crate) fn visible_page_sql(alias: &str) -> String {
@@ -44,30 +46,6 @@ impl PageRow {
     }
 }
 
-/// One reference edge into a page or block, with what breadcrumbs and ordering need.
-struct HitRow {
-    block: String,
-    page: String,
-    a0: i64,
-    a1: i64,
-    text: String,
-    updated_at: i64,
-    parent: Option<String>,
-    position: String,
-}
-
-fn hit_row(r: &Row<'_>) -> rusqlite::Result<HitRow> {
-    Ok(HitRow {
-        block: r.get(0)?,
-        page: r.get(1)?,
-        a0: r.get(2)?,
-        a1: r.get(3)?,
-        text: r.get(4)?,
-        updated_at: r.get(5)?,
-        parent: r.get(6)?,
-        position: r.get(7)?,
-    })
-}
 /// `(src_block, dst_kind, dst_page, dst_block, dst_title_key)`.
 type OutRow = (
     String,
@@ -134,20 +112,6 @@ pub struct RefQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RefHit {
-    pub block: BlockId,
-    pub page: PageId,
-    pub text: String,
-    /// Ancestors of the referencing block, root first: `(id, plain text)`.
-    pub breadcrumb: Vec<(BlockId, String)>,
-    /// Byte ranges of the matching tokens in `text` (FR-4.9).
-    pub anchors: Vec<(usize, usize)>,
-    pub updated_at: i64,
-    #[serde(skip)]
-    order: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RefGroup {
     pub page: PageRow,
     pub hits: Vec<RefHit>,
@@ -171,14 +135,6 @@ pub struct CoReference {
 
 /// How many co-reference chips a panel offers.
 pub const CO_REFERENCE_LIMIT: usize = 6;
-
-/// A referencing block's children for an inline preview (LR-4): the ones shown and how many
-/// the block has in total, so the view can fold the rest behind its chip.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RefChildren {
-    pub shown: Vec<(BlockId, String)>,
-    pub total: usize,
-}
 
 impl LinkedRefs {
     pub fn shown(&self) -> usize {
@@ -592,10 +548,7 @@ impl Store {
                         parent_id: r.get::<_, Option<String>>(2)?.map(BlockId),
                         depth: r.get(3)?,
                         text: r.get(4)?,
-                        kind: BlockKind::from_parts(
-                            &r.get::<_, String>(5)?,
-                            r.get::<_, Option<i64>>(6)?.map(|l| l as u8),
-                        ),
+                        kind: kind_at(r, 5)?,
                         checked: r.get(7)?,
                         updated_at: r.get(8)?,
                         deleted_at: r.get(9)?,
@@ -987,10 +940,7 @@ impl Store {
             Ok(PreviewChild {
                 block: BlockId(r.get(0)?),
                 text: r.get(1)?,
-                kind: BlockKind::from_parts(
-                    &r.get::<_, String>(2)?,
-                    r.get::<_, Option<i64>>(3)?.map(|l| l as u8),
-                ),
+                kind: kind_at(r, 2)?,
                 checked: r.get(4)?,
             })
         };
@@ -1056,7 +1006,7 @@ impl Store {
     }
 
     /// Ancestors of `parent` (inclusive) as `(id, text, position)`, root first.
-    fn ancestry(
+    pub(crate) fn ancestry(
         &self,
         cache: &mut HashMap<String, Vec<(String, String, String)>>,
         parent: &str,
@@ -1079,50 +1029,13 @@ impl Store {
         Ok(rows)
     }
 
-    fn hits_from(&self, rows: Vec<HitRow>) -> Result<Vec<RefHit>> {
-        let mut cache = HashMap::new();
-        let mut by_block: Vec<RefHit> = Vec::new();
-        let mut index: HashMap<String, usize> = HashMap::new();
-        for r in rows {
-            if let Some(&i) = index.get(&r.block) {
-                by_block[i].anchors.push((r.a0 as usize, r.a1 as usize));
-                continue;
-            }
-            // Flat blocks (the common case) need no ancestor query at all.
-            let anc = match &r.parent {
-                Some(p) => self.ancestry(&mut cache, p)?,
-                None => Vec::new(),
-            };
-            let order = anc
-                .iter()
-                .map(|(_, _, p)| p.as_str())
-                .chain(std::iter::once(r.position.as_str()))
-                .collect::<Vec<_>>()
-                .join("/");
-            index.insert(r.block.clone(), by_block.len());
-            by_block.push(RefHit {
-                block: BlockId(r.block),
-                page: PageId(r.page),
-                text: r.text,
-                breadcrumb: anc
-                    .into_iter()
-                    .map(|(id, t, _)| (BlockId(id), plain_text(&t)))
-                    .collect(),
-                anchors: vec![(r.a0 as usize, r.a1 as usize)],
-                updated_at: r.updated_at,
-                order,
-            });
-        }
-        Ok(by_block)
-    }
-
     /// Linked References for a page (§7, FR-3.1–3.4, FR-3.10). Includes self-references.
     pub fn linked_references(&self, page: &PageId, q: &RefQuery) -> Result<LinkedRefs> {
         self.read_barrier()?;
         let rows: Vec<HitRow> = {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT r.src_block_id, r.src_page_id, r.anchor_start, r.anchor_end, b.text, b.updated_at,
-                        b.parent_id, b.position
+                        b.parent_id, b.position, b.block_type, b.heading_level, b.checked
                  FROM ref r JOIN block b ON b.id=r.src_block_id
                  WHERE r.dst_page_id=?1 AND r.dst_kind='page' AND b.deleted_at IS NULL
                  ORDER BY r.src_block_id, r.anchor_start",
@@ -1215,51 +1128,6 @@ impl Store {
             }),
         }
         Ok(LinkedRefs { total, groups: out })
-    }
-
-    /// The first `limit` live children of each referencing block, in outline order, and how
-    /// many live children it has in total (LR-4). Read from the `block` projection, so a
-    /// reference panel can show them without doing the work at paint time (rule 3).
-    /// `usize::MAX` means every child (the "+N more" chip was opened).
-    pub fn ref_children(
-        &self,
-        parents: &[BlockId],
-        limit: usize,
-    ) -> Result<HashMap<BlockId, RefChildren>> {
-        self.read_barrier()?;
-        let mut out = HashMap::with_capacity(parents.len());
-        let mut count = self.conn.prepare_cached(
-            "SELECT count(*) FROM block WHERE parent_id=?1 AND deleted_at IS NULL",
-        )?;
-        let mut rows = self.conn.prepare_cached(
-            "SELECT id, text FROM block WHERE parent_id=?1 AND deleted_at IS NULL
-             ORDER BY position LIMIT ?2",
-        )?;
-        // SQLite reads a negative LIMIT as "no limit".
-        let sql_limit: i64 = if limit == usize::MAX {
-            -1
-        } else {
-            limit as i64
-        };
-        for parent in parents {
-            let total: i64 = count.query_row([parent.as_str()], |r| r.get(0))?;
-            let shown: Vec<(BlockId, String)> = if limit == 0 {
-                Vec::new()
-            } else {
-                rows.query_map(rusqlite::params![parent.as_str(), sql_limit], |r| {
-                    Ok((BlockId(r.get(0)?), r.get(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            out.insert(
-                parent.clone(),
-                RefChildren {
-                    shown,
-                    total: total as usize,
-                },
-            );
-        }
-        Ok(out)
     }
 
     /// The pages the current hits co-reference, each with the number of hits that selecting
@@ -1377,7 +1245,7 @@ impl Store {
         let rows: Vec<HitRow> = {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT r.src_block_id, r.src_page_id, r.anchor_start, r.anchor_end, b.text, b.updated_at,
-                        b.parent_id, b.position
+                        b.parent_id, b.position, b.block_type, b.heading_level, b.checked
                  FROM ref r JOIN block b ON b.id=r.src_block_id
                  WHERE r.dst_block_id=?1 AND r.dst_kind='block' AND b.deleted_at IS NULL
                  ORDER BY r.src_page_id, r.src_block_id, r.anchor_start",

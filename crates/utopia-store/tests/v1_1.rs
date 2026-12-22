@@ -411,11 +411,11 @@ fn reference_children_come_from_the_index_in_order() {
         folded
             .shown
             .iter()
-            .map(|(_, t)| t.as_str())
+            .map(|c| c.text.as_str())
             .collect::<Vec<_>>(),
         ["Reason 1", "Reason 2"]
     );
-    assert_eq!(folded.shown[0].0, kids[0], "in outline order");
+    assert_eq!(folded.shown[0].block, kids[0], "in outline order");
 
     // 0 asks for the count alone; usize::MAX asks for every child (the chip was opened).
     let none = s
