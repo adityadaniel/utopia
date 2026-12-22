@@ -754,10 +754,7 @@ impl Prefs {
 
     /// Write atomically: a crash mid-write leaves the old file, never half a new one.
     pub fn save(&self, config_dir: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(config_dir)?;
-        let tmp = config_dir.join(format!(".{FILE}.tmp"));
-        std::fs::write(&tmp, self.to_json())?;
-        std::fs::rename(&tmp, config_dir.join(FILE))
+        utopia_api::atomic::write(&config_dir.join(FILE), self.to_json().as_bytes())
     }
 }
 

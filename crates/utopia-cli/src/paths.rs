@@ -130,11 +130,10 @@ fn keychain_secret(service: &str, account: &str) -> Option<String> {
 }
 
 pub fn remember_graph(config: &Path, graph: &Path) {
-    let _ = std::fs::create_dir_all(config);
-    let _ = std::fs::write(
-        config.join("last_graph"),
-        graph.to_string_lossy().as_bytes(),
-    );
+    let file = config.join("last_graph");
+    if let Err(e) = utopia_api::atomic::write(&file, graph.to_string_lossy().as_bytes()) {
+        eprintln!("utopia: could not write {}: {e}", file.display());
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +181,20 @@ mod tests {
                 ("utopia-db".to_string(), "My-Notes".to_string())
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn p0_12a_last_graph_is_replaced_whole_not_rewritten_in_place() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("last_graph");
+        std::fs::write(&file, "/old/graph.utopia").unwrap();
+        let before = std::fs::metadata(&file).unwrap().ino();
+        remember_graph(dir.path(), Path::new("/new/graph.utopia"));
+        assert_ne!(std::fs::metadata(&file).unwrap().ino(), before);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "/new/graph.utopia");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
