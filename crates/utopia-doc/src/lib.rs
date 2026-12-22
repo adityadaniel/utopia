@@ -378,7 +378,13 @@ impl LoroPageDoc {
             blocks,
             version,
         };
-        self.state.recompute_liveness();
+        let cycles = self.state.recompute_liveness();
+        if !cycles.is_empty() {
+            eprintln!(
+                "utopia: page {} has a parent cycle through {:?}; moves into it are refused",
+                self.state.page_id, cycles
+            );
+        }
         self.index = winners;
     }
 
@@ -425,6 +431,17 @@ impl LoroPageDoc {
                 }
             }
         }
+    }
+
+    fn mirror_diverged(&mut self, cmd: &Command, e: &DomainError) {
+        if cfg!(debug_assertions) {
+            panic!("PageState refused {cmd:?} that Loro accepted (ADR 0005): {e}");
+        }
+        eprintln!(
+            "utopia: page {} cache refused {cmd:?} that Loro accepted: {e}; rebuilt",
+            self.state.page_id
+        );
+        self.rebuild();
     }
 
     pub fn rebuilt_state(&self) -> PageState {
@@ -502,6 +519,49 @@ impl LoroPageDoc {
         Ok(())
     }
 
+    fn refuse_before_writing(&self, cmd: &Command) -> Result<()> {
+        match cmd {
+            Command::InsertBlock { id, parent, .. } => {
+                if self.index.contains_key(id) {
+                    return Err(DomainError::NoOp.into());
+                }
+                if let Some(p) = parent {
+                    self.tid(p)?;
+                }
+            }
+            Command::PurgeBlock { id } | Command::SetBlockKind { id, .. } => {
+                self.tid(id)?;
+            }
+            Command::MoveBlock { id, parent, .. } => {
+                self.tid(id)?;
+                if let Some(p) = parent {
+                    self.tid(p)?;
+                    if self.state.would_cycle(id, p) {
+                        return Err(DomainError::CycleDetected(id.clone()).into());
+                    }
+                }
+            }
+            Command::SetBlockText { id, edit } => {
+                let meta = self.tree().get_meta(self.tid(id)?)?;
+                let current = text_of(&meta).map(|t| t.to_string()).unwrap_or_default();
+                if utopia_core::text::apply_edit(&current, edit).is_none() {
+                    return Err(DomainError::InvalidTextEdit {
+                        start: edit.range.start,
+                        end: edit.range.end,
+                    }
+                    .into());
+                }
+            }
+            Command::SetDeleted { ids, .. } | Command::SetMoved { ids, .. } => {
+                for id in ids {
+                    self.tid(id)?;
+                }
+            }
+            Command::SetPageMeta(_) => {}
+        }
+        Ok(())
+    }
+
     fn apply_inner(&mut self, cmd: &Command, now: i64) -> Result<DocDelta> {
         let tree = self.tree();
         let mut delta = DocDelta::default();
@@ -552,7 +612,7 @@ impl LoroPageDoc {
                 let t = self.tid(id)?;
                 let parent_t = parent.as_ref().map(|p| self.tid(p)).transpose()?;
                 if let Some(p) = parent {
-                    if p == id || self.state.is_ancestor(id, p) {
+                    if self.state.would_cycle(id, p) {
                         return Err(DomainError::CycleDetected(id.clone()).into());
                     }
                 }
@@ -699,6 +759,7 @@ impl PageDoc for LoroPageDoc {
     }
 
     fn apply(&mut self, cmd: &Command, now: i64) -> Result<DocDelta> {
+        self.refuse_before_writing(cmd)?;
         let result = self.apply_inner(cmd, now);
         self.doc.commit();
         match result {
@@ -709,7 +770,7 @@ impl PageDoc for LoroPageDoc {
                     }
                     match self.state.apply(cmd, now) {
                         Ok(_) => self.refresh_positions(cmd),
-                        Err(_) => self.rebuild(),
+                        Err(e) => self.mirror_diverged(cmd, &e),
                     }
                 } else {
                     self.state.version += 1;
@@ -717,6 +778,10 @@ impl PageDoc for LoroPageDoc {
                 Ok(delta)
             }
             Err(e) => {
+                eprintln!(
+                    "utopia: page {} took part of {cmd:?}: {e}",
+                    self.state.page_id
+                );
                 self.rebuild();
                 Err(e)
             }

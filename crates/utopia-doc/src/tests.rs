@@ -527,3 +527,99 @@ fn ac_12_6_copy_state_names_changes_that_wait() {
     assert!(whole.waiting.is_empty());
     assert_eq!(whole.version.peers().unwrap().len(), 1);
 }
+
+fn failing_command(st: &PageState, rng: &mut Rng) -> Option<Command> {
+    let all: Vec<BlockId> = st
+        .blocks
+        .values()
+        .filter(|b| b.present)
+        .map(|b| b.id.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let id = rng.pick(&all)?.clone();
+    let missing = BlockId::from("missing");
+    let text_len = st.block(&id)?.text.len();
+    let mut ids = vec![id.clone(), missing.clone()];
+    if rng.below(2) == 0 {
+        ids.reverse();
+    }
+    Some(match rng.below(8) {
+        0 => Command::SetDeleted {
+            ids,
+            deleted_at: Some(7),
+        },
+        1 => Command::SetMoved {
+            ids,
+            to: Some(PageId::from("elsewhere")),
+        },
+        2 => Command::SetBlockText {
+            id,
+            edit: TextEdit {
+                range: 0..text_len + 1,
+                insert: "x".into(),
+            },
+        },
+        3 => Command::MoveBlock {
+            id: id.clone(),
+            parent: Some(id),
+            after: None,
+        },
+        4 => Command::MoveBlock {
+            id,
+            parent: Some(missing),
+            after: None,
+        },
+        5 => Command::InsertBlock {
+            id,
+            parent: None,
+            after: None,
+            text: "again".into(),
+            kind: BlockKind::Bullet,
+        },
+        6 => Command::InsertBlock {
+            id: BlockId::from("orphan"),
+            parent: Some(missing),
+            after: None,
+            text: "orphan".into(),
+            kind: BlockKind::Bullet,
+        },
+        _ => Command::SetBlockKind {
+            id: missing,
+            kind: BlockKind::Todo,
+            checked: true,
+        },
+    })
+}
+
+#[test]
+fn e2_a_command_that_fails_writes_nothing_to_the_document() {
+    for seed in 1..=20 {
+        let mut rng = Rng::new(seed * 17);
+        let mut doc = LoroPageDoc::new(page(), 1);
+        let mut n = 0;
+        for step in 0..80 {
+            let cmd = random_command(doc.state(), &mut rng, &mut n);
+            let _ = doc.apply(&cmd, step);
+            let Some(bad) = failing_command(doc.state(), &mut rng) else {
+                continue;
+            };
+            let bytes = doc.export_updates(&VersionVector::default()).unwrap();
+            let canonical = doc.state().canonical();
+            assert!(
+                doc.apply(&bad, step).is_err(),
+                "seed {seed} step {step}: {bad:?} must fail"
+            );
+            assert_eq!(
+                doc.export_updates(&VersionVector::default()).unwrap(),
+                bytes,
+                "seed {seed} step {step}: {bad:?} wrote to the document"
+            );
+            assert_eq!(
+                doc.state().canonical(),
+                canonical,
+                "seed {seed} step {step}"
+            );
+        }
+    }
+}
