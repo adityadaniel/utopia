@@ -7948,9 +7948,10 @@ fn p2_a_failed_plugin_run_announces_the_pages_it_wrote(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
 
+    let error = app.read_with(cx, |app, _| app.last_error.clone().unwrap_or_default());
     assert!(
-        app.read_with(cx, |app, _| app.last_error.is_some()),
-        "the trap is still reported to the user"
+        error.contains("(fuel used: "),
+        "the trap is reported: {error}"
     );
     app.update(cx, |app, _| {
         app.store.sync_index().unwrap();
