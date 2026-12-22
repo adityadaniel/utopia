@@ -16,6 +16,7 @@ NOTE_KINDS = ("finding", "decision", "question", "answer", "blocker", "handoff")
 STATUSES = ("open", "assigned", "landed", "blocked", "cancelled")
 
 SCHEMA_FILE = Path(__file__).resolve().with_name("schema.sql")
+WRITABLE_HINT = "if a sandbox blocks the Git directory, set COORD_DB to a writable file or run `coord init --tmp`"
 
 
 def die(message, code=1):
@@ -124,6 +125,17 @@ def family(conn, subtask_id):
     return {row[0] for row in rows} | {subtask_id}
 
 
+def descendants(conn, subtask_id):
+    rows = conn.execute(
+        "WITH RECURSIVE down(id) AS ("
+        " SELECT id FROM subtasks WHERE parent_id = ?1"
+        " UNION SELECT s.id FROM subtasks s JOIN down ON s.parent_id = down.id)"
+        " SELECT id FROM down ORDER BY id",
+        (subtask_id,),
+    )
+    return [row[0] for row in rows]
+
+
 def scope_conflicts(conn, subtask_id, scope):
     hits = []
     own = family(conn, subtask_id)
@@ -170,7 +182,10 @@ def cmd_init(args):
         path = Path(tempfile.mkdtemp(prefix="utopia-coord-")) / "coord.db"
     else:
         path = db_path(args)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        die(f"cannot create {path.parent} ({error.strerror}); {WRITABLE_HINT}")
     if path.exists() and args.fresh:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         archived = path.with_name(f"coord-{stamp}.db")
@@ -289,6 +304,18 @@ def cmd_claim(args):
     me = agent_name(args)
     conn = connect(db_path(args))
     with writing(conn):
+        held = [r[0] for r in conn.execute(
+            "SELECT subtask_id FROM assign WHERE agent = ? AND released_at IS NULL ORDER BY subtask_id", (me,)
+        )]
+        mine = set(held)
+        if args.id is not None:
+            mine -= family(conn, args.id) - set(descendants(conn, args.id)) - {args.id}
+        if mine:
+            die(
+                f"you already hold {', '.join('#' + str(i) for i in sorted(mine))}: land, block or release it first, "
+                "or claim a piece of it by id",
+                3,
+            )
         if args.id is not None:
             row = take(conn, args.id, me, me, args.allow_overlap)
         else:
@@ -378,7 +405,21 @@ def set_status(args, status, kind):
             "INSERT INTO notes (agent, subtask_id, kind, body) VALUES (?, ?, ?, ?)",
             (me, args.id, kind, f"{status}: {reason}"),
         )
-    print(f"#{args.id} {status}")
+        pieces = []
+        if status == "cancelled":
+            for piece in descendants(conn, args.id):
+                cur = conn.execute(
+                    "UPDATE subtasks SET status = 'cancelled' WHERE id = ? AND status NOT IN ('landed','cancelled')",
+                    (piece,),
+                )
+                if cur.rowcount:
+                    release(conn, piece, me, f"cancelled with #{args.id}", True)
+                    conn.execute(
+                        "INSERT INTO notes (agent, subtask_id, kind, body) VALUES (?, ?, 'decision', ?)",
+                        (me, piece, f"cancelled with #{args.id}: {reason}"),
+                    )
+                    pieces.append(piece)
+    print(f"#{args.id} {status}" + (f"; pieces cancelled too: {', '.join('#' + str(i) for i in pieces)}" if pieces else ""))
 
 
 def cmd_block(args):
@@ -691,7 +732,10 @@ def main():
     try:
         args.func(args)
     except sqlite3.Error as error:
-        die(str(error))
+        message = str(error)
+        if args.command != "sql" and ("readonly" in message or "unable to open" in message):
+            message += f"; {WRITABLE_HINT}"
+        die(message)
     except BrokenPipeError:
         pass
 

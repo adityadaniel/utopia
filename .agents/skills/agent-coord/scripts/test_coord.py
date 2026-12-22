@@ -138,6 +138,43 @@ class Board(unittest.TestCase):
         self.land("w2", 2)
         self.land("w1", 1)
 
+    def test_a_helper_holds_one_subtask_at_a_time(self):
+        self.run_as("lead", "add", "one", "--scope", "crates/a")
+        self.run_as("lead", "add", "two", "--scope", "crates/b")
+        self.run_as("w1", "claim", 1)
+        self.assertIn("already hold #1", self.fails("w1", "claim", 2, code=3))
+        self.assertIn("already hold #1", self.fails("w1", "claim", code=3))
+        self.run_as("w1", "add", "piece", "--parent", 1, "--scope", "crates/a/x.rs")
+        self.run_as("w1", "claim", 3)
+        self.land("w1", 3)
+        self.land("w1", 1)
+        self.run_as("w1", "claim", 2)
+
+    def test_cancelling_a_subtask_cancels_its_open_pieces(self):
+        self.run_as("lead", "add", "whole")
+        self.run_as("lead", "add", "piece", "--parent", 1)
+        self.run_as("lead", "add", "piece of piece", "--parent", 2)
+        self.run_as("lead", "add", "done piece", "--parent", 1)
+        self.run_as("w1", "claim", 3)
+        self.run_as("w2", "claim", 4)
+        self.land("w2", 4)
+        self.assertIn("pieces cancelled too: #2, #3", self.run_as("lead", "cancel", 1, "out of scope"))
+        self.assertEqual([self.status(i) for i in (1, 2, 3, 4)], ["cancelled", "cancelled", "cancelled", "landed"])
+        self.assertEqual(self.raw("SELECT COUNT(*) FROM assign WHERE released_at IS NULL")[0][0], 0)
+        self.assertIn("nothing to claim", self.fails("w3", "claim", code=3))
+
+    def test_a_blocked_git_directory_points_to_the_fallback(self):
+        target = Path(self.dir.name) / "locked"
+        target.mkdir(mode=0o555)
+        env = dict(os.environ, COORD_DB=str(target / "inner" / "coord.db"))
+        done = subprocess.run(
+            [sys.executable, str(COORD), "--agent", "lead", "init"], capture_output=True, text=True, env=env
+        )
+        target.chmod(0o755)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("init --tmp", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_only_the_holder_lands(self):
         self.run_as("lead", "add", "one")
         self.run_as("w1", "claim", 1)

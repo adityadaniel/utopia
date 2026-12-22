@@ -32,7 +32,9 @@ $C --agent <your-name> brief
   gives each helper its name.
 - **One board per repository.** By default the file is `<git common dir>/agent-coord/coord.db`,
   which every worktree of the repository resolves to the same path, and which Git never
-  commits. `$C path` prints it.
+  commits. `$C path` prints it. If a sandbox blocks writes to the Git directory, reading still
+  works; for writing, every agent sets the same `COORD_DB` (or passes `--db`), or the lead uses
+  `init --tmp`.
 - A branch cut before this skill existed has no script: call it by the absolute path of a
   worktree that has it. It still finds the right board from the directory you run it in.
 - `$C <command> -h` lists the options. Long text goes through stdin: `$C note --subtask 4 --file - <<'EOF'`.
@@ -64,7 +66,8 @@ $C --agent <your-name> brief
    minutes, blocked subtasks and the last landings. `$C brief --since <cursor>` shows only
    what is new. Answer a `question` note with `note --kind answer`.
 6. **Unstick.** A claim idle past 30 minutes is marked `STALE`: `release <id> --force --reason stale`
-   gives it back. `reopen <id>` after you resolve a blocker. `cancel <id> <reason>` drops work.
+   gives it back. `reopen <id>` after you resolve a blocker. `cancel <id> <reason>` drops work, with every piece
+   split from it that has not landed.
    `announce --kind stop "<why>"` halts everyone at their next brief; `--kind resume` lifts it.
 7. **Finish.** Merge or hand over what is in `landed`. `$C export --out <file>` writes the
    whole record as Markdown when the user wants it kept.
@@ -76,7 +79,8 @@ $C --agent <your-name> brief
    stop and wait.
 2. **Take one subtask**: `$C --agent <you> claim` takes the best ready one, `claim <id>` a
    specific one. The command prints the spec. If it refuses (already assigned, dependencies
-   not landed, scope overlap), take another; do not work on something you do not hold.
+   not landed, scope overlap), take another; do not work on something you do not hold. It also
+   refuses while you hold another subtask, except a piece split from the one you hold.
 3. **Stay inside the scope.** If the work needs a file outside it, write a `question` note and
    wait for the lead, or split off a piece (step 5).
 4. **Write what the next agent needs** as you learn it, not at the end:
