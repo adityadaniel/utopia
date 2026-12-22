@@ -217,6 +217,13 @@ impl Store {
                 cur = parents.get(&p).cloned().flatten();
             }
         }
+        for (page, e) in &self.docs {
+            for id in e.doc_state().parent_cycles() {
+                r.problems.push(format!(
+                    "invariant 3: page {page} shard has a parent cycle through {id}"
+                ));
+            }
+        }
         // 8 (date-shaped aliases).
         for key in strings(c, "SELECT alias_key FROM alias")? {
             if parse_unambiguous_date(&key, &self.date_format).is_some() {

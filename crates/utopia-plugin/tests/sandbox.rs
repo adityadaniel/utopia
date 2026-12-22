@@ -73,7 +73,7 @@ fn writes_through_the_api_and_answers_the_editor() {
     assert_eq!(r.changed.len(), 1, "the capture touched today's page");
     let plugin_page = s.find_page("Plugin").unwrap().unwrap();
     assert_eq!(s.backlink_count(&plugin_page).unwrap(), 1);
-    assert!(r.fuel_used > 0);
+    assert!(r.fuel_used.is_some_and(|n| n > 0));
     assert!(matches!(
         p.run(&mut s, "nope", json!({})).outcome,
         Err(PluginError::Run(_))

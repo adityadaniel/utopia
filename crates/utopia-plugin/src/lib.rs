@@ -79,7 +79,7 @@ pub struct RunResult {
     pub outcome: Result<RunOutput, PluginError>,
     pub changed: Vec<PageId>,
     pub logs: Vec<String>,
-    pub fuel_used: u64,
+    pub fuel_used: Option<u64>,
 }
 
 impl RunResult {
@@ -88,12 +88,25 @@ impl RunResult {
             outcome: Err(e),
             changed: Vec::new(),
             logs: Vec::new(),
-            fuel_used: 0,
+            fuel_used: Some(0),
         }
     }
 
     pub fn output(&self) -> Option<&RunOutput> {
         self.outcome.as_ref().ok()
+    }
+
+    pub fn fuel_used_text(&self) -> String {
+        self.fuel_used
+            .map_or_else(|| "unknown".to_string(), |n| n.to_string())
+    }
+
+    pub fn error_notice(&self, plugin: &str) -> Option<String> {
+        let e = self.outcome.as_ref().err()?;
+        Some(format!(
+            "{plugin}: {e} (fuel used: {})",
+            self.fuel_used_text()
+        ))
     }
 }
 
@@ -327,8 +340,8 @@ impl Plugin {
     }
 }
 
-fn fuel_used(left: Option<u64>) -> u64 {
-    left.map_or(0, |left| FUEL_PER_RUN - left)
+fn fuel_used(left: Option<u64>) -> Option<u64> {
+    left.map(|left| FUEL_PER_RUN.saturating_sub(left))
 }
 
 fn link(linker: &mut Linker<Host>) -> Result<()> {
@@ -381,9 +394,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unknown_fuel_is_not_a_whole_budget() {
-        assert_eq!(fuel_used(None), 0, "unknown is not \"all of it\"");
-        assert_eq!(fuel_used(Some(FUEL_PER_RUN)), 0);
-        assert_eq!(fuel_used(Some(FUEL_PER_RUN - 1_234)), 1_234);
+    fn e3_unknown_fuel_is_reported_as_unknown_not_as_zero() {
+        assert_eq!(fuel_used(None), None);
+        assert_eq!(fuel_used(Some(FUEL_PER_RUN)), Some(0));
+        assert_eq!(fuel_used(Some(FUEL_PER_RUN - 1_234)), Some(1_234));
+        let mut run = RunResult::not_started(PluginError::Run("x".into()));
+        assert_eq!(run.fuel_used_text(), "0");
+        run.fuel_used = fuel_used(None);
+        assert_eq!(
+            run.error_notice("Word count").as_deref(),
+            Some("Word count: run: x (fuel used: unknown)")
+        );
     }
 }

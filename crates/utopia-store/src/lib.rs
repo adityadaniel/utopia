@@ -12,6 +12,7 @@
 
 mod attach;
 mod blockquery;
+mod clock;
 mod crypt;
 mod doctor;
 mod export;
@@ -796,18 +797,9 @@ impl Store {
         }
     }
 
-    /// Fix the clock (tests). `None` restores the wall clock.
-    pub fn set_clock(&mut self, now_ms: Option<i64>) {
-        self.clock = now_ms;
-    }
-
     /// Fix "today" (tests, AC-1.2). `None` follows the machine's local date (FR-1.7).
     pub fn set_today(&mut self, today: Option<NaiveDate>) {
         self.today = today;
-    }
-
-    pub fn now(&self) -> i64 {
-        self.clock.unwrap_or_else(utopia_core::now_ms)
     }
 
     /// Today's calendar date in the machine's current local time zone (§5.5).

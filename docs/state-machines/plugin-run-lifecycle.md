@@ -31,10 +31,13 @@ fuel reading that does not invent a number.
   compiles — the test, not the compiler, is what catches one, and it has to be extended
   whenever an op is added.
 - **Issue 3, fixed (fuel reported as fully spent when unknown).** `fuel_used(Option<u64>)`
-  (`crates/utopia-plugin/src/lib.rs:393`) reports 0 for an unreadable counter instead of the
-  whole budget, with the unit test `unknown_fuel_is_not_a_whole_budget` (`:451`). The engine
-  cannot fail today (`Config::consume_fuel(true)` is always set), so the test pins the mapping,
-  not a live failure; there is no way to reach the branch from outside.
+  in `crates/utopia-plugin/src/lib.rs` returns `None` for an unreadable counter, so
+  `RunResult::fuel_used` is `Option<u64>`: "unknown" is not 0 and not the whole budget
+  (issue #106 E3). A failed run's notice in the app ends with `(fuel used: N)` or
+  `(fuel used: unknown)` (`RunResult::error_notice`). The unit test
+  `e3_unknown_fuel_is_reported_as_unknown_not_as_zero` pins it. The engine cannot fail today
+  (`Config::consume_fuel(true)` is always set), so the test pins the mapping, not a live
+  failure; there is no way to reach the branch from outside.
 
 Left alone, deliberately:
 
@@ -58,7 +61,7 @@ changed). `crates/utopia-plugin/src/lib.rs`.
 | Piece | Location | Notes |
 |---|---|---|
 | Host state | `plugin/lib.rs:154` `Host { calls, limits, changed, logs, store: *mut Store }` | per run |
-| Fuel | set at `:305`; `fuel_used(wstore.get_fuel().ok())` `:315`, helper `:393` | 0 = unknown, never "all spent" |
+| Fuel | `set_fuel` in `run`; `fuel_used(wstore.get_fuel().ok())`, helper `fuel_used` | `None` = unknown, never 0 or "all spent" |
 | Host calls | `calls` incremented `:212`, cap `:213-215` (over-cap returns error JSON; execution continues until fuel ends) | – |
 | Permissions | `can_read`/`can_write` (`:69-75`, read ⊂ write at `:70`) against `Op::kind()` (`utopia-api/src/lib.rs:134`) | one classification, exhaustive |
 | Pages changed | `host.changed` pushed at `:238` when a write op runs | returned on **both** paths (`:315-322`) |
@@ -92,8 +95,8 @@ having, and they happen before any host call, so nothing can have been written.
 2. **`Op::writes()` was a parallel list.** Every mutating `handle` arm was listed by hand, so a
    new write op could run with read permission. **Fixed** — `Op::kind()` is exhaustive and the
    plugin reads it.
-3. **`fuel_used` reported full consumption** if `get_fuel` erred. **Fixed** — it reports 0
-   (unknown).
+3. **`fuel_used` reported full consumption** if `get_fuel` erred. **Fixed** — it is
+   `None` (unknown), shown as "unknown".
 
 ## Diagram
 
@@ -118,7 +121,7 @@ pub struct RunResult {
     /// Pages its host writes committed, on the failure path too (rule 13).
     pub changed: Vec<PageId>,
     pub logs: Vec<String>,
-    /// 0 when the engine could not report; never "the whole budget".
-    pub fuel_used: u64,
+    /// None when the engine could not report: never 0, never "the whole budget".
+    pub fuel_used: Option<u64>,
 }
 ```

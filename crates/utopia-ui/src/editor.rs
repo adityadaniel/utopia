@@ -804,7 +804,7 @@ impl BlockEditor {
             }
             match &run.outcome {
                 Ok(out) => app.notice = out.message.clone(),
-                Err(e) => app.last_error = Some(format!("{}: {e}", plugin.manifest.name)),
+                Err(_) => app.last_error = run.error_notice(&plugin.manifest.name),
             }
             Some(run)
         });
