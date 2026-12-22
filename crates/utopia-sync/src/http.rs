@@ -312,14 +312,36 @@ mod tests {
         server.join().unwrap();
     }
 
+    fn read_request(socket: &mut std::net::TcpStream) {
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let head_end = loop {
+            let n = std::io::Read::read(socket, &mut chunk).unwrap();
+            assert!(n > 0, "the request ended before its headers");
+            seen.extend_from_slice(&chunk[..n]);
+            if let Some(at) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&seen[..head_end]).to_ascii_lowercase();
+        let length: usize = head
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .map_or(0, |v| v.trim().parse().unwrap());
+        while seen.len() < head_end + length {
+            let n = std::io::Read::read(socket, &mut chunk).unwrap();
+            assert!(n > 0, "the request ended before its body");
+            seen.extend_from_slice(&chunk[..n]);
+        }
+    }
+
     fn answer_once(status: &'static str) -> (String, std::thread::JoinHandle<()>) {
         use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
-            let mut request = [0u8; 65536];
-            let _ = std::io::Read::read(&mut socket, &mut request).unwrap();
+            read_request(&mut socket);
             let body = "quota exceeded";
             let head = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
