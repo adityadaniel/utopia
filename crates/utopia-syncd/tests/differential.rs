@@ -686,7 +686,7 @@ const README_DIFFERENCES: &[(&str, &str)] = &[
     ),
     (
         "No `graph_id` columns",
-        "storage layout; but see the known failure on dedupe across graphs",
+        "storage layout; both relays dedupe change ids per graph",
     ),
     (
         "Attachments live in R2",
@@ -767,15 +767,6 @@ const EVENTS_AUTH_ORDER: Why = Why::KnownFailure(
      checks the token; the Worker checks the token first (401). Only the order of two \
      refusals differs.",
 );
-const DEDUPE_ACROSS_GRAPHS: Why = Why::KnownFailure(
-    "utopia-syncd dedupes change ids across every graph it holds (`page_log.change_id` is \
-     UNIQUE and the existence check has no graph_id), so a push to graph B of an id graph A \
-     still has in its log is answered `duplicate` and not stored; the Worker dedupes per graph \
-     (one Durable Object each) and stores it. Change ids are `<client_id>:<client_seq>` and \
-     the client id travels with a copied graph file, so a copy synced under a new graph id \
-     to the same utopia-syncd can have edits dropped this way.",
-);
-
 /// Every difference the scripts are allowed to find, with the exact values both relays
 /// answer. `UTOPIA_DIFF_TRACE=1` prints every answer when one needs updating.
 const EXCEPTIONS: &[Exception] = &[
@@ -790,29 +781,6 @@ const EXCEPTIONS: &[Exception] = &[
         case: "manifest, If-None-Match after pushes",
         diffs: &[(Aspect::ETag, "<none>", "\"4\"")],
         why: ETAG_ON_304,
-    },
-    Exception {
-        script: P,
-        case: "push to a second graph, a change id the first graph stored",
-        diffs: &[(
-            Aspect::Body,
-            r#"{"accepted":0,"duplicate":1,"head_seq":0}"#,
-            r#"{"accepted":1,"duplicate":0,"head_seq":1}"#,
-        )],
-        why: DEDUPE_ACROSS_GRAPHS,
-    },
-    Exception {
-        script: P,
-        case: "manifest of the second graph",
-        diffs: &[
-            (Aspect::ETag, "\"0\"", "\"1\""),
-            (
-                Aspect::Body,
-                r#"{"instance":"<instance>","pages":[],"protocol_version":1,"rev":0}"#,
-                r#"{"instance":"<instance>","pages":[{"deleted":false,"frontier":"f-dev:4","head_seq":1,"page_id":"page-a","snapshot_seq":0,"tail_bytes":10,"updated_at":"<ms>"}],"protocol_version":1,"rev":1}"#,
-            ),
-        ],
-        why: DEDUPE_ACROSS_GRAPHS,
     },
     Exception {
         script: P,

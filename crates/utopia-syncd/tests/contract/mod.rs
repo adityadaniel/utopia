@@ -103,6 +103,7 @@ macro_rules! contract_suite {
             attachments_sync_encrypted_and_verified: Default,
             tampered_blob_is_rejected: Default,
             p0_2_a_zstd_bomb_is_refused_with_413: Default,
+            p0_3_two_graphs_accept_the_same_change_id: Default,
         );
     };
     (@each $factory:path; $($name:ident: $need:ident),* $(,)?) => {
@@ -813,4 +814,38 @@ pub fn p0_2_a_zstd_bomb_is_refused_with_413(relay: &dyn RelayUnderTest) {
     write(&mut a, &p, "still syncing");
     ca.sync_once(&mut a).unwrap();
     assert_eq!(SyncClient::<HttpTransport>::queued(&mut a).unwrap(), 0);
+}
+
+pub fn p0_3_two_graphs_accept_the_same_change_id(relay: &dyn RelayUnderTest) {
+    let first = unique("original");
+    let copy = unique("copy");
+    let page = PageId::fresh();
+    let id = format!("{}:1", unique("client"));
+    let mut accepted = Vec::new();
+    for (graph, payload) in [(&first, b"original".to_vec()), (&copy, b"copy".to_vec())] {
+        let mut t = transport(relay, graph);
+        let r = t
+            .push(
+                &page,
+                PushRequest {
+                    updates: vec![update(id.clone(), 1, payload.clone())],
+                },
+            )
+            .unwrap();
+        accepted.push((r.accepted, r.duplicate));
+        let pulled = t.pull(&page, 0).unwrap();
+        assert_eq!(pulled.updates.len(), 1, "{graph}");
+        assert_eq!(pulled.updates[0].payload, payload, "{graph}");
+    }
+    assert_eq!(accepted, vec![(1, 0), (1, 0)]);
+    let mut t = transport(relay, &copy);
+    let again = t
+        .push(
+            &page,
+            PushRequest {
+                updates: vec![update(id, 1, b"copy".to_vec())],
+            },
+        )
+        .unwrap();
+    assert_eq!((again.accepted, again.duplicate), (0, 1));
 }

@@ -4,6 +4,7 @@
 //! It never parses payloads, so it needs no CRDT and works on ciphertext (§11.7).
 
 pub mod lan;
+mod schema;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -23,30 +24,6 @@ use utopia_proto::{
     Manifest, ManifestPage, PullResponse, PushRequest, PushResponse, SnapshotRequest, UpdateOut,
     PROTOCOL_VERSION,
 };
-
-const SCHEMA: &str = r#"
-PRAGMA journal_mode = WAL;
-CREATE TABLE IF NOT EXISTS graph (id TEXT PRIMARY KEY, created_at INTEGER, owner_id TEXT);
-CREATE TABLE IF NOT EXISTS page_log (
-  graph_id TEXT NOT NULL, page_id TEXT NOT NULL,
-  seq INTEGER NOT NULL, change_id TEXT NOT NULL UNIQUE,
-  client_id TEXT, client_seq INTEGER,
-  frontier TEXT, payload BLOB NOT NULL, received_at INTEGER NOT NULL,
-  PRIMARY KEY (graph_id, page_id, seq)
-);
-CREATE TABLE IF NOT EXISTS page_snapshot (
-  graph_id TEXT NOT NULL, page_id TEXT NOT NULL,
-  seq INTEGER NOT NULL, frontier TEXT, payload BLOB NOT NULL,
-  PRIMARY KEY (graph_id, page_id)
-);
-CREATE TABLE IF NOT EXISTS graph_rev (graph_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS relay_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS blob (
-  graph_id TEXT NOT NULL, hash TEXT NOT NULL,
-  payload BLOB NOT NULL, received_at INTEGER NOT NULL,
-  PRIMARY KEY (graph_id, hash)
-);
-"#;
 
 #[derive(Debug)]
 pub enum ApiError {
@@ -104,7 +81,7 @@ impl Db {
     }
 
     fn init(conn: Connection) -> ApiResult<Self> {
-        conn.execute_batch(SCHEMA)?;
+        schema::migrate(&conn)?;
         // One id per relay store, kept across restarts and replaced only by a wiped
         // database, so a client can tell a restarted log from the one it pulled (§12.6).
         conn.execute(
@@ -309,13 +286,13 @@ impl Db {
         let mut seen: HashSet<String> = HashSet::new();
         for u in req.updates {
             let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM page_log WHERE change_id=?1)",
-                [&u.id],
+                "SELECT EXISTS(SELECT 1 FROM page_log WHERE graph_id=?1 AND change_id=?2)",
+                params![gid, &u.id],
                 |r| r.get(0),
             )?;
             // A change id repeated inside one request is a duplicate as well: the first
             // copy is inserted below, and a second insert would break
-            // `page_log.change_id`'s UNIQUE index and roll the whole request back.
+            // the (graph_id, change_id) UNIQUE index and roll the whole request back.
             if exists || !seen.insert(u.id.clone()) {
                 duplicate += 1;
                 continue;
