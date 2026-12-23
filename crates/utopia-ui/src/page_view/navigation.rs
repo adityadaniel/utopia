@@ -150,8 +150,8 @@ impl PageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(edit) = self.reference_edit_for(&page, &block) {
-            self.edit_in_reference(edit, caret, window, cx);
+        if let Some(edit) = self.reference_edit_for(&page, &block, cx) {
+            self.continue_in_reference(edit, caret, goal, window, cx);
             return;
         }
         self.drop_reference_edit();
@@ -274,15 +274,20 @@ impl PageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let in_reference = self.reference_edit_for(&caret.page, &caret.block, cx);
         self.rebuild(cx);
-        self.edit(
-            caret.page.clone(),
-            caret.block.clone(),
-            Some(caret.offset),
-            None,
-            window,
-            cx,
-        );
+        if let Some(edit) = in_reference {
+            self.continue_in_reference(edit, Some(caret.offset), None, window, cx);
+        } else {
+            self.edit(
+                caret.page.clone(),
+                caret.block.clone(),
+                Some(caret.offset),
+                None,
+                window,
+                cx,
+            );
+        }
         self.editor
             .read(cx)
             .target()
