@@ -211,13 +211,12 @@ drifting apart without anyone copying anything:
   bodies, as the client sends them) to both relays, comparing status, `Content-Type`, `ETag`
   and the body with `instance` and `updated_at` masked. Every difference it finds must be in
   its `EXCEPTIONS` with the exact values each relay answers; a new one fails until it is
-  recorded, and a recorded one that stops happening fails until it is removed. Each item of
-  "Differences from `utopia-syncd`" above must be classified in its `README_DIFFERENCES`
-  (checked on every `cargo test`), so adding an item here means saying whether it shows on
-  the wire. `UTOPIA_DIFF_TRACE=1` prints both answers to every request.
-- **The shared constants**, `tests/worker_constants.rs` (every `cargo test`, no Node):
-  `PROTOCOL_VERSION`, `MAX_BODY_BYTES` and `DEFAULT_QUOTA_BYTES` in `src/` must equal the
-  Rust values, and `wrangler.jsonc`'s `QUOTA_BYTES` the default.
+  recorded, and a recorded one that stops happening fails until it is removed.
+  `UTOPIA_DIFF_TRACE=1` prints both answers to every request.
+- **The shared constants**, `protocol-constants.json` in this directory: the protocol
+  version, the body limit and the default quota. `tests/protocol_constants.rs` in
+  `utopia-syncd` (every `cargo test`, no Node) checks the Rust values against it, and
+  `test/constants.test.ts` (`npm test`) checks `src/` and `wrangler.jsonc`'s `QUOTA_BYTES`.
 
 `make relay-check` (from the repository root) runs `tsc --noEmit`, `npm test`,
 `cargo test -p utopia-syncd`, then `scripts/test-against-rust-client.sh`: two

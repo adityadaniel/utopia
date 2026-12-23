@@ -8,8 +8,7 @@ name: Relay parity
 # account. `make relay-check` runs the same steps, in the same order, on a laptop.
 #
 # Unlike ci.yml this uses `paths`: it runs only when a relay, the wire format, the client
-# they serve, or this file changes. Markdown counts on purpose: the differential test reads
-# relay-cloudflare/README.md's list of deliberate differences. Keep the two lists the same.
+# they serve, or this file changes.
 #
 # A path-filtered workflow that does not run reports nothing, not "skipped": if this job is
 # ever made a required check, a PR that touches none of these paths waits for it forever.
@@ -92,8 +91,8 @@ jobs:
           # save a GPUI-less cache under ci.yml's key.
           shared-key: macos-15-relay
 
-      # The constants test, the README classification and the in-process contract: what
-      # ci.yml runs too, here so a relay-only (or README-only) change runs them as well.
+      # The shared constants test and the in-process contract: what ci.yml runs too, here
+      # so a relay-only change runs them as well.
       - name: cargo test -p utopia-syncd
         run: cargo test -p utopia-syncd
 

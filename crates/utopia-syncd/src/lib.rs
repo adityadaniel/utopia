@@ -456,11 +456,11 @@ impl Db {
 }
 
 /// The per-graph quota when none is configured (`UTOPIA_SYNCD_QUOTA_MB` unset): 1 GiB.
-/// `relay-cloudflare` must default to the same (`tests/worker_constants.rs`).
+/// `relay-cloudflare` must default to the same (`relay-cloudflare/protocol-constants.json`).
 pub const DEFAULT_QUOTA_BYTES: u64 = 1 << 30;
 
 /// Largest request body: a 64 MiB attachment plus the encryption envelope. Applied to the
-/// bytes on the wire (compressed), as `relay-cloudflare` does (`tests/worker_constants.rs`).
+/// bytes on the wire (compressed), as `relay-cloudflare` does (`relay-cloudflare/protocol-constants.json`).
 pub const MAX_BODY_BYTES: usize = (64 << 20) + (64 << 10);
 
 pub const MAX_DECODED_BYTES: usize = 2 * MAX_BODY_BYTES;
