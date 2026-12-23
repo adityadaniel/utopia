@@ -26,6 +26,18 @@ struct Kept {
     hit: RefHit,
 }
 
+fn kept_of(refs: &LinkedRefs, hit: &BlockId) -> Option<Kept> {
+    refs.groups.iter().enumerate().find_map(|(group_ix, g)| {
+        let at = g.hits.iter().position(|h| &h.block == hit)?;
+        Some(Kept {
+            group: g.page.clone(),
+            group_ix,
+            after: at.checked_sub(1).map(|i| g.hits[i].block.clone()),
+            hit: g.hits[at].clone(),
+        })
+    })
+}
+
 pub(super) fn allowed_in_reference(event: &EditorEvent) -> bool {
     matches!(
         event,
@@ -40,6 +52,16 @@ pub(super) fn allowed_in_reference(event: &EditorEvent) -> bool {
 }
 
 impl PageView {
+    pub fn shown_references(&self) -> Vec<BlockId> {
+        self.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Hit { hit, .. } => Some(hit.block.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(super) fn edit_reference_at(
         &mut self,
         spot: RefSpot,
@@ -61,7 +83,14 @@ impl PageView {
             .ref_edit
             .take()
             .filter(|r| r.panel == panel && r.hit == spot.hit)
-            .and_then(|r| r.kept);
+            .and_then(|r| r.kept)
+            .or_else(|| {
+                let refs = match self.journal() {
+                    Some(j) => j.refs.get(&panel)?,
+                    None => &self.refs,
+                };
+                kept_of(refs, &spot.hit)
+            });
         let edit = RefEdit {
             panel,
             page: spot.page,
@@ -186,16 +215,9 @@ impl PageView {
         let Some(edit) = self.ref_edit.as_mut().filter(|r| &r.panel == panel) else {
             return Cow::Borrowed(refs);
         };
-        for (group_ix, g) in refs.groups.iter().enumerate() {
-            if let Some(at) = g.hits.iter().position(|h| h.block == edit.hit) {
-                edit.kept = Some(Kept {
-                    group: g.page.clone(),
-                    group_ix,
-                    after: at.checked_sub(1).map(|i| g.hits[i].block.clone()),
-                    hit: g.hits[at].clone(),
-                });
-                return Cow::Borrowed(refs);
-            }
+        if let Some(kept) = kept_of(refs, &edit.hit) {
+            edit.kept = Some(kept);
+            return Cow::Borrowed(refs);
         }
         let Some(kept) = &edit.kept else {
             return Cow::Borrowed(refs);

@@ -281,6 +281,19 @@ impl Env<'_> {
         before
     }
 
+    fn shown(&mut self) -> Vec<BlockId> {
+        self.cx.run_until_parked();
+        self.ws
+            .update(self.cx, |w, cx| w.main_view().read(cx).shown_references())
+    }
+
+    fn idle_flush(&mut self) {
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(1200));
+        self.cx.run_until_parked();
+    }
+
     fn undo(&mut self) {
         self.keys("cmd-z");
     }
@@ -381,4 +394,59 @@ fn le_1_the_bullet_opens_and_shift_click_on_the_text_opens_the_sidebar(cx: &mut 
         Some(env.seeded.notes.clone()),
         "the bullet opens the source page"
     );
+}
+
+#[gpui::test]
+fn ac_le_9_deleting_the_link_mid_edit_keeps_the_row_and_every_keystroke(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let (notes, ask) = (env.seeded.notes.clone(), env.seeded.ask.clone());
+    assert!(env.shown().contains(&ask));
+    env.scroll_main(-600.);
+    env.scroll_main(-600.);
+
+    let (_, body) = env.newest(|ix| format!("hit-body-{ix}"));
+    env.click_at(end_of_line(body), Modifiers::default());
+    assert_eq!(env.editing().map(|e| e.1), Some(ask.clone()));
+    env.keys("cmd-a");
+    env.type_text("Ask about relay quota");
+    env.idle_flush();
+    assert_eq!(
+        env.editing().map(|e| (e.0, e.1)),
+        Some((notes.clone(), ask.clone())),
+        "the editor stays open across the flush and the index refresh"
+    );
+    assert!(
+        env.shown().contains(&ask),
+        "the edited row stays although it no longer links here"
+    );
+    env.type_text("x");
+    env.type_text("y");
+    env.type_text("z");
+    env.idle_flush();
+    assert_eq!(env.editing().map(|e| e.1), Some(ask.clone()));
+    assert_eq!(
+        env.text(&ask),
+        "Ask about relay quotaxyz",
+        "no keystroke was lost"
+    );
+    assert!(env.shown().contains(&ask), "the row is still in the panel");
+
+    env.keys("escape");
+    env.idle_flush();
+    assert_eq!(env.editing(), None);
+    assert!(
+        !env.shown().contains(&ask),
+        "after the edit ends, the refresh drops the row"
+    );
+
+    for _ in 0..4 {
+        if env.text(&ask).contains("[[Ana]]") {
+            break;
+        }
+        env.undo();
+    }
+    env.idle_flush();
+    assert_eq!(env.text(&ask), ASK, "Cmd+Z brings the link back");
+    assert!(env.shown().contains(&ask), "and the row with it");
 }
