@@ -505,7 +505,7 @@ impl Root {
                 // (MC-1); with neither, there is no server. It lives in a slot the inbox
                 // reads every tick, because Settings → Assistants may start or stop it
                 // while this app runs (MC-12).
-                let api = api_launch::ApiSlot::new(api_launch::start(config, &path));
+                let api = api_launch::launch(config, &path, cx);
                 let assistants = assistants::Coordinator::install(&path, config, api.clone(), cx);
                 let (ws2, app2) = (ws.clone(), app.clone());
                 let inbox = cx.spawn_in(window, async move |_, cx| loop {

@@ -3,7 +3,9 @@ pub mod cli;
 pub mod mcp;
 pub mod paths;
 mod secret;
+mod stop;
 pub mod sync_cli;
+mod sync_rounds;
 pub mod sync_target;
 
 use anyhow::{bail, Result};
