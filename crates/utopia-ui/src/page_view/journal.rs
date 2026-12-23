@@ -221,7 +221,7 @@ impl PageView {
             let refs = day
                 .page
                 .as_ref()
-                .and_then(|p| refs_cache.get(p))
+                .and_then(|p| Some(self.keep_pinned(p, refs_cache.get(p)?)))
                 .filter(|r| !r.groups.is_empty());
             let open = !day.rows.is_empty() || refs.is_some();
             if open {
@@ -261,7 +261,7 @@ impl PageView {
                         });
                         if !collapsed {
                             let day_title = headings[heading_ix].title.clone();
-                            self.push_ref_groups(refs, Some(day_title), &mut items, cx);
+                            self.push_ref_groups(&page, &refs, Some(day_title), &mut items, cx);
                             items.push(Item::RefsEnd);
                         }
                     }

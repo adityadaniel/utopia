@@ -55,6 +55,7 @@ impl PageView {
         }
         if matches!(event, EditorEvent::Blurred) {
             self.finish_property_edit(cx);
+            self.drop_stale_reference_edit(cx);
             let host = cx.entity_id();
             let editing_here = editor.read(cx).target().is_some_and(|t| t.host == host);
             if self.focused_rows > 0 || editing_here {
@@ -65,6 +66,9 @@ impl PageView {
         }
         let Some(t) = target else { return };
         if t.host != cx.entity_id() {
+            return;
+        }
+        if self.edits_in_reference(&t.block) && !super::ref_edit::allowed_in_reference(event) {
             return;
         }
         self.rebuild_if_dirty(cx);

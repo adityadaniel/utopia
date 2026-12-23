@@ -150,6 +150,11 @@ impl PageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(edit) = self.reference_edit_for(&page, &block) {
+            self.edit_in_reference(edit, caret, window, cx);
+            return;
+        }
+        self.drop_reference_edit();
         self.clear_block_selection(cx);
         let composing = self.editor.read(cx).composing();
         let previous = self.property_edit.take();

@@ -144,6 +144,7 @@ impl PageView {
                         let (Ok(i) | Err(i)) = ix;
                         let caret = (prefix + rendered.source_offset(i)).min(end);
                         cx.stop_propagation();
+                        this.drop_reference_edit();
                         this.editor.update(cx, |e, cx| e.vim_click_entry(cx));
                         this.edit(
                             r.page.clone(),
@@ -165,7 +166,8 @@ impl PageView {
         let lh = density.line_height();
         let vpad = density.block_spacing() / 2.;
         let host = cx.entity_id();
-        let editing = self.editor.read(cx).is_editing(host, &r.page, &r.block);
+        let editing = self.editor.read(cx).is_editing(host, &r.page, &r.block)
+            && !self.edits_in_reference(&r.block);
         let indent = self.indent_step(cx);
         let step = r.depth.min(MAX_VISUAL_DEPTH) as f32 * indent;
         let line = match r.kind {

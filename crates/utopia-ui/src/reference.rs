@@ -15,7 +15,8 @@ use utopia_store::{BlockRefStatus, RefChild, RefHit, Store};
 
 use crate::rich::{self, ChipState, LinkTarget};
 use crate::theme::{
-    code_mono, Theme, CAPTION_SIZE, CODE_TEXT_SIZE, RADIUS_CONTROL, REFERENCE, TODO_GAP,
+    code_mono, Theme, CAPTION_SIZE, CODE_TEXT_SIZE, EDIT_RING, RADIUS_CONTROL, REFERENCE, SPACING,
+    TODO_GAP,
 };
 use crate::todo_box::todo_box;
 use utopia_core::markdown::code_language;
@@ -38,6 +39,20 @@ pub struct RefRow<'a> {
     /// The first children of the referencing block and how many more there are (LR-4).
     pub children: &'a [RefChild],
     pub hidden: usize,
+    pub editing: Option<InPlace>,
+}
+
+pub struct InPlace {
+    pub child: Option<usize>,
+    pub editor: AnyElement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefSpot {
+    pub ix: usize,
+    pub page: PageId,
+    pub hit: BlockId,
+    pub block: BlockId,
 }
 
 impl<'a> RefRow<'a> {
@@ -48,6 +63,7 @@ impl<'a> RefRow<'a> {
             hit,
             children: &[],
             hidden: 0,
+            editing: None,
         }
     }
 }
@@ -56,6 +72,8 @@ impl<'a> RefRow<'a> {
 /// "open this page here" (a `PageView` emits an event, the workspace switches panes), so the
 /// row calls back into the view that hosts it instead of hard-coding one.
 pub trait RefRowHost: Sized {
+    const EDITS_IN_PLACE: bool = false;
+
     /// The row itself was clicked: show `page` with `block` focused.
     fn open_reference(
         &mut self,
@@ -104,6 +122,16 @@ pub trait RefRowHost: Sized {
         window: &mut Window,
         cx: &mut Context<Self>,
     );
+
+    fn edit_reference(
+        &mut self,
+        spot: RefSpot,
+        _caret: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_reference(spot.page, spot.block, false, window, cx)
+    }
 }
 
 /// One block body, shaped and bound to its layout so a click can tell a chip from prose.
@@ -111,6 +139,8 @@ struct Body {
     element: AnyElement,
     layout: gpui::TextLayout,
     rendered: rich::Rendered,
+    prefix: usize,
+    source_len: usize,
 }
 
 struct Tick<H> {
@@ -185,11 +215,12 @@ fn body(
     self_titles: &[String],
 ) -> Body {
     let code = (kind == BlockKind::Code).then(|| match code_language(text) {
-        Some((lang, shown, _)) => (Some(lang), shown),
-        None => (None, text),
+        Some((lang, shown, skip)) => (Some(lang), shown, skip),
+        None => (None, text, 0),
     });
+    let prefix = code.as_ref().map_or(0, |(_, _, skip)| *skip);
     let rendered = match &code {
-        Some((lang, shown)) => rich::render_verbatim(
+        Some((lang, shown, _)) => rich::render_verbatim(
             shown,
             lang.as_deref()
                 .map_or_else(Vec::new, |l| crate::syntax::highlights(l, shown, 0, theme)),
@@ -206,7 +237,7 @@ fn body(
     let layout = styled.layout().clone();
     let links: Vec<Range<usize>> = rendered.links.iter().map(|(r, _)| r.clone()).collect();
     let chips = rendered.chips.clone();
-    let language = code.and_then(|(lang, _)| lang).map(|lang| {
+    let language = code.and_then(|(lang, _, _)| lang).map(|lang| {
         div()
             .flex()
             .justify_end()
@@ -227,7 +258,85 @@ fn body(
             .into_any_element(),
         layout,
         rendered,
+        prefix,
+        source_len: text.len(),
     }
+}
+
+struct Line<H> {
+    host: Entity<H>,
+    spot: RefSpot,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn text_cell<H: RefRowHost + 'static>(
+    cell: Div,
+    kind: BlockKind,
+    checked: bool,
+    body: Body,
+    editor: Option<AnyElement>,
+    ring: String,
+    th: &Theme,
+    line: Line<H>,
+) -> AnyElement {
+    if let Some(editor) = editor {
+        return cell
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .debug_selector(move || ring)
+                    .mx(px(-(SPACING[0] + EDIT_RING)))
+                    .my(px(-EDIT_RING))
+                    .px(px(SPACING[0]))
+                    .border(px(EDIT_RING))
+                    .border_color(th.link)
+                    .bg(th.paper)
+                    .rounded(px(RADIUS_CONTROL))
+                    .child(editor),
+            )
+            .into_any_element();
+    }
+    let Body {
+        element,
+        layout,
+        rendered,
+        prefix,
+        source_len,
+    } = body;
+    text_look(cell, kind, checked, th)
+        .when(H::EDITS_IN_PLACE, |d| d.cursor_text())
+        .child(element)
+        .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+            cx.stop_propagation();
+            let Line { host, spot } = &line;
+            let at = layout.index_for_position(e.position);
+            if let Some(target) = at.ok().and_then(|i| rendered.link_at(i).cloned()) {
+                host.update(cx, |this, cx| {
+                    this.follow_reference(target, e.modifiers.shift, window, cx)
+                });
+                return;
+            }
+            if e.modifiers.shift {
+                host.update(cx, |this, cx| {
+                    this.open_reference(spot.page.clone(), spot.block.clone(), true, window, cx)
+                });
+                return;
+            }
+            let (Ok(i) | Err(i)) = at;
+            let caret = (prefix + rendered.source_offset(i)).min(source_len);
+            host.update(cx, |this, cx| {
+                this.edit_reference(spot.clone(), caret, window, cx)
+            });
+        })
+        .into_any_element()
+}
+
+fn bullet(selector: String, th: &Theme) -> Div {
+    div()
+        .debug_selector(move || selector)
+        .w(px(14.))
+        .text_color(th.bullet)
+        .child("•")
 }
 
 /// A reference row. `prefix` + `ix` name the block's body for `debug_selector` (tests read
@@ -249,7 +358,26 @@ pub fn reference_row<H: RefRowHost + 'static>(
     let th = theme.clone();
     let hit = row.hit;
     let (page, block) = (hit.page.clone(), hit.block.clone());
-    let bullet = || div().w(px(14.)).text_color(th.bullet).child("•");
+    let RefRow {
+        children,
+        hidden,
+        editing,
+        ..
+    } = row;
+    let (edit_child, mut editor) = match editing {
+        Some(InPlace { child, editor }) => (child, Some(editor)),
+        None => (None, None),
+    };
+    let edited = editor.is_some();
+    let spot = |block: &BlockId| Line {
+        host: host.clone(),
+        spot: RefSpot {
+            ix,
+            page: page.clone(),
+            hit: hit.block.clone(),
+            block: block.clone(),
+        },
+    };
 
     // LR-3 with DESIGN.md §3.7: the ancestors above the block, each clickable. The group
     // header right above already names the page, so the path starts at the first ancestor
@@ -314,9 +442,9 @@ pub fn reference_row<H: RefRowHost + 'static>(
 
     // LR-4: the first children inline, then a chip that opens the rest. Each child is its
     // own shaped text, so it gets its own hit-testing: a link inside it is followed, and a
-    // click on anything else falls through to the row, which opens the referencing block.
+    // click on anything else edits it or, on its bullet, opens it.
     let mut kids = div().flex().flex_col();
-    for (i, child) in row.children.iter().enumerate() {
+    for (i, child) in children.iter().enumerate() {
         let child_body = body(
             &child.text,
             child.kind,
@@ -327,6 +455,8 @@ pub fn reference_row<H: RefRowHost + 'static>(
             self_titles,
         );
         let child_host = host.clone();
+        let (open_page, open_block) = (page.clone(), child.block.clone());
+        let child_editor = editor.take_if(|_| edit_child == Some(i));
         kids = kids.child(
             div()
                 .debug_selector(|| format!("hit-child-{ix}-{i}"))
@@ -335,7 +465,7 @@ pub fn reference_row<H: RefRowHost + 'static>(
                 .pl_1()
                 .border_l_1()
                 .border_color(th.line)
-                .child(bullet())
+                .child(bullet(format!("hit-child-bullet-{ix}-{i}"), &th))
                 .children(to_do_box(
                     child.kind,
                     child.checked,
@@ -347,37 +477,38 @@ pub fn reference_row<H: RefRowHost + 'static>(
                         block: child.block.clone(),
                     },
                 ))
-                .child(
-                    text_look(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .debug_selector(|| format!("hit-child-text-{ix}-{i}")),
-                        child.kind,
-                        child.checked,
-                        &th,
-                    )
-                    .child(child_body.element),
-                )
+                .child(text_cell(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector(|| format!("hit-child-text-{ix}-{i}")),
+                    child.kind,
+                    child.checked,
+                    child_body,
+                    child_editor,
+                    format!("hit-child-ring-{ix}-{i}"),
+                    &th,
+                    spot(&child.block),
+                ))
                 .on_mouse_down(MouseButton::Left, move |e, window, cx| {
-                    let Ok(i) = child_body.layout.index_for_position(e.position) else {
-                        return;
-                    };
-                    let Some(target) = child_body.rendered.link_at(i).cloned() else {
-                        return;
-                    };
                     cx.stop_propagation();
                     child_host.update(cx, |this, cx| {
-                        this.follow_reference(target, e.modifiers.shift, window, cx)
+                        this.open_reference(
+                            open_page.clone(),
+                            open_block.clone(),
+                            e.modifiers.shift,
+                            window,
+                            cx,
+                        )
                     });
                 }),
         );
     }
-    let more = (row.hidden > 0).then(|| {
+    let more = (hidden > 0).then(|| {
         let block = block.clone();
         div()
             .id(("hit-more", ix))
-            .debug_selector(|| format!("hit-more-{ix}-{}", row.hidden))
+            .debug_selector(|| format!("hit-more-{ix}-{hidden}"))
             .ml(px(28.))
             .px_2()
             .rounded(px(crate::theme::RADIUS_CONTROL))
@@ -385,7 +516,7 @@ pub fn reference_row<H: RefRowHost + 'static>(
             .text_color(th.link)
             .cursor_pointer()
             .hover(|s| s.bg(th.hover))
-            .child(format!("+{} more", row.hidden))
+            .child(format!("+{hidden} more"))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 // The chip is inside the hit row, whose click opens the block.
                 cx.stop_propagation();
@@ -394,6 +525,7 @@ pub fn reference_row<H: RefRowHost + 'static>(
                 });
             })
     });
+    let main_editor = editor.take_if(|_| edit_child.is_none());
 
     div()
         .id(("reference", ix))
@@ -407,12 +539,12 @@ pub fn reference_row<H: RefRowHost + 'static>(
         .flex()
         .flex_col()
         .cursor_pointer()
-        .hover(|d| d.bg(th.hover))
+        .when(!edited, |d| d.hover(|d| d.bg(th.hover)))
         .when(!hit.breadcrumb.is_empty(), |d| d.child(path))
         .child(
             div()
                 .flex()
-                .child(bullet())
+                .child(bullet(format!("{prefix}-bullet-{ix}"), &th))
                 .children(to_do_box(
                     hit.kind,
                     hit.checked,
@@ -426,31 +558,23 @@ pub fn reference_row<H: RefRowHost + 'static>(
                 ))
                 // A flex item's minimum width is its unwrapped text unless `min_w_0`, so
                 // the body would run wide instead of wrapping at the panel's edge.
-                .child(
-                    text_look(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .debug_selector(|| format!("{prefix}-{ix}")),
-                        hit.kind,
-                        hit.checked,
-                        &th,
-                    )
-                    .child(main_body.element),
-                ),
+                .child(text_cell(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector(|| format!("{prefix}-{ix}")),
+                    hit.kind,
+                    hit.checked,
+                    main_body,
+                    main_editor,
+                    format!("{prefix}-ring-{ix}"),
+                    &th,
+                    spot(&hit.block),
+                )),
         )
-        .when(!row.children.is_empty(), |d| d.child(kids))
+        .when(!children.is_empty(), |d| d.child(kids))
         .children(more)
         .on_mouse_down(MouseButton::Left, move |e, window, cx| {
-            if let Ok(i) = main_body.layout.index_for_position(e.position) {
-                if let Some(target) = main_body.rendered.link_at(i).cloned() {
-                    cx.stop_propagation();
-                    row_host.update(cx, |this, cx| {
-                        this.follow_reference(target, e.modifiers.shift, window, cx)
-                    });
-                    return;
-                }
-            }
             row_host.update(cx, |this, cx| {
                 this.open_reference(page.clone(), block.clone(), e.modifiers.shift, window, cx)
             });
