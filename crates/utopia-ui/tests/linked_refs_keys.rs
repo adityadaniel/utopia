@@ -201,3 +201,65 @@ fn ac_le_5_enter_in_an_inline_child_makes_the_next_sibling_child(cx: &mut TestAp
     env.undo();
     assert_eq!(env.outline(), outline, "typing and Enter are one step each");
 }
+
+impl Env<'_> {
+    fn panel_lines(&mut self) -> Vec<BlockId> {
+        self.reference_rows()
+            .into_iter()
+            .flat_map(|(_, hit, children)| std::iter::once(hit).chain(children))
+            .collect()
+    }
+}
+
+#[gpui::test]
+fn ac_le_6_up_and_down_walk_the_reference_lines_and_stop_at_the_panel_edges(
+    cx: &mut TestAppContext,
+) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let plan = env.plan();
+    let lines = env.panel_lines();
+    let at = lines.iter().position(|l| l == &plan).unwrap();
+    assert_eq!(
+        env.children_shown(&plan).len(),
+        2,
+        "the plan shows two children"
+    );
+    assert_eq!(lines.len(), at + 4, "the plan, two children, then one more");
+    let outline = env.outline();
+    env.edit_hit_end(&plan);
+
+    for line in &lines[at + 1..] {
+        env.keys("down");
+        assert_eq!(env.editing_block().as_ref(), Some(line), "Down");
+    }
+    env.keys("down");
+    assert_eq!(
+        env.editing_block().as_ref(),
+        lines.last(),
+        "at the last reference of the panel the caret stays"
+    );
+    for line in lines[..lines.len() - 1].iter().rev() {
+        env.keys("up");
+        assert_eq!(env.editing_block().as_ref(), Some(line), "Up");
+    }
+    env.keys("up");
+    assert_eq!(
+        env.editing_block().as_ref(),
+        lines.first(),
+        "at the first reference the caret stays"
+    );
+    assert_eq!(env.outline(), outline, "the arrows write nothing");
+    assert_eq!(env.main_page(), Some(env.seeded.ana.clone()));
+
+    let ask = env.seeded.ask.clone();
+    let ix = env.row_of(&ask);
+    let (_, body) = env.find(|_| format!("hit-body-{ix}"));
+    env.click_at(end_of_line(body), Modifiers::default());
+    assert_eq!(
+        env.editing_block(),
+        Some(ask),
+        "a click on another reference's text moves the edit there"
+    );
+    assert_eq!(env.frame_queries(), 0);
+}

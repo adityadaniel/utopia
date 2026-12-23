@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use gpui::{prelude::*, Context, Window};
+use gpui::{prelude::*, px, Context, Pixels, Window};
 use utopia_core::outline::{self, Plan};
 use utopia_core::{BlockId, Command, DomainError, PageId, PageState};
 use utopia_store::{LinkedRefs, PageRow, RefChild, RefChildren, RefGroup, RefHit};
@@ -339,15 +339,85 @@ impl PageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let EditorEvent::Split { caret } = event {
-            let caret = *caret;
-            self.run_in_reference(edit.clone(), window, cx, move |st| {
-                if edit.on_child() {
-                    return outline::split_block(st, &edit.block, caret, true);
-                }
-                split_into_first_child(st, &edit.hit, caret)
-            });
+        match event {
+            EditorEvent::Split { caret } => {
+                let caret = *caret;
+                self.run_in_reference(edit.clone(), window, cx, move |st| {
+                    if edit.on_child() {
+                        return outline::split_block(st, &edit.block, caret, true);
+                    }
+                    split_into_first_child(st, &edit.hit, caret)
+                });
+            }
+            EditorEvent::Navigate { up, x, count } => {
+                self.step_in_panel(edit, *up, x.unwrap_or(px(0.)), (*count).max(1), window, cx)
+            }
+            _ => {}
         }
+    }
+
+    fn step_in_panel(
+        &mut self,
+        edit: RefEdit,
+        up: bool,
+        x: Pixels,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines: Vec<(usize, PageId, BlockId, BlockId)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, i)| match i {
+                Item::Hit {
+                    panel,
+                    hit,
+                    children,
+                    ..
+                } if panel == &edit.panel => Some((ix, hit, children)),
+                _ => None,
+            })
+            .flat_map(|(ix, hit, children)| {
+                std::iter::once(hit.block.clone())
+                    .chain(children.iter().map(|c| c.block.clone()))
+                    .map(move |b| (ix, hit.page.clone(), hit.block.clone(), b))
+            })
+            .collect();
+        let Some(at) = lines
+            .iter()
+            .position(|l| l.2 == edit.hit && l.3 == edit.block)
+        else {
+            return;
+        };
+        let to = if up {
+            at.saturating_sub(count)
+        } else {
+            (at + count).min(lines.len() - 1)
+        };
+        if to == at {
+            return;
+        }
+        let (ix, page, hit, block) = lines[to].clone();
+        let len = self.app.update(cx, |app, _| {
+            app.store
+                .page_state(&page)
+                .ok()
+                .and_then(|st| st.block(&block).map(|b| b.text.len()))
+        });
+        let Some(len) = len else { return };
+        let next = if hit == edit.hit {
+            edit.with_block(block)
+        } else {
+            self.reference_edit(edit.panel.clone(), page, hit, block)
+        };
+        let (caret, goal) = if up {
+            (len, Goal::LastLine(x))
+        } else {
+            (0, Goal::FirstLine(x))
+        };
+        self.edit_in_reference(next, Some(caret), Some(goal), window, cx);
+        self.list.scroll_to_reveal_item(ix);
     }
 
     fn run_in_reference(
