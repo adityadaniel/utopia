@@ -1,0 +1,203 @@
+mod linked_refs;
+
+use gpui::{Modifiers, TestAppContext};
+use linked_refs::*;
+use utopia_core::BlockId;
+
+const ABOUT: &str = " about relay quota";
+
+impl Env<'_> {
+    fn reference_rows(&mut self) -> Vec<(usize, BlockId, Vec<BlockId>)> {
+        self.cx.run_until_parked();
+        self.ws
+            .update(self.cx, |w, cx| w.main_view().read(cx).reference_rows())
+    }
+
+    fn row_of(&mut self, hit: &BlockId) -> usize {
+        self.reference_rows()
+            .into_iter()
+            .find(|(_, h, _)| h == hit)
+            .map(|(ix, _, _)| ix)
+            .unwrap_or_else(|| panic!("{hit} is not a reference row"))
+    }
+
+    fn children_shown(&mut self, hit: &BlockId) -> Vec<BlockId> {
+        self.reference_rows()
+            .into_iter()
+            .find(|(_, h, _)| h == hit)
+            .map(|(_, _, c)| c)
+            .unwrap_or_default()
+    }
+
+    fn live_children(&mut self, parent: &BlockId) -> Vec<BlockId> {
+        let notes = self.seeded.notes.clone();
+        self.app.update(self.cx, |app, _| {
+            app.store
+                .page_state(&notes)
+                .unwrap()
+                .live_children(Some(parent))
+        })
+    }
+
+    fn parent(&mut self, block: &BlockId) -> Option<BlockId> {
+        let notes = self.seeded.notes.clone();
+        self.app.update(self.cx, |app, _| {
+            app.store.page_state(&notes).unwrap().parent_of(block)
+        })
+    }
+
+    fn edit_hit_end(&mut self, hit: &BlockId) {
+        self.scroll_main(-600.);
+        self.scroll_main(-600.);
+        let ix = self.row_of(hit);
+        let (_, body) = self.find(|_| format!("hit-body-{ix}"));
+        self.click_at(end_of_line(body), Modifiers::default());
+        assert_eq!(self.editing().map(|e| e.1), Some(hit.clone()));
+    }
+
+    fn edit_child_end(&mut self, hit: &BlockId, child: usize) {
+        self.scroll_main(-600.);
+        self.scroll_main(-600.);
+        let ix = self.row_of(hit);
+        let (_, body) = self.find(|_| format!("hit-child-body-{ix}-{child}"));
+        self.click_at(end_of_line(body), Modifiers::default());
+    }
+
+    fn editing_block(&mut self) -> Option<BlockId> {
+        self.editing().map(|e| e.1)
+    }
+
+    fn plan(&mut self) -> BlockId {
+        let pack = self.seeded.pack.clone();
+        self.parent(&pack).expect("Pack is under the plan")
+    }
+}
+
+#[gpui::test]
+fn ac_le_5_enter_at_the_end_of_the_referencing_block_makes_an_empty_first_child(
+    cx: &mut TestAppContext,
+) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let ask = env.seeded.ask.clone();
+    let outline = env.outline();
+    env.edit_hit_end(&ask);
+
+    env.keys("enter");
+    let kids = env.live_children(&ask);
+    assert_eq!(
+        kids.len(),
+        1,
+        "Enter made one child of the referencing block"
+    );
+    let child = kids[0].clone();
+    assert_eq!(env.text(&child), "");
+    assert_eq!(env.text(&ask), ASK, "no text moved");
+    assert_eq!(
+        env.editing().map(|e| (e.1, e.2)),
+        Some((child.clone(), 0)),
+        "the new child takes the caret"
+    );
+    assert_eq!(env.children_shown(&ask), vec![child.clone()]);
+
+    env.undo();
+    assert_eq!(env.outline(), outline, "one Cmd+Z takes the Enter back");
+    assert_eq!(env.editing_block(), Some(ask.clone()), "the caret is back");
+
+    env.keys("enter");
+    env.type_text("Quota is 2 GB");
+    let child = env.live_children(&ask)[0].clone();
+    env.keys("escape");
+    env.idle_flush();
+    assert_eq!(env.text(&child), "Quota is 2 GB");
+    assert_eq!(
+        env.children_shown(&ask),
+        vec![child],
+        "after the index refresh the panel shows the new child"
+    );
+    assert_eq!(env.frame_queries(), 0, "no frame read reference children");
+}
+
+#[gpui::test]
+fn ac_le_5_enter_after_the_link_moves_the_rest_into_a_first_child(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let ask = env.seeded.ask.clone();
+    let outline = env.outline();
+    env.edit_hit_end(&ask);
+    env.keys(&vec!["left"; ABOUT.len()].join(" "));
+
+    env.keys("enter");
+    assert_eq!(env.text(&ask), "Ask [[Ana]]", "the link stays on the block");
+    let kids = env.live_children(&ask);
+    assert_eq!(kids.len(), 1);
+    assert_eq!(env.text(&kids[0]), ABOUT, "the rest is the first child");
+    assert_eq!(env.editing_block(), Some(kids[0].clone()));
+    env.idle_flush();
+    assert!(
+        env.shown().contains(&ask),
+        "the reference is still in the panel"
+    );
+    assert_eq!(env.children_shown(&ask), kids);
+
+    env.undo();
+    assert_eq!(env.outline(), outline, "one undo step");
+    assert_eq!(env.text(&ask), ASK);
+}
+
+#[gpui::test]
+fn ac_le_5_enter_at_the_start_makes_an_empty_first_child_above_the_others(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let plan = env.plan();
+    let before = env.live_children(&plan);
+    let text = env.text(&plan);
+    env.edit_hit_end(&plan);
+    env.keys("home");
+    assert_eq!(env.editing().map(|e| e.2), Some(0));
+
+    env.keys("enter");
+    let kids = env.live_children(&plan);
+    assert_eq!(kids.len(), before.len() + 1);
+    assert_eq!(&kids[1..], &before[..], "the new child comes first");
+    assert_eq!(env.text(&kids[0]), "");
+    assert_eq!(env.text(&plan), text, "no text moved");
+    assert_eq!(env.editing_block(), Some(kids[0].clone()));
+    env.idle_flush();
+    assert_eq!(
+        env.children_shown(&plan),
+        kids,
+        "the block shows all its children now"
+    );
+}
+
+#[gpui::test]
+fn ac_le_5_enter_in_an_inline_child_makes_the_next_sibling_child(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let (plan, pack) = (env.plan(), env.seeded.pack.clone());
+    let outline = env.outline();
+    env.edit_child_end(&plan, 1);
+    assert_eq!(env.editing_block(), Some(pack.clone()));
+
+    env.keys("enter");
+    let kids = env.live_children(&plan);
+    let at = kids.iter().position(|k| k == &pack).unwrap();
+    let new = kids[at + 1].clone();
+    assert_eq!(kids.len(), 4, "one new sibling child");
+    assert_eq!(env.text(&new), "");
+    assert_eq!(env.text(&pack), "Pack");
+    assert_eq!(env.editing_block(), Some(new.clone()));
+    env.type_text("Tape");
+    env.keys("escape");
+    env.idle_flush();
+    assert_eq!(
+        env.children_shown(&plan),
+        kids,
+        "the panel shows every child, the new one too"
+    );
+
+    env.undo();
+    env.undo();
+    assert_eq!(env.outline(), outline, "typing and Enter are one step each");
+}

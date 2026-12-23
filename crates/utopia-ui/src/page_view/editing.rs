@@ -68,8 +68,12 @@ impl PageView {
         if t.host != cx.entity_id() {
             return;
         }
-        if self.edits_in_reference(&t.block) && !super::ref_edit::allowed_in_reference(event) {
-            return;
+        if let Some(edit) = self.ref_edit.clone().filter(|r| r.block == t.block) {
+            if !super::ref_edit::allowed_in_reference(event) {
+                self.rebuild_if_dirty(cx);
+                self.on_reference_key(edit, event, window, cx);
+                return;
+            }
         }
         self.rebuild_if_dirty(cx);
         match event {
