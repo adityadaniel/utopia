@@ -470,8 +470,8 @@ down instead.
   *why* goes into a name, a type, a test or an ADR in `docs/adr/`, and a shortcut goes into the
   `comment-excuse` tracking issue. Only `// SAFETY:` on an `unsafe` block is allowed. A ratchet
   enforces it: `xtask/comment-baseline.txt` holds the comment lines each file may still have, and
-  `cargo test --workspace` fails when a file has more, or fewer without
-  `cargo run -p xtask -- comments --update`. `/delete-comment <path>`
+  `cargo test --workspace` fails when a file has more (fewer passes; `make comments
+  ARGS=--update` records the lower counts when you choose, so a branch need not touch the file). `/delete-comment <path>`
   (`.claude/skills/delete-comment/SKILL.md`) sweeps a crate and tightens the ratchet.
 - **Max 1,000 lines per file.** Keep every source file at or under 1,000 lines. Never create a
   source file over 1,000 lines, and when a change pushes a file past 1,000 lines — or when

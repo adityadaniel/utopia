@@ -38,9 +38,12 @@ so `"http://"` is not a comment) and counts the lines that hold a comment.
 - `the_repository_holds_the_comment_ratchet` runs in `cargo test --workspace`, so
   `make check` and CI fail when a file holds more comment lines than its baseline, or when a
   file that is not in the baseline holds any.
-- A file that holds fewer also fails, until `cargo run -p xtask -- comments --update`
-  writes the lower count. So the ratchet only moves down, and every PR that deletes comments
-  records it.
+- A file that holds fewer passes; `comments --check` prints a note. `cargo run -p xtask --
+  comments --update` writes the lower counts when someone chooses to (the `/delete-comment`
+  skill does it after a sweep). Until then a file may get comments back up to its old count.
+  Before 2026-12-23 a lower count also failed, so every branch that deleted a comment had to
+  edit the baseline, and two such branches had a merge conflict in it; the owner chose to
+  accept the slack instead (#148).
 - `--update` refuses to raise a count; `--allow-growth` exists only for a file that moved.
 - `comments --list <path>` prints the comments in a path, `comments --strip <path>` deletes
   them (not the SAFETY ones), and `comments --total` prints what is left.

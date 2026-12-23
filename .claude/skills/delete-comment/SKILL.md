@@ -1,6 +1,6 @@
 ---
 name: delete-comment
-description: Sweep code comments out of a part of Utopia and tighten the comment ratchet (ADR 0001). Sort each comment into Tautology, Excuse, Stale or Decision record; delete the first three, move decision records into docs/adr/, add excuses to the comment-sweep tracking issue. Use when the user runs /delete-comment [path…], asks to delete or sweep comments, or a ratchet failure says "fewer comments than the ratchet records".
+description: Sweep code comments out of a part of Utopia and tighten the comment ratchet (ADR 0001). Sort each comment into Tautology, Excuse, Stale or Decision record; delete the first three, move decision records into docs/adr/, add excuses to the comment-sweep tracking issue. Use when the user runs /delete-comment [path…], asks to delete or sweep comments.
 ---
 
 # /delete-comment [path…]

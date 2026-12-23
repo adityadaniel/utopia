@@ -1,7 +1,9 @@
 # 0020. Reversed refusals: depth, iOS Connect, and the MCP outline
 
-Status: Accepted (2026-12-23), each decision open to the owner. Source: issue #146 (audit
-batch 4). PRD §6.1, FR-2.9, §13.8 (MC-8, MC-10), ios-prd IO-10. Code:
+Status: Accepted (2026-12-23). On 2026-12-23 the owner answered "follow the PRD": where the PRD
+says something, it wins. Decision 1 is PRD §6.1 and FR-2.9 as written, so it stands. The PRD
+gives no number for the outline cap (decision 5), so the measured 5,000 stays. Source: issue
+#146 (audit batch 4). PRD §6.1, FR-2.9, §13.8 (MC-8, MC-10), ios-prd IO-10. Code:
 `crates/utopia-core/src/outline/drop.rs`, `crates/utopia-core/src/markdown.rs`,
 `crates/utopia-store/src/extras.rs` (`drop_block_to_page`), `crates/utopia-store/src/append.rs`,
 `crates/utopia-api/src/lib.rs` (`MAX_OUTLINE_BLOCKS`), `crates/utopia-mcp/src/tools.rs`,
