@@ -151,9 +151,8 @@ other caller and is gone. The outline format, `graph.json` and `graph.opml` are 
 - The vault opens and reads like notes in Obsidian, and a reader of the raw files sees
   prose instead of a 2-space outline. Hierarchy under headings shows as sections. Under
   other blocks it shows as lists.
-- The export is no longer the input format of any importer. Re-importing it would need a
-  Markdown importer that reads paragraphs and sections back into blocks; none exists, and
-  Roam JSON stays the import path.
+- `import-markdown` reads this format back (ADR 0021). When this decision was made no
+  importer could, and the round trip then changed the export in the ways listed below.
 - The cost is one more pass. `Vault::new` walks every live block once: it parses refs,
   finds blob markup and records anchors. Then each block is parsed once more while it is
   written. A link costs one `normalize_title` and two hash lookups, with no query per link.
@@ -173,14 +172,31 @@ other caller and is gone. The outline format, `graph.json` and `graph.opml` are 
   - `\![[Page]]` read as text plus a link (CommonMark says so);
   - a block `%%draft%%` (an Obsidian comment) or a line `$$` (a math block) is written as
     is and may hide text;
-  - a block ending in ` ^2` (`area in m ^2`) may be read as a block id;
-  - a referenced block with an interior blank line writes `a\n\nb ^id`, so the id names
-    only the second paragraph;
   - an attachment named `notes.md` becomes a note at `attachments/notes.md`, and an
     unresolved `[[notes]]` may land on it; a page titled `cat.png` beside an attachment
     `cat.png` may do the same;
   - an empty to-do is `- [ ]` with nothing after it, which may show as text rather than
     a checkbox.
+- **Changes for the round trip** (2026-12-23, ADR 0021 MI-7). Each one is a case where an
+  export, an import and a second export gave different files, or where the first export
+  said something the graph did not:
+  1. The later lines of a multi-line heading are a separate paragraph, after a blank line.
+     Right under the heading they read as that paragraph anyway. They also get the escape
+     for a label that is opened on one line and closed on a later one.
+  2. Two or more blank lines inside a top-level block become one. Markdown gives them no
+     more meaning than one.
+  3. In a top-level block with a blank line inside, the `^id` goes on the first paragraph,
+     so the id names the start of the block and not its end.
+  4. A line that ends in ` ^word`, or is only `^word`, gets a backslash (`area in m \^2`),
+     so text is never read as a block id.
+  5. When a page's first alias would be read as the page's real title (it makes the same
+     file name), the title is written before it in `aliases`.
+  6. An attachment whose bytes are not on this device keeps its `blob:` markup. A link to
+     a file that is not in the folder said that it was.
+  7. A file name is cut at 120 characters before the last dots and spaces are removed, so
+     a name that is sanitized twice does not change.
+  8. The label of a reference to a block with an image or a PDF uses the attachment's file
+     name, which is the name the import knows.
 - Known gaps: inline HTML in the middle of a line is rendered by Obsidian (only a line
   that starts an HTML block is escaped). A `|` or `]` inside a link's display text is
   written as is. `==` in a block's text becomes a highlight. Collapse state is not

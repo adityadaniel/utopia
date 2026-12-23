@@ -1,6 +1,6 @@
 # 0021. Markdown import reads the files, as the inverse of the export
 
-Status: Proposed (2026-12-23). Source: `crates/utopia-core/src/vault_import.rs`,
+Status: Accepted (2026-12-23). Source: `crates/utopia-core/src/vault_import.rs`,
 `crates/utopia-store/src/import_markdown.rs` (PRD Appendix B.2 MI-1 to MI-11, §2.3
 principles 7 and 8, G4). Changes ADR 0016 where the round trip showed a gap.
 
@@ -30,9 +30,54 @@ paragraphs and sections back into blocks.
    backslash before a line that would start a construct. The import drops a backslash only if
    escaping the result gives the same line again, so no rule is kept twice.
 5. **Existing pages** (MI-6) get the imported blocks after their own, as `import_roam_json`
-   does. An alias that names another page or a date is skipped and reported.
+   does. A new alias from the file is added to the page. An alias that names another page
+   or a date is skipped and reported.
 6. **A repeat import** (MI-9) follows `import_roam_json`: a block keeps its `^id` when the id is
    free and gets a fresh one when it is taken. So a second import appends a second copy. The
    references inside that copy point to the copy.
 7. **A dry run** imports into a temporary copy of the graph and deletes it. The counts are
    the real ones, and the graph file is not opened.
+8. **A link keeps the words it shows.** Utopia has no link with a separate display text. When
+   the words name the same page (its title, an alias or the same day), the link becomes
+   `[[words]]`, which is what the export was made from. When they do not, it becomes
+   `words ([[Title]])`. A block link with its own words becomes `words ((id))`. A link to a
+   heading becomes `[[Title]] > Heading`, because Utopia links to pages and blocks only.
+9. **One page is one transaction.** A background worker reads and parses the folder and
+   copies the attachments. The store then writes page by page: the new page, its aliases and
+   its blocks go in one flush. The app does this in steps of about 8 ms and waits for the
+   writer off the UI thread, so typing and scrolling continue.
+
+## What a plain Obsidian vault keeps and loses
+
+| In the vault | In Utopia |
+| --- | --- |
+| Paragraphs, lists, tasks, quotes, fenced code, `#` to `###` | The same block kinds |
+| `####` to `######` | A `###` heading; it still nests by its real level; reported |
+| Callouts, tables, footnotes, HTML, `%%comments%%`, `---` | Plain text, every line kept |
+| Frontmatter `tags` | A `tags:: #a #b` block at the top |
+| Other frontmatter keys | A `key:: value` block; nested YAML keeps its lines |
+| `[text](Note.md)`, `![](image.png)` | A page link, an attachment |
+| `*italic*`, `==mark==`, `#a/b` | `_italic_`, `^^mark^^`, `#[[a/b]]` |
+| An image size (`![[a.png\|300]]`) | Kept in the image's name, not applied |
+| A link to a missing note | Creates the page |
+| A link to a missing file | Kept as text; reported |
+| A file that no note links | Not imported; reported |
+
+## Consequences
+
+- A folder that Utopia wrote comes back with the same Markdown files and attachments, byte for
+  byte. A test does this for a small graph with every kind of block and link, and for a
+  seeded graph of 1,000 pages. A second test does it for 20,000 random pages without a store.
+- `graph.json` and `graph.opml` of the second export differ, because a new graph has new ids and
+  times. The comparison leaves them out.
+- These things are not in the Markdown, so an import cannot bring them back: when a block was
+  created, a PDF highlight's rectangle (the page number is kept; reported), and which blocks were
+  collapsed.
+- `==` in a block's text is a known gap of the export: it becomes a highlight in Obsidian and
+  comes back as one.
+- The import cannot tell an edited Utopia folder from an unedited one. A link typed in Obsidian to a
+  note that does not exist stays unresolved in that case, and its page is not created.
+- An import that is stopped (the app quits, the disk is full) leaves complete pages and no half
+  page. A second import then appends the pages that are already there again.
+- There is no undo for an import. `--dry-run` shows what it would do.
+- The result has not been opened in Obsidian itself; it is not installed where this was built.

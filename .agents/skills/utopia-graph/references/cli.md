@@ -39,6 +39,19 @@ jq -r '.pages[] | .title as $p | .blocks[] | recurse(.children[])
        | select(.kind == "todo" and (.checked | not)) | "\($p): \(.text)"' "$snap/graph.json"
 ```
 
+## Import a Markdown folder
+
+`ut import-markdown "$graph" <folder> --dry-run` prints the summary and writes nothing: how
+many pages it would create and append to, how many blocks and attachments, and one `not fully
+mapped: <file>: <reason>` line for each thing that does not come in as it is. The same command
+without `--dry-run` does it. The folder can be what `ut export` wrote or a plain Obsidian vault.
+
+- It only adds. A page that exists gets the blocks after its own, and a repeat import adds
+  every block again. There is no undo, so show the user the dry run first.
+- The `.md` files are read, not `graph.json`. Ids that nothing referenced and the created
+  times are not in them, so they are new.
+- It creates the graph when the file does not exist, and it stops when the app has it open.
+
 ## Sync
 
 - `ut sync status --graph "$graph"`: mode, target, graph id, whether secrets are present
