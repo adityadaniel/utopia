@@ -781,14 +781,12 @@ fn quit_app(cx: &mut App) {
     cx.quit();
 }
 
-/// The app, with the bundled icons installed as its asset source.
-///
-/// DESIGN.md §2.5's icons are embedded in `utopia-ui`; gpui only paints an `svg()` element
-/// when the application's asset source serves it. Without `with_assets` every icon is an
-/// empty box and the layout tests (which run without an asset source) still pass, so the
-/// wiring has its own guard in the tests below.
 fn application() -> Application {
-    Application::new().with_assets(utopia_ui::icons::Icons)
+    Application::new().with_assets(app_assets())
+}
+
+fn app_assets() -> impl gpui::AssetSource {
+    utopia_ui::icons::Icons
 }
 
 fn run_app(graph: Option<PathBuf>) -> anyhow::Result<()> {
@@ -895,33 +893,21 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// DESIGN.md §2.5: without `with_assets(Icons)` every icon paints as an empty box and
-    /// the layout tests cannot see it (they run without an asset source). A built
-    /// `Application` does not expose its source, so this guards the constructor's one
-    /// wiring line and checks the source really serves an icon.
     #[test]
-    fn the_app_installs_the_icon_assets() {
+    fn ds_2_5_the_app_asset_source_serves_every_icon() {
         use gpui::AssetSource as _;
-        let src = include_str!("main.rs");
-        // Only the production half: the test's own text mentions the constructor too.
-        let production = src.split("#[cfg(test)]").next().expect("production source");
-        let start = production
-            .find("/// The app, with the bundled icons")
-            .expect("the application constructor");
-        let end = production[start..]
-            .find("\n}\n")
-            .map_or(production.len(), |i| start + i);
-        let body = &production[start..end];
-        assert!(
-            body.contains(".with_assets(utopia_ui::icons::Icons)"),
-            "the app must install the bundled icon assets:\n{body}"
-        );
-        assert!(
-            utopia_ui::icons::Icons
-                .load("icons/search.svg")
+        let assets = app_assets();
+        for &icon in utopia_ui::icons::Icon::ALL {
+            let bytes = assets
+                .load(&icon.path())
                 .expect("asset source")
-                .is_some(),
-            "the search icon is served"
+                .unwrap_or_else(|| panic!("{} is not served", icon.name()));
+            let text = std::str::from_utf8(&bytes).expect("an SVG is UTF-8");
+            assert!(text.starts_with("<svg"), "{} is not an SVG", icon.name());
+        }
+        assert_eq!(
+            assets.list("icons").expect("asset source").len(),
+            utopia_ui::icons::Icon::ALL.len()
         );
     }
 
