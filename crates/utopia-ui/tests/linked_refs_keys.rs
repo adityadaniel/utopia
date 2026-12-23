@@ -348,3 +348,71 @@ fn ac_le_7_structure_keys_stay_inside_the_preview(cx: &mut TestAppContext) {
     assert_eq!(env.children_shown(&plan), env.live_children(&plan));
     assert_eq!(env.frame_queries(), 0);
 }
+
+#[gpui::test]
+fn ac_le_8_backspace_in_an_empty_child_tombstones_it(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let (plan, pack) = (env.plan(), env.seeded.pack.clone());
+    env.edit_child_end(&plan, 1);
+    env.keys("enter");
+    let empty = env.editing_block().unwrap();
+    assert_eq!(env.parent(&empty), Some(plan.clone()));
+    let (outline, depth) = (env.outline(), env.undo_depth());
+
+    env.keys("backspace");
+    assert!(env.deleted(&empty), "a tombstone, the id is kept");
+    assert_eq!(
+        env.editing().map(|e| (e.1, e.2)),
+        Some((pack.clone(), "Pack".len())),
+        "the caret is at the end of the line above"
+    );
+    assert_eq!(env.undo_depth(), depth + 1, "one undo step");
+    assert!(!env.children_shown(&plan).contains(&empty));
+
+    env.undo();
+    assert_eq!(env.outline(), outline, "Cmd+Z brings the child back");
+}
+
+#[gpui::test]
+fn ac_le_7_backspace_at_the_start_of_a_child_merges_it_into_the_line_above(
+    cx: &mut TestAppContext,
+) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let (plan, pack) = (env.plan(), env.seeded.pack.clone());
+    let kids = env.live_children(&plan);
+    let van = kids[0].clone();
+    let text = env.text(&plan);
+
+    env.edit_child_end(&plan, 1);
+    env.keys("home backspace");
+    assert!(env.deleted(&pack));
+    assert_eq!(
+        env.text(&van),
+        "Book the vanPack",
+        "into the previous child"
+    );
+    assert_eq!(
+        env.editing().map(|e| (e.1, e.2)),
+        Some((van.clone(), "Book the van".len()))
+    );
+
+    env.keys("home backspace");
+    assert!(
+        !env.deleted(&van),
+        "the first Backspace turns the to-do into a bullet"
+    );
+    env.keys("backspace");
+    assert!(env.deleted(&van));
+    assert_eq!(
+        env.text(&plan),
+        format!("{text}Book the vanPack"),
+        "the first child merges into the referencing block"
+    );
+    assert_eq!(
+        env.editing().map(|e| (e.1, e.2)),
+        Some((plan.clone(), text.len()))
+    );
+    assert_eq!(env.children_shown(&plan), env.live_children(&plan));
+}

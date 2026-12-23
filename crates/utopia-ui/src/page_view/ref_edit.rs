@@ -375,6 +375,20 @@ impl PageView {
                     }
                 });
             }
+            EditorEvent::MergeBackward => {
+                let now = self.app.read(cx).store.now();
+                self.run_in_reference(edit.clone(), window, cx, move |st| {
+                    let zoom = st.parent_of(&edit.hit);
+                    let only_the_hit_open = |b: &BlockId| b != &edit.hit;
+                    outline::merge_into_previous(
+                        st,
+                        &edit.block,
+                        zoom.as_ref(),
+                        &only_the_hit_open,
+                        now,
+                    )
+                });
+            }
             EditorEvent::InsertAbove => {
                 self.run_in_reference(edit.clone(), window, cx, move |st| {
                     outline::insert_above(st, &edit.block)
