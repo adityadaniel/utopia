@@ -634,9 +634,11 @@ child** is one of its direct children shown under it (Settings → Appearance �
 shown in references", and all of them after "+N more"). Unlinked References stay
 read-only: their one action is Link (FR-3.11).
 
-Status: specified 2026-12-22. LE-2 (ticking) is built, in the main column and in the right
-sidebar. The rest is not built yet: until it is, every other click outside a link opens the
-source page (DESIGN.md §6.2 lists the gap).
+Status: specified 2026-12-22. Built: LE-2 (ticking, #134) in the main column and in the
+right sidebar; LE-1, LE-3, LE-4, LE-9 and LE-10 (editing in place, #135) in a page view and
+in the Daily Notes feed. Not built yet: LE-5 to LE-8 (#136) and the LE-11 bench case (#137).
+Until #136, Enter, Tab and the other structure keys do nothing in an edited reference, and
+Up and Down stop at the edge of the edited block (DESIGN.md §6.2 lists the gaps).
 
 | Id | Requirement |
 |---|---|
