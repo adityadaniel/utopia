@@ -577,7 +577,6 @@ impl PageView {
                         }
                         return;
                     }
-                    Some(Err(utopia_core::DomainError::TooDeep)) => return,
                     _ => spent = true,
                 }
             } else if alive {
@@ -604,9 +603,6 @@ impl PageView {
                                 app.changed(vec![src.clone(), t.page.clone()], true, cx);
                                 CutPaste::Moved
                             }
-                            Err(utopia_store::StoreError::Domain(
-                                utopia_core::DomainError::TooDeep,
-                            )) => CutPaste::NoRoom,
                             Err(e) => {
                                 app.report::<()>(Err(e));
                                 CutPaste::Spent
@@ -622,7 +618,6 @@ impl PageView {
                             }
                             return;
                         }
-                        CutPaste::NoRoom => return,
                         CutPaste::Spent => spent = true,
                     }
                 }

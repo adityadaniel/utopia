@@ -592,6 +592,33 @@ impl Store {
         Ok(())
     }
 
+    pub fn drop_block_to_page(
+        &mut self,
+        src: &PageId,
+        block: &BlockId,
+        dst: &PageId,
+        parent: Option<&BlockId>,
+        after: Option<&BlockId>,
+    ) -> Result<()> {
+        let height = {
+            let s = self.page_state(src)?;
+            let own = s.depth(block);
+            s.subtree(block, true)
+                .iter()
+                .map(|b| s.depth(b).saturating_sub(own))
+                .max()
+                .unwrap_or(0)
+        };
+        let base = match parent {
+            Some(p) => self.page_state(dst)?.depth(p) + 1,
+            None => 0,
+        };
+        if outline::drop_lands_too_deep(base, height) {
+            return Err(StoreError::Domain(utopia_core::DomainError::TooDeep));
+        }
+        self.move_block_to_page(src, block, dst, parent, after)
+    }
+
     pub fn restore_and_move_to_page(
         &mut self,
         src: &PageId,
@@ -630,12 +657,6 @@ impl Store {
         if let Some(p) = parent {
             d.block(p)
                 .ok_or_else(|| StoreError::NotFound(format!("block {p}")))?;
-        }
-        let own = roots.first().map(|r| s.depth(r)).unwrap_or(0);
-        let deepest = blocks.iter().map(|b| s.depth(b)).max().unwrap_or(own);
-        let base = parent.map_or(0, |p| d.depth(p) + 1);
-        if base + deepest.saturating_sub(own) >= outline::MAX_DROP_DEPTH {
-            return Err(StoreError::Domain(utopia_core::DomainError::TooDeep));
         }
         let mut dst_cmds: Vec<Command> = Vec::new();
         let mut after = after.cloned();

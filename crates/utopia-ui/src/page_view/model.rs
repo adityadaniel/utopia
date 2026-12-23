@@ -363,7 +363,6 @@ pub(super) struct DragPreview(pub(super) SharedString);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CutPaste {
     Moved,
-    NoRoom,
     Spent,
 }
 

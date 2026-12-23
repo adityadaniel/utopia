@@ -670,7 +670,7 @@ fn vm_10_a_paste_under_a_cut_block_is_refused_and_drops_no_shard() {
 }
 
 #[test]
-fn vm_10_a_cut_that_is_too_deep_writes_nothing_and_drops_no_shard() {
+fn fr_2_9_a_cut_pasted_past_twelve_levels_lands_whole() {
     let mut s = store();
     let src = s.create_page("Source").unwrap();
     let mut chain: Vec<BlockId> = Vec::new();
@@ -698,27 +698,19 @@ fn vm_10_a_cut_that_is_too_deep_writes_nothing_and_drops_no_shard() {
     s.set_debounced(true).unwrap();
     s.set_block_text(&dst, &mid, "mid and more", None, None)
         .unwrap();
-    let r = s.restore_and_move_to_page(&src, &cut, &dst, Some(&deep), None);
-    assert!(
-        matches!(r, Err(utopia_store::StoreError::Domain(_))),
-        "too deep is refused before anything is written: {r:?}"
+    s.restore_and_move_to_page(&src, &cut, &dst, Some(&deep), None)
+        .expect("p is not drag-and-drop: FR-2.9 does not refuse it (PRD 6.1)");
+    assert_eq!(text(&mut s, &dst, &mid), "mid and more");
+    let st = s.page_state(&dst).unwrap();
+    assert_eq!(
+        st.live_count(),
+        2 * outline::MAX_DROP_DEPTH - 1,
+        "the whole cut landed"
     );
     assert_eq!(
-        text(&mut s, &dst, &mid),
-        "mid and more",
-        "the refused paste dropped no shard, so the typing is still there"
+        st.depth(chain.last().unwrap()),
+        2 * outline::MAX_DROP_DEPTH - 2
     );
-    assert_eq!(
-        s.page_state(&dst).unwrap().live_count(),
-        outline::MAX_DROP_DEPTH - 1,
-        "and nothing was pasted"
-    );
-    assert!(
-        s.page_state(&src)
-            .unwrap()
-            .block(&root)
-            .is_some_and(|b| b.deleted_at.is_some()),
-        "the cut is still a cut, so a later `p` somewhere shallower moves it"
-    );
+    s.flush().unwrap();
     doctor_clean(&mut s);
 }
