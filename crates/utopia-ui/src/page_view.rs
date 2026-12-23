@@ -142,6 +142,8 @@ pub struct PageView {
     press: Option<BlockId>,
     ref_edit: Option<ref_edit::RefEdit>,
     vanished_ref_edit: Option<ref_edit::RefEdit>,
+    changed_beyond_ref_edit: bool,
+    refs_behind: bool,
     interest: Interest,
     focused_rows: usize,
     cycle: RebuildCycle,
@@ -149,6 +151,8 @@ pub struct PageView {
     rebuilds: usize,
     #[cfg(debug_assertions)]
     frame_rebuilds: usize,
+    #[cfg(debug_assertions)]
+    refs_queries: usize,
     _subs: Vec<Subscription>,
 }
 
@@ -294,6 +298,7 @@ impl PageView {
                 this.clear_block_selection(cx)
             }),
             cx.subscribe(&app, |this, _, e: &Changed, cx| {
+                let own = this.note_change(e);
                 let shown = this.page().is_some_and(|p| e.pages.contains(&p))
                     || this
                         .journal()
@@ -303,7 +308,7 @@ impl PageView {
                     .icon_config_page
                     .as_ref()
                     .is_some_and(|c| e.pages.contains(c));
-                let relevant = e.structural
+                let relevant = (e.structural && !own)
                     || e.pages.is_empty()
                     || shown
                     || icon_choices_changed
@@ -330,6 +335,10 @@ impl PageView {
                 }
             }),
             cx.subscribe(&app, |this, _, _: &IndexUpdated, cx| {
+                if this.active && this.only_the_edited_reference_changed() {
+                    this.follow_edited_reference(cx);
+                    return;
+                }
                 this.cycle
                     .invalidate(Invalidation::refs() | Invalidation::unlinked());
                 if !this.active {
@@ -413,6 +422,8 @@ impl PageView {
             press: None,
             ref_edit: None,
             vanished_ref_edit: None,
+            changed_beyond_ref_edit: true,
+            refs_behind: false,
             interest: Interest::ThisPage,
             focused_rows: 0,
             cycle: RebuildCycle::new(),
@@ -420,6 +431,8 @@ impl PageView {
             rebuilds: 0,
             #[cfg(debug_assertions)]
             frame_rebuilds: 0,
+            #[cfg(debug_assertions)]
+            refs_queries: 0,
             _subs: subs,
         }
     }
@@ -550,6 +563,11 @@ impl PageView {
     #[cfg(debug_assertions)]
     pub fn frame_rebuilds(&self) -> usize {
         self.frame_rebuilds
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn refs_queries(&self) -> usize {
+        self.refs_queries
     }
 
     #[cfg(debug_assertions)]
