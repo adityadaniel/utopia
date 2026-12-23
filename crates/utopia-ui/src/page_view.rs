@@ -8,6 +8,7 @@ mod model;
 mod navigation;
 mod properties;
 mod rebuild;
+mod ref_edit;
 mod reference_items;
 mod references;
 pub use references::RefContext;
@@ -139,6 +140,7 @@ pub struct PageView {
     selected_rows: HashSet<BlockId>,
     selection_focus: FocusHandle,
     press: Option<BlockId>,
+    ref_edit: Option<ref_edit::RefEdit>,
     interest: Interest,
     focused_rows: usize,
     cycle: RebuildCycle,
@@ -201,6 +203,18 @@ pub fn open_event(
 }
 
 impl crate::reference::RefRowHost for PageView {
+    const EDITS_IN_PLACE: bool = true;
+
+    fn edit_reference(
+        &mut self,
+        spot: crate::reference::RefSpot,
+        caret: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_reference_at(spot, Some(caret), window, cx);
+    }
+
     fn open_reference(
         &mut self,
         page: PageId,
@@ -396,6 +410,7 @@ impl PageView {
             selected_rows: HashSet::new(),
             selection_focus,
             press: None,
+            ref_edit: None,
             interest: Interest::ThisPage,
             focused_rows: 0,
             cycle: RebuildCycle::new(),

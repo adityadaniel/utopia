@@ -50,6 +50,7 @@ pub(super) enum Item {
         first: bool,
     },
     Hit {
+        panel: PageId,
         hit: RefHit,
         children: Vec<RefChild>,
         hidden: usize,

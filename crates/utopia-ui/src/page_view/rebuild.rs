@@ -49,7 +49,15 @@ impl PageView {
             .items
             .iter()
             .map(|i| match i {
-                Item::Row(r) if editor.is_editing(host, &r.page, &r.block) => Some(handle.clone()),
+                Item::Row(r)
+                    if editor.is_editing(host, &r.page, &r.block)
+                        && !self.edits_in_reference(&r.block) =>
+                {
+                    Some(handle.clone())
+                }
+                Item::Hit { panel, hit, .. } if self.hit_is_edited(panel, hit, host, editor) => {
+                    Some(handle.clone())
+                }
                 Item::Header
                     if property_editing && editor.target().is_some_and(|t| t.host == host) =>
                 {
@@ -74,6 +82,7 @@ impl PageView {
             }
         }
         self.sync_preferences(cx);
+        self.drop_stale_reference_edit(cx);
         let store = self.app.read(cx).version;
         self.rebuild_rows(cx);
         self.refresh_block_selection(cx);

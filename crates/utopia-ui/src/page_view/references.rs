@@ -107,7 +107,11 @@ impl PageView {
     }
 
     pub(super) fn push_refs(&mut self, items: &mut Vec<Item>, cx: &mut Context<Self>) {
-        let shown = self.refs.shown();
+        let Some(panel) = self.page() else {
+            return;
+        };
+        let refs = std::mem::take(&mut self.refs);
+        let pinned = self.keep_pinned(&panel, &refs);
         let title = if self.zoom().is_some() {
             "Referenced by"
         } else {
@@ -115,7 +119,7 @@ impl PageView {
         };
         items.push(Item::RefsHeader {
             title: title.into(),
-            count: shown,
+            count: pinned.shown(),
             date: None,
             collapsed: false,
             scheduled: self.header.kind == PageKind::Daily && self.zoom().is_none(),
@@ -123,19 +127,19 @@ impl PageView {
         if self.zoom().is_none() && self.controls_shown() {
             items.push(Item::RefsControls);
         }
-        if self.refs.groups.is_empty() {
+        if pinned.groups.is_empty() {
             items.push(Item::NoRefs);
-            items.push(Item::RefsEnd);
-            return;
+        } else {
+            self.push_ref_groups(&panel, &pinned, None, items, cx);
         }
-        let refs = std::mem::take(&mut self.refs);
-        self.push_ref_groups(&refs, None, items, cx);
-        self.refs = refs;
         items.push(Item::RefsEnd);
+        drop(pinned);
+        self.refs = refs;
     }
 
     pub(super) fn push_ref_groups(
         &mut self,
+        panel: &PageId,
         refs: &LinkedRefs,
         day_title: Option<SharedString>,
         items: &mut Vec<Item>,
@@ -241,6 +245,7 @@ impl PageView {
                 let kids = children.get(&h.block).cloned().unwrap_or_default();
                 let hidden = kids.total.saturating_sub(kids.shown.len());
                 items.push(Item::Hit {
+                    panel: panel.clone(),
                     hit: h.clone(),
                     children: kids.shown,
                     hidden,

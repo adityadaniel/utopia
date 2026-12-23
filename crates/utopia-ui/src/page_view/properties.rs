@@ -474,7 +474,7 @@ impl PageView {
                 div()
                     .flex_1()
                     .rounded(px(crate::theme::RADIUS_CONTROL))
-                    .border(px(1.5))
+                    .border(px(crate::theme::EDIT_RING))
                     .border_color(th.link)
                     .bg(th.paper)
                     .px_1()
