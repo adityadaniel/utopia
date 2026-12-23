@@ -55,7 +55,8 @@ The full procedure, for the lead and for helpers: `.agents/skills/agent-coord/SK
 **`DESIGN.md` is the visual spec ("Quiet paper").** Read it before changing anything on
 screen. Every colour, type role, spacing and radius is a named token in
 `crates/utopia-ui/src/theme.rs`; components use the tokens and never raw colours, sizes or
-shadows (§2.4). The dark theme defines the same token names with contrast-checked values and
+shadows (§2.4). `clippy.toml` enforces part of that: `gpui::rgb`, `rgba`, `hsla` and the
+`shadow*` methods are disallowed methods, allowed only in `theme.rs`. The dark theme defines the same token names with contrast-checked values and
 follows the system appearance. **The system font is the default UI and body font, and Normal the
 default density; the mono font (labels, counts, code) pairs with it: SF Mono with System, IBM Plex
 Mono and Menlo with Plex, Geist Mono with Geist** (`theme::label_mono()` / `code_mono()`; the Appearance setting offers System,
@@ -101,8 +102,9 @@ restarts, compaction, edit bursts past the relay's snapshot threshold, and outbo
 sent without a push). It asserts that no page differs between devices without some device's
 `utopia sync inspect` naming it, that a device holding changes it cannot apply says so in its
 own status, and that every line converges once the devices `inspect` names have repaired.
-`make check` runs 20 of those seeds. A failure prints its seed and steps; rerun one with
-`UTOPIA_SYNC_FUZZ_SEED=<seed>`. Block ids and Loro peers are random, so a seed can fail on one
+A plain `cargo test --workspace` runs 3 fixed regression seeds (1, 2 and 17; seed 17 takes a
+relay snapshot); `make check` and CI also run 20 seeds of the ignored sweep. A failure prints
+its seed and steps; rerun one with `UTOPIA_SYNC_FUZZ_SEED=<seed>`. Block ids and Loro peers are random, so a seed can fail on one
 run only: rerun it a few times before calling it fixed.
 
 A change to either sync relay (`crates/utopia-syncd`, `relay-cloudflare/`), the wire format or the
@@ -111,10 +113,10 @@ utopia-syncd`, then `relay-cloudflare/scripts/test-against-rust-client.sh`, whic
 --local` (never an account) and runs the relay contract (`crates/utopia-syncd/tests/contract`, the
 scenarios `tests/http.rs` also runs against `utopia-syncd`) and the raw differential test
 (`tests/differential.rs`, both relays' answers compared, every difference recorded in its
-`EXCEPTIONS`) with `UTOPIA_RELAY_REQUIRED=1`, so a missing Worker fails rather than skips. It needs
+`EXCEPTIONS`). Those tests are `#[ignore]` in a plain `cargo test`; the script runs them with
+`--ignored`, so a missing Worker fails rather than skips. It needs
 Node (≥ 22.12) and `npm ci` in `relay-cloudflare/` once; `.github/workflows/relay.yml` runs it in
-CI when those paths change. Without `UTOPIA_RELAY_URL` the Worker tests print a skip, so `make
-check` needs no Node. A new relay scenario goes into `tests/contract/mod.rs`, which runs it against
+CI when those paths change. `make check` reports the Worker tests as ignored and needs no Node. A new relay scenario goes into `tests/contract/mod.rs`, which runs it against
 both relays.
 
 Run the app with `cargo run -p utopia-app` (binary name `utopia`). The graph is chosen in

@@ -76,6 +76,11 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
+      # A plain cargo test runs 3 regression seeds of the sync convergence test; make check
+      # runs this sweep of 20 too, and make sync-fuzz 2,000.
+      - name: sync convergence sweep (20 seeds)
+        run: UTOPIA_SYNC_FUZZ_SEEDS=20 cargo test -p utopia-sync --test convergence -- --ignored
+
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 

@@ -9,12 +9,11 @@
 //!   - `UTOPIA_RELAY_TOKEN` — the bearer token the script gave `RELAY_TOKENS`;
 //!   - `UTOPIA_RELAY_STATE_DIR` — wrangler's `--persist-to` directory (DO SQLite + R2),
 //!     scanned for plaintext by the encrypted scenarios;
-//!   - `UTOPIA_RELAY_QUOTA` — set only in the script's small-quota run, to its quota;
-//!   - `UTOPIA_RELAY_REQUIRED=1` — a missing relay, token or state directory is a failure
-//!     instead of a printed skip. The script and CI set it, so they cannot pass by skipping.
+//!   - `UTOPIA_RELAY_QUOTA` — set only in the script's small-quota run, to its quota.
 //!
-//! With `UTOPIA_RELAY_URL` unset (and the switch off) every Worker test prints a skip and
-//! passes, so `cargo test --workspace` needs no Node.
+//! The Worker tests are `#[ignore]`d, so `cargo test --workspace` reports them as ignored
+//! and needs no Node. The script runs them with `--ignored`; then a missing relay, token or
+//! state directory is a failure.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -84,36 +83,21 @@ impl RelayUnderTest for InProcess {
     fn log_rows(&self, graph: &str, page: &str) -> Option<usize> {
         Some(self.db.log_len(graph, page).unwrap())
     }
-    fn required(&self) -> bool {
-        true
-    }
 }
 
 /// The contract's in-process relay: auth on, the quota the scenario needs.
-pub fn in_process(need: Need) -> Option<Box<dyn RelayUnderTest>> {
-    Some(Box::new(InProcess::start(Config {
+pub fn in_process(need: Need) -> Box<dyn RelayUnderTest> {
+    Box::new(InProcess::start(Config {
         tokens: vec![IN_PROCESS_TOKEN.into()],
         quota_bytes: match need {
             Need::Default => DEFAULT_QUOTA_BYTES,
             Need::SmallQuota => SMALL_QUOTA,
         },
-    })))
+    }))
 }
 
-/// `UTOPIA_RELAY_REQUIRED=1`: the Worker must be there.
-pub fn required() -> bool {
-    std::env::var("UTOPIA_RELAY_REQUIRED").is_ok_and(|v| v.trim() == "1")
-}
-
-/// Skip with the reason printed, or fail when the switch is on.
-pub fn unavailable<T>(why: &str) -> Option<T> {
-    assert!(
-        !required(),
-        "UTOPIA_RELAY_REQUIRED=1, but {why} \
-         (run relay-cloudflare/scripts/test-against-rust-client.sh)"
-    );
-    eprintln!("skipped: {why}; run relay-cloudflare/scripts/test-against-rust-client.sh");
-    None
+pub fn unavailable(why: &str) -> ! {
+    panic!("{why} (run relay-cloudflare/scripts/test-against-rust-client.sh)")
 }
 
 fn env(name: &str) -> Option<String> {
@@ -129,12 +113,10 @@ pub struct WorkerEnv {
     pub state: Option<PathBuf>,
 }
 
-/// Read the environment and prove the Worker answers. `None` when `UTOPIA_RELAY_URL` is
-/// unset (after [`unavailable`]); a URL that does not answer always fails, since naming
-/// one means a relay was meant to be there.
-pub fn worker_env() -> Option<WorkerEnv> {
+/// Read the environment and prove the Worker answers.
+pub fn worker_env() -> WorkerEnv {
     let Some(url) = env("UTOPIA_RELAY_URL") else {
-        return unavailable("UTOPIA_RELAY_URL is unset");
+        unavailable("UTOPIA_RELAY_URL is unset");
     };
     let url = url.trim_end_matches('/').to_string();
     let health = ureq::AgentBuilder::new()
@@ -152,12 +134,12 @@ pub fn worker_env() -> Option<WorkerEnv> {
             .parse::<u64>()
             .unwrap_or_else(|_| panic!("UTOPIA_RELAY_QUOTA={q:?} is not a byte count"))
     });
-    Some(WorkerEnv {
+    WorkerEnv {
         url,
         token: env("UTOPIA_RELAY_TOKEN"),
         quota,
         state: state_dir(),
-    })
+    }
 }
 
 /// Where wrangler keeps the local relay's state: `UTOPIA_RELAY_STATE_DIR`, or the
@@ -210,15 +192,12 @@ impl RelayUnderTest for Worker {
         walk(dir, needle, &mut inspected, &mut hits);
         Some(Scan { inspected, hits })
     }
-    fn required(&self) -> bool {
-        required()
-    }
 }
 
-/// The Worker for one scenario, or a skip: the script's default run serves the default
-/// scenarios and its small-quota run the quota ones.
-pub fn worker(need: Need) -> Option<Box<dyn RelayUnderTest>> {
-    let env = worker_env()?;
+/// The Worker for one scenario: the script's default run serves the default scenarios and
+/// its small-quota run the quota ones.
+pub fn worker(need: Need) -> Box<dyn RelayUnderTest> {
+    let env = worker_env();
     match (need, env.quota) {
         (Need::SmallQuota, None) => unavailable(
             "this scenario needs a small-quota relay, and UTOPIA_RELAY_QUOTA is unset \
@@ -228,6 +207,6 @@ pub fn worker(need: Need) -> Option<Box<dyn RelayUnderTest>> {
             "the relay runs with a {q}-byte quota (UTOPIA_RELAY_QUOTA), and this scenario \
              needs the default one"
         )),
-        _ => Some(Box::new(Worker { env })),
+        _ => Box::new(Worker { env }),
     }
 }

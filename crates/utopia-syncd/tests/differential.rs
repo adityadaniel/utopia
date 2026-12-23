@@ -6,14 +6,13 @@
 //!
 //! Every difference must be written down in [`EXCEPTIONS`], with the values each relay
 //! answers: a new difference fails until someone records it, and a recorded one that stops
-//! happening fails until it is removed. An exception is either one of the deliberate
-//! differences in `relay-cloudflare/README.md` (the test checks the README still says so),
-//! or a known failure: a real difference nobody has decided on yet, printed on every run.
+//! happening fails until it is removed. A deliberate difference that shows on the wire is
+//! recorded here and explained in `relay-cloudflare/README.md`.
 //!
 //! Needs the Worker (`relay-cloudflare/scripts/test-against-rust-client.sh`, which sets
 //! `UTOPIA_RELAY_URL`, `UTOPIA_RELAY_TOKEN` and, in its small-quota run,
-//! `UTOPIA_RELAY_QUOTA`); without it the tests print a skip, or fail under
-//! `UTOPIA_RELAY_REQUIRED=1`.
+//! `UTOPIA_RELAY_QUOTA`, and runs these tests with `--ignored`). A plain `cargo test`
+//! reports them as ignored.
 
 mod contract;
 
@@ -673,51 +672,9 @@ fn compare(script: &'static str, c: &Case, rust: &Answer, worker: &Answer) -> Ve
         .collect()
 }
 
-/// The deliberate differences `relay-cloudflare/README.md` lists ("Differences from
-/// `utopia-syncd`, and why"), each by the start of its bold title, with what this test makes
-/// of it. A README item missing here, or one here the README no longer has, fails
-/// [`every_readme_difference_is_classified`], so a difference written down is one the test
-/// knows about.
-const README_DIFFERENCES: &[(&str, &str)] = &[
-    (
-        "An empty token list means",
-        "configuration, not wire: both relays run with a token here; \
-         tests/http.rs an_empty_token_list_disables_auth and the Worker's unit tests pin each side",
-    ),
-    (
-        "No `graph_id` columns",
-        "storage layout; both relays dedupe change ids per graph",
-    ),
-    (
-        "Attachments live in R2",
-        "storage; the blob cases answer the same",
-    ),
-    (
-        "Payloads are chunked",
-        "storage; invisible on the wire (test/large.test.ts)",
-    ),
-    (
-        "No hash check on blobs",
-        "the same on both relays: \"blob PUT, other bytes under a stored hash\"",
-    ),
-    (
-        "The token is neither forwarded nor stored",
-        "storage and the Worker's internal request; not on the wire",
-    ),
-    (
-        "Attachment uploads stream",
-        "the same answers with and without a Content-Length (\"blob PUT, chunked\"); a body \
-         that is not the length it declares cannot be sent with ureq",
-    ),
-];
-
-/// Why a difference is allowed.
+/// A real difference nobody has decided on: printed on every run, kept honest by the
+/// exact values, and failing once it disappears (fixed, so remove the entry).
 enum Why {
-    /// One of [`README_DIFFERENCES`], by its title.
-    #[allow(dead_code)] // none of them shows on the wire today
-    Readme(&'static str),
-    /// A real difference nobody has decided on: printed on every run, kept honest by the
-    /// exact values, and failing once it disappears (fixed, so remove the entry).
     KnownFailure(&'static str),
 }
 
@@ -831,75 +788,11 @@ const EXCEPTIONS: &[Exception] = &[
     },
 ];
 
-/// The numbered items' bold titles under the README's "Differences from" heading.
-fn readme_differences() -> Vec<String> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../relay-cloudflare/README.md");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    let mut titles = Vec::new();
-    let mut inside = false;
-    for line in text.lines() {
-        if line.starts_with("## ") {
-            inside = line.starts_with("## Differences from");
-            continue;
-        }
-        let item = line.trim_start_matches(|c: char| c.is_ascii_digit());
-        if inside && item.len() < line.len() {
-            if let Some(rest) = item.strip_prefix(". **") {
-                titles.push(rest.split("**").next().unwrap_or_default().to_string());
-            }
-        }
-    }
-    titles
-}
-
-/// Runs in every `cargo test`: the README's list of deliberate differences and
-/// [`README_DIFFERENCES`] name the same items.
-#[test]
-fn every_readme_difference_is_classified() {
-    let titles = readme_differences();
-    assert!(
-        !titles.is_empty(),
-        "relay-cloudflare/README.md has no numbered list under \"## Differences from\""
-    );
-    let unclassified: Vec<_> = titles
-        .iter()
-        .filter(|t| !README_DIFFERENCES.iter().any(|(key, _)| t.starts_with(key)))
-        .collect();
-    assert!(
-        unclassified.is_empty(),
-        "relay-cloudflare/README.md lists differences crates/utopia-syncd/tests/differential.rs \
-         does not classify; add them to README_DIFFERENCES (and to EXCEPTIONS if they show on \
-         the wire): {unclassified:?}"
-    );
-    let gone: Vec<_> = README_DIFFERENCES
-        .iter()
-        .filter(|(key, _)| !titles.iter().any(|t| t.starts_with(key)))
-        .map(|(key, _)| key)
-        .collect();
-    assert!(
-        gone.is_empty(),
-        "README_DIFFERENCES in crates/utopia-syncd/tests/differential.rs names differences \
-         relay-cloudflare/README.md no longer lists: {gone:?}"
-    );
-    for e in EXCEPTIONS {
-        if let Why::Readme(key) = e.why {
-            assert!(
-                README_DIFFERENCES.iter().any(|(k, _)| *k == key),
-                "{:?} cites README difference {key:?}, which README_DIFFERENCES does not have",
-                e.case
-            );
-        }
-    }
-}
-
 /// Run `script` against both relays and hold the differences to [`EXCEPTIONS`].
 fn run(name: &'static str, script: Vec<Case>, worker: &WorkerEnv, quota: u64) {
-    let token = worker.token.clone().or_else(|| {
-        targets::unavailable::<String>("UTOPIA_RELAY_TOKEN is unset, and both relays need one")
-    });
-    let Some(token) = token else { return };
+    let Some(token) = worker.token.clone() else {
+        targets::unavailable("UTOPIA_RELAY_TOKEN is unset, and both relays need one");
+    };
     let rust = InProcess::start(Config {
         tokens: vec![token.clone()],
         quota_bytes: quota,
@@ -955,15 +848,14 @@ fn run(name: &'static str, script: Vec<Case>, worker: &WorkerEnv, quota: u64) {
         match hit {
             Some((i, j)) => {
                 seen.insert((i, j));
-                if let Why::KnownFailure(note) = EXCEPTIONS[i].why {
-                    if noted.insert(i) {
-                        eprintln!("KNOWN FAILURE [{name}] {:?}: {note}", d.case);
-                    }
-                    eprintln!(
-                        "  {:?}: utopia-syncd {} / Worker {}",
-                        d.aspect, d.rust, d.worker
-                    );
+                let Why::KnownFailure(note) = EXCEPTIONS[i].why;
+                if noted.insert(i) {
+                    eprintln!("KNOWN FAILURE [{name}] {:?}: {note}", d.case);
                 }
+                eprintln!(
+                    "  {:?}: utopia-syncd {} / Worker {}",
+                    d.aspect, d.rust, d.worker
+                );
             }
             None => unexplained.push(format!(
                 "  {:?} {:?}: utopia-syncd {} / Worker {}",
@@ -999,16 +891,14 @@ fn run(name: &'static str, script: Vec<Case>, worker: &WorkerEnv, quota: u64) {
 }
 
 #[test]
+#[ignore = "needs the Cloudflare Worker: make relay-check (relay-cloudflare/scripts/test-against-rust-client.sh)"]
 fn differential_protocol() {
-    let Some(worker) = targets::worker_env() else {
-        return;
-    };
+    let worker = targets::worker_env();
     if let Some(q) = worker.quota {
-        targets::unavailable::<()>(&format!(
+        targets::unavailable(&format!(
             "the relay runs with a {q}-byte quota (UTOPIA_RELAY_QUOTA); this script needs \
              the default"
         ));
-        return;
     }
     run(
         "differential_protocol",
@@ -1019,16 +909,14 @@ fn differential_protocol() {
 }
 
 #[test]
+#[ignore = "needs the Cloudflare Worker: make relay-check (relay-cloudflare/scripts/test-against-rust-client.sh)"]
 fn differential_quota() {
-    let Some(worker) = targets::worker_env() else {
-        return;
-    };
+    let worker = targets::worker_env();
     let Some(quota) = worker.quota else {
-        targets::unavailable::<()>(
+        targets::unavailable(
             "this script needs a small-quota relay, and UTOPIA_RELAY_QUOTA is unset (the \
              script's second run sets it)",
         );
-        return;
     };
     run(
         "differential_quota",

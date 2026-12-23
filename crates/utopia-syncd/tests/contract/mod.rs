@@ -62,18 +62,14 @@ pub trait RelayUnderTest {
     fn log_rows(&self, _graph: &str, _page: &str) -> Option<usize> {
         None
     }
-    /// Whether a hook this relay cannot serve is a failure rather than a printed skip
-    /// (`UTOPIA_RELAY_REQUIRED=1`, and always for the in-process relay).
-    fn required(&self) -> bool;
 }
 
-/// A relay for one scenario: `factory` starts or finds it, `None` meaning skipped (the
-/// factory printed why, or panicked when skipping is not allowed).
+/// A relay for one scenario: `factory` starts or finds it, and panics when it cannot.
 pub fn start(
-    factory: fn(Need) -> Option<Box<dyn RelayUnderTest>>,
+    factory: fn(Need) -> Box<dyn RelayUnderTest>,
     need: Need,
     scenario: &str,
-) -> Option<Box<dyn RelayUnderTest>> {
+) -> Box<dyn RelayUnderTest> {
     assert_eq!(
         scenario.contains("quota"),
         need == Need::SmallQuota,
@@ -88,8 +84,8 @@ pub fn start(
 /// `mod contract;`: `contract::contract_suite!(contract::targets::in_process);`.
 #[allow(unused_macros)] // tests/differential.rs includes the module but not the suite
 macro_rules! contract_suite {
-    ($factory:path) => {
-        $crate::contract::contract_suite!(@each $factory;
+    ($factory:path $(, #[$attr:meta])*) => {
+        $crate::contract::contract_suite!(@each $factory; [$(#[$attr])*];
             two_machines_converge_over_http: Default,
             manifest_is_conditional_and_pushes_are_idempotent: Default,
             auth_is_enforced: Default,
@@ -108,20 +104,22 @@ macro_rules! contract_suite {
             p0_5e_a_since_past_i64_never_returns_the_log: Default,
         );
     };
-    (@each $factory:path; $($name:ident: $need:ident),* $(,)?) => {
+    (@each $factory:path; $attrs:tt; $($name:ident: $need:ident),* $(,)?) => {
         $(
-            #[test]
-            fn $name() {
-                let Some(relay) = $crate::contract::start(
-                    $factory,
-                    $crate::contract::Need::$need,
-                    stringify!($name),
-                ) else {
-                    return;
-                };
-                $crate::contract::$name(&*relay);
-            }
+            $crate::contract::contract_suite!(@one $factory; $attrs; $name: $need);
         )*
+    };
+    (@one $factory:path; [$(#[$attr:meta])*]; $name:ident: $need:ident) => {
+        #[test]
+        $(#[$attr])*
+        fn $name() {
+            let relay = $crate::contract::start(
+                $factory,
+                $crate::contract::Need::$need,
+                stringify!($name),
+            );
+            $crate::contract::$name(&*relay);
+        }
     };
 }
 #[allow(unused_imports)]
@@ -234,18 +232,10 @@ fn assert_only_ciphertext(relay: &dyn RelayUnderTest, marker: &str, plaintext_ex
         plaintext_exists,
         "the test must first prove the plaintext exists on the device"
     );
-    let Some(scan) = relay.scan_storage(marker.as_bytes()) else {
-        assert!(
-            !relay.required(),
-            "UTOPIA_RELAY_REQUIRED=1, but the relay's storage cannot be scanned: set \
-             UTOPIA_RELAY_STATE_DIR to wrangler's --persist-to directory"
-        );
-        eprintln!(
-            "skipped the ciphertext scan: set UTOPIA_RELAY_STATE_DIR to wrangler's \
-             --persist-to directory"
-        );
-        return;
-    };
+    let scan = relay.scan_storage(marker.as_bytes()).expect(
+        "the relay's storage cannot be scanned: set UTOPIA_RELAY_STATE_DIR to wrangler's \
+         --persist-to directory",
+    );
     assert!(scan.inspected > 0, "the storage scan read nothing");
     assert!(
         scan.hits.is_empty(),
@@ -408,14 +398,9 @@ pub fn manifest_is_conditional_and_pushes_are_idempotent(relay: &dyn RelayUnderT
 /// §12.8: a wrong token is 401, the client says `NeedsAuth` and keeps its outbox; the
 /// right token syncs.
 pub fn auth_is_enforced(relay: &dyn RelayUnderTest) {
-    let Some(right) = relay.token() else {
-        assert!(
-            !relay.required(),
-            "UTOPIA_RELAY_REQUIRED=1, but UTOPIA_RELAY_TOKEN is unset"
-        );
-        eprintln!("skipped: the relay has no token, so it has no auth to enforce");
-        return;
-    };
+    let right = relay
+        .token()
+        .expect("the relay has no token (UTOPIA_RELAY_TOKEN is unset), so no auth to enforce");
     let graph = unique("auth");
     let mut a = store();
     let wrong = HttpTransport::new(relay.url(), &graph, Some(format!("{right}-wrong"))).unwrap();

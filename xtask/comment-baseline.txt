@@ -1,6 +1,6 @@
 # Comment ratchet: comment lines each file may still hold (docs/adr/0001-no-code-comments.md).
 # A count may only go down. Regenerate with `cargo run -p xtask -- comments --update`.
-# total 9753
+# total 9689
 34 crates/utopia-api/src/access.rs
 25 crates/utopia-api/src/client.rs
 296 crates/utopia-api/src/lib.rs
@@ -11,7 +11,7 @@
 25 crates/utopia-app/src/api_launch.rs
 63 crates/utopia-app/src/assistants.rs
 6 crates/utopia-app/src/hotkey.rs
-117 crates/utopia-app/src/main.rs
+106 crates/utopia-app/src/main.rs
 57 crates/utopia-app/src/shot.rs
 65 crates/utopia-app/src/sync_setup.rs
 87 crates/utopia-app/tests/mcp.rs
@@ -21,7 +21,7 @@
 15 crates/utopia-cli/src/api_launch.rs
 38 crates/utopia-cli/src/cli.rs
 45 crates/utopia-cli/src/mcp.rs
-14 crates/utopia-cli/src/paths.rs
+13 crates/utopia-cli/src/paths.rs
 173 crates/utopia-cli/src/sync_cli.rs
 30 crates/utopia-cli/src/sync_target.rs
 234 crates/utopia-ffi/src/lib.rs
@@ -77,12 +77,11 @@
 8 crates/utopia-syncd/src/lan.rs
 28 crates/utopia-syncd/src/lib.rs
 5 crates/utopia-syncd/src/main.rs
-11 crates/utopia-syncd/tests/cloudflare.rs
-83 crates/utopia-syncd/tests/contract/mod.rs
-34 crates/utopia-syncd/tests/contract/targets.rs
-70 crates/utopia-syncd/tests/differential.rs
+9 crates/utopia-syncd/tests/cloudflare.rs
+80 crates/utopia-syncd/tests/contract/mod.rs
+29 crates/utopia-syncd/tests/contract/targets.rs
+58 crates/utopia-syncd/tests/differential.rs
 18 crates/utopia-syncd/tests/http.rs
-9 crates/utopia-syncd/tests/worker_constants.rs
 160 crates/utopia-ui/src/actions.rs
 89 crates/utopia-ui/src/app_state.rs
 180 crates/utopia-ui/src/appearance.rs
@@ -107,12 +106,11 @@
 41 crates/utopia-ui/src/reference.rs
 116 crates/utopia-ui/src/rich.rs
 245 crates/utopia-ui/src/settings.rs
-8 crates/utopia-ui/src/sources.rs
 142 crates/utopia-ui/src/sync_runner.rs
 16 crates/utopia-ui/src/sync_setup.rs
 29 crates/utopia-ui/src/syntax.rs
 30 crates/utopia-ui/src/tasks_view.rs
-269 crates/utopia-ui/src/theme.rs
+256 crates/utopia-ui/src/theme.rs
 545 crates/utopia-ui/src/workspace.rs
 28 crates/utopia-ui/tests/glyph_bounds.rs
 381 crates/utopia-ui/tests/layout.rs

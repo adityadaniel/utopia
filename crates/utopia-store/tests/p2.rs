@@ -653,11 +653,11 @@ fn pdf_highlights_are_quote_blocks_under_the_pdf() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "SQLCipher is linked only on macOS (utopia-store Cargo.toml)"
+)]
 fn encryption_at_rest_round_trip() {
-    if !utopia_store::encryption_available() {
-        eprintln!("SQLCipher not linked on this platform; skipping");
-        return;
-    }
     use utopia_store::{is_encrypted, set_encryption, StoreError};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("g.utopia");
@@ -765,11 +765,11 @@ fn ac_15_6_a_damaged_plain_graph_is_not_a_lock() {
 /// the old inode. An open store holds a shared file lock, so a re-key is refused until it
 /// is closed.
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "SQLCipher is linked only on macOS (utopia-store Cargo.toml)"
+)]
 fn ac_15_6_encrypting_refuses_while_the_graph_is_open() {
-    if !utopia_store::encryption_available() {
-        eprintln!("SQLCipher not linked on this platform; skipping");
-        return;
-    }
     use utopia_store::{is_encrypted, set_encryption, StoreError};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("g.utopia");

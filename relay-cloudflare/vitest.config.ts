@@ -12,7 +12,6 @@ export default defineConfig({
       miniflare: {
         bindings: {
           RELAY_TOKENS: "alpha,beta",
-          QUOTA_BYTES: "1073741824",
         },
       },
     }),

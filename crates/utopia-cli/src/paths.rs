@@ -57,10 +57,19 @@ pub fn graph_file_name(name: &str) -> Option<String> {
 /// Pick the graph to open: explicit argument, `UTOPIA_GRAPH`, the last graph opened,
 /// or the only graph in the default folder. `None` means onboarding.
 pub fn resolve_graph(explicit: Option<PathBuf>, config: &Path, graphs: &Path) -> Option<PathBuf> {
+    resolve_graph_from(explicit, std::env::var_os("UTOPIA_GRAPH"), config, graphs)
+}
+
+fn resolve_graph_from(
+    explicit: Option<PathBuf>,
+    env_graph: Option<std::ffi::OsString>,
+    config: &Path,
+    graphs: &Path,
+) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return Some(p);
     }
-    if let Some(p) = std::env::var_os("UTOPIA_GRAPH") {
+    if let Some(p) = env_graph {
         return Some(PathBuf::from(p));
     }
     if let Ok(last) = std::fs::read_to_string(config.join("last_graph")) {
@@ -211,30 +220,40 @@ mod tests {
     fn discovery_prefers_last_then_single_file() {
         let cfg = tempfile::tempdir().unwrap();
         let graphs = tempfile::tempdir().unwrap();
-        // SAFETY of test: UTOPIA_GRAPH is not set by the test runner.
-        if std::env::var_os("UTOPIA_GRAPH").is_some() {
-            return;
-        }
-        assert_eq!(resolve_graph(None, cfg.path(), graphs.path()), None);
+        let resolve = |explicit: Option<PathBuf>| {
+            resolve_graph_from(explicit, None, cfg.path(), graphs.path())
+        };
+        assert_eq!(resolve(None), None);
         let one = graphs.path().join("one.utopia");
         std::fs::write(&one, b"").unwrap();
-        assert_eq!(
-            resolve_graph(None, cfg.path(), graphs.path()),
-            Some(one.clone())
-        );
+        assert_eq!(resolve(None), Some(one.clone()));
         let two = graphs.path().join("two.utopia");
         std::fs::write(&two, b"").unwrap();
-        assert_eq!(
-            resolve_graph(None, cfg.path(), graphs.path()),
-            None,
-            "ambiguous"
-        );
+        assert_eq!(resolve(None), None, "ambiguous");
         remember_graph(cfg.path(), &two);
-        assert_eq!(resolve_graph(None, cfg.path(), graphs.path()), Some(two));
+        assert_eq!(resolve(None), Some(two.clone()));
         let explicit = PathBuf::from("/x.utopia");
+        assert_eq!(resolve(Some(explicit.clone())), Some(explicit.clone()));
+        let from_env = PathBuf::from("/env.utopia");
         assert_eq!(
-            resolve_graph(Some(explicit.clone()), cfg.path(), graphs.path()),
-            Some(explicit)
+            resolve_graph_from(
+                None,
+                Some(from_env.clone().into()),
+                cfg.path(),
+                graphs.path()
+            ),
+            Some(from_env.clone()),
+            "UTOPIA_GRAPH outranks the last graph"
+        );
+        assert_eq!(
+            resolve_graph_from(
+                Some(explicit.clone()),
+                Some(from_env.into()),
+                cfg.path(),
+                graphs.path()
+            ),
+            Some(explicit),
+            "--graph outranks UTOPIA_GRAPH"
         );
     }
 }

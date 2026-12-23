@@ -23,13 +23,12 @@ pub mod quick_jump;
 pub mod reference;
 pub mod rich;
 pub mod settings;
-#[cfg(test)]
-pub mod sources;
 pub mod sync_log;
 pub mod sync_runner;
 pub mod sync_setup;
 pub mod syntax;
 pub mod tasks_view;
+#[allow(clippy::disallowed_methods)]
 pub mod theme;
 pub mod todo_box;
 pub mod vim;

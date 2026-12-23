@@ -3,8 +3,8 @@
 #
 # Starts `wrangler dev --local` (a local workerd: Durable Objects on SQLite, a simulated R2
 # bucket, WebSockets — no Cloudflare account, no network), waits for /healthz, and runs two
-# test binaries of crates/utopia-syncd against it with UTOPIA_RELAY_REQUIRED=1, so a test
-# that cannot reach the Worker fails instead of skipping:
+# the ignored tests of two test binaries of crates/utopia-syncd against it (`--ignored`;
+# a plain cargo test reports them as ignored). A test that cannot reach the Worker fails:
 #
 #   tests/cloudflare.rs     the relay contract (tests/contract/mod.rs), the same scenarios
 #                           tests/http.rs runs against utopia-syncd;
@@ -114,8 +114,7 @@ run_tests() { # $1 = log file, $2 = UTOPIA_RELAY_QUOTA; remaining args go to the
         UTOPIA_RELAY_TOKEN="$TOKEN" \
         UTOPIA_RELAY_STATE_DIR="$STATE" \
         UTOPIA_RELAY_QUOTA="$quota" \
-        UTOPIA_RELAY_REQUIRED=1 \
-        cargo test -p utopia-syncd --test cloudflare --test differential -- "$@" ) 2>&1 |
+        cargo test -p utopia-syncd --test cloudflare --test differential -- --ignored "$@" ) 2>&1 |
     tee "$log"
   local status=${PIPESTATUS[0]}
   [ "$status" -eq 0 ] || return "$status"
