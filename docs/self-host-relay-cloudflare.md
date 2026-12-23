@@ -275,7 +275,8 @@ utopia sync setup --graph ~/Documents/Utopia/My.utopia \
 utopia sync --continuous --graph ~/Documents/Utopia/My.utopia
 ```
 
-The token and passphrase only ever reach the Keychain (or, for a run, the environment);
+The token and passphrase only ever reach the Keychain on macOS, or `<config>/credentials.json`
+(mode 0600) with the standalone `ut` on Linux (ADR 0014), or, for a run, the environment;
 they are never written into the graph or the settings file (§15.6). Every device that
 should share data needs **the same graph id**, which `sync setup --graph-id` or Settings →
 Sync → "Connect another device" gives you.
