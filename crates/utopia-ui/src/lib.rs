@@ -31,5 +31,6 @@ pub mod sync_setup;
 pub mod syntax;
 pub mod tasks_view;
 pub mod theme;
+pub mod todo_box;
 pub mod vim;
 pub mod workspace;

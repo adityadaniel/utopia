@@ -9,7 +9,7 @@ use super::{code_language, open_event, PageView, PageViewEvent, RowItem};
 use crate::rich;
 use crate::theme::{
     theme, BULLET_SIZE, BULLET_SLOT, CARET_SIZE, CARET_SLOT, COLLAPSED_RING, CONTENT_PADDING_X,
-    MAX_VISUAL_DEPTH, ROW_GUTTER, THREAD_OFFSET, TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE,
+    MAX_VISUAL_DEPTH, ROW_GUTTER, THREAD_OFFSET, TODO_GAP,
 };
 
 impl PageView {
@@ -365,22 +365,9 @@ impl PageView {
                     .when(r.kind == BlockKind::Todo, |d| {
                         let row = r.clone();
                         d.child(
-                            div()
-                                .id(("todo", ix))
+                            crate::todo_box::todo_box(("todo", ix), r.checked, lh, &th)
                                 .debug_selector(|| format!("todo-{ix}"))
-                                .size(px(TODO_SIZE))
                                 .mr(px(TODO_GAP))
-                                .mt(px((lh - TODO_SIZE) / 2.))
-                                .rounded(px(crate::theme::RADIUS_CHIP))
-                                .border_1()
-                                .border_color(if r.checked { th.link } else { th.line_strong })
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .font_family(crate::theme::code_mono())
-                                .text_size(px(TODO_CHECK_SIZE))
-                                .when(r.checked, |d| d.bg(th.link).text_color(th.paper).child("✓"))
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         this.toggle_checked(&row, cx)
