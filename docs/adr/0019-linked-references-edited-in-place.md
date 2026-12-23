@@ -1,7 +1,7 @@
 # 0019. Linked References are edited in place: Enter makes a child, the sidebar keeps click-to-open
 
 Status: Accepted (2026-12-22). Decision 2 and the edited row of decision 3 are built
-(#135); decision 1 and the structure keys of decision 3 wait for #136.
+(#135); decision 1 and the structure keys of decision 3 are built (#136).
 Source: PRD §9.2.4 (LE-1 to LE-11, AC-LE-1 to AC-LE-12), AC-1.6, FR-3.14; DESIGN.md §3.7; issues #130 to #137;
 `docs/ux-research-gemini-neon.md` §5 and §7. Code it will touch:
 `crates/utopia-ui/src/reference.rs` (`RefRowHost`, `reference_row`),
