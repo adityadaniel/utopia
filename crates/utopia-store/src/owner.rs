@@ -39,21 +39,7 @@ impl OwnerLock {
     /// Canonical, so `./g.utopia`, `/abs/g.utopia` and a symlink name one sidecar. The graph
     /// may not exist yet (`import-roam` creates it), so the parent is canonicalized then.
     pub fn sidecar(graph: &Path) -> PathBuf {
-        let canonical = std::fs::canonicalize(graph).unwrap_or_else(|_| {
-            match (graph.parent(), graph.file_name()) {
-                (Some(dir), Some(name)) => {
-                    let dir = if dir.as_os_str().is_empty() {
-                        Path::new(".")
-                    } else {
-                        dir
-                    };
-                    std::fs::canonicalize(dir)
-                        .map(|d| d.join(name))
-                        .unwrap_or_else(|_| graph.to_path_buf())
-                }
-                _ => graph.to_path_buf(),
-            }
-        });
+        let canonical = canonical(graph);
         let mut owner = canonical.into_os_string();
         owner.push(".owner");
         PathBuf::from(owner)
@@ -108,16 +94,31 @@ impl OwnerLock {
     }
 }
 
-/// The key of a graph in the config directory: the SHA-256 hex of its canonical path, or
-/// of the path as given when it cannot be canonicalized (it does not exist yet).
+/// The key of a graph in the config directory: the SHA-256 hex of its canonical path, by
+/// the rule of [`OwnerLock::sidecar`], so a graph that does not exist yet has its key.
 ///
 /// Per-graph local files are named by it: sync settings (`sync/<key>.json`), the
 /// assistant access setting (`mcp/<key>.json`, docs/mcp-design.md §5) and the API
 /// discovery file (`api/<key>.json`, §2.2). The value is frozen: changing it orphans every
 /// saved sync setting.
 pub fn graph_key(graph: &Path) -> String {
-    let canonical = graph.canonicalize().unwrap_or_else(|_| graph.to_path_buf());
-    crate::sha256_hex(canonical.to_string_lossy().as_bytes())
+    crate::sha256_hex(canonical(graph).to_string_lossy().as_bytes())
+}
+
+fn canonical(graph: &Path) -> PathBuf {
+    std::fs::canonicalize(graph).unwrap_or_else(|_| match (graph.parent(), graph.file_name()) {
+        (Some(dir), Some(name)) => {
+            let dir = if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            };
+            std::fs::canonicalize(dir)
+                .map(|d| d.join(name))
+                .unwrap_or_else(|_| graph.to_path_buf())
+        }
+        _ => graph.to_path_buf(),
+    })
 }
 
 #[cfg(test)]
@@ -135,11 +136,40 @@ mod key_tests {
         assert_eq!(graph_key(&graph), old);
         assert_eq!(graph_key(&dir.path().join(".").join("g.utopia")), old);
         assert_eq!(graph_key(&graph).len(), 64);
-        let missing = dir.path().join("missing.utopia");
+        let nowhere = Path::new("/no/such/folder/missing.utopia");
         assert_eq!(
-            graph_key(&missing),
-            crate::sha256_hex(missing.to_string_lossy().as_bytes())
+            graph_key(nowhere),
+            crate::sha256_hex(nowhere.to_string_lossy().as_bytes())
         );
+    }
+
+    #[test]
+    fn p0_11a_graph_key_is_the_same_before_and_after_the_graph_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = dir.path().join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(not(unix))]
+        std::fs::create_dir(&link).unwrap();
+        for folder in [&real, &link] {
+            let graph = folder.join(format!("g{}.utopia", folder == &link));
+            let before = graph_key(&graph);
+            let sidecar = OwnerLock::sidecar(&graph);
+            std::fs::write(&graph, b"").unwrap();
+            assert_eq!(graph_key(&graph), before, "{}", graph.display());
+            assert_eq!(OwnerLock::sidecar(&graph), sidecar);
+            assert_eq!(
+                before,
+                crate::sha256_hex(
+                    std::fs::canonicalize(&graph)
+                        .unwrap()
+                        .to_string_lossy()
+                        .as_bytes()
+                )
+            );
+        }
     }
 }
 

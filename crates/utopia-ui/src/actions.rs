@@ -1449,8 +1449,7 @@ impl Overrides {
     }
 
     pub fn save(&self, config_dir: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(config_dir)?;
-        std::fs::write(config_dir.join("keymap.json"), self.to_json())
+        utopia_api::atomic::write(&config_dir.join("keymap.json"), self.to_json().as_bytes())
     }
 
     /// The keys in force for an action: the override if it binds any, else the default. An
