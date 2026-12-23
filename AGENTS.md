@@ -55,7 +55,8 @@ The full procedure, for the lead and for helpers: `.agents/skills/agent-coord/SK
 **`DESIGN.md` is the visual spec ("Quiet paper").** Read it before changing anything on
 screen. Every colour, type role, spacing and radius is a named token in
 `crates/utopia-ui/src/theme.rs`; components use the tokens and never raw colours, sizes or
-shadows (§2.4). The dark theme defines the same token names with contrast-checked values and
+shadows (§2.4). `clippy.toml` enforces part of that: `gpui::rgb`, `rgba`, `hsla` and the
+`shadow*` methods are disallowed methods, allowed only in `theme.rs`. The dark theme defines the same token names with contrast-checked values and
 follows the system appearance. **The system font is the default UI and body font, and Normal the
 default density; the mono font (labels, counts, code) pairs with it: SF Mono with System, IBM Plex
 Mono and Menlo with Plex, Geist Mono with Geist** (`theme::label_mono()` / `code_mono()`; the Appearance setting offers System,
