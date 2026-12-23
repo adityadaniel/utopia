@@ -55,7 +55,7 @@ it takes an entry in the owner's config file. #72 has the exact entry and the st
 - `PRD.md` got §13.8 with MC-1 to MC-14, the scope rows in §4.1, §4.2 and Appendix A, and
   the notes in §2.2 and §15.6.
 
-### 3.2 Slice 1.1, owner lock (#61, open)
+### 3.2 Slice 1.1, owner lock (#61, merged)
 
 What it adds:
 
@@ -97,7 +97,7 @@ One trap that the slice found: `flock` belongs to the open file description. A s
 `try_acquire` in the same process fails while the first lock is held. The unlock screen for
 an encrypted graph keeps its lock and gives it to the second attempt.
 
-### 3.3 Slice 1.2, Op route (#62, open)
+### 3.3 Slice 1.2, Op route (#62, merged)
 
 What it adds:
 
