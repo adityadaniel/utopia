@@ -94,16 +94,3 @@ fn ac_11_4_a_missing_block_or_an_empty_draft_writes_nothing() {
     ));
     assert_eq!(g.today().unwrap().blocks.len(), 1);
 }
-
-#[test]
-fn ac_11_4_the_depth_limit_counts_from_the_block() {
-    let dir = tempfile::tempdir().unwrap();
-    let g = graph(&dir);
-    let lines: Vec<OutlineLine> = (0..12).map(|d| line("deep", d, false)).collect();
-    let day = g.append_outline(lines).unwrap();
-    let deepest = day.blocks.last().unwrap().id.clone();
-    assert!(g
-        .append_children(deepest, vec![line("one more", 0, false)])
-        .is_err());
-    assert_eq!(g.today().unwrap().blocks.len(), 12);
-}

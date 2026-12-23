@@ -103,6 +103,102 @@ pub fn parse_outline(src: &str) -> Vec<(usize, String)> {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineItem {
+    pub depth: usize,
+    pub text: String,
+    pub kind: BlockKind,
+    pub checked: bool,
+}
+
+const KIND_PREFIXES: [(&str, BlockKind, bool); 8] = [
+    ("[ ] ", BlockKind::Todo, false),
+    ("[x] ", BlockKind::Todo, true),
+    ("> ", BlockKind::Quote, false),
+    ("### ", BlockKind::Heading(3), false),
+    ("## ", BlockKind::Heading(2), false),
+    ("# ", BlockKind::Heading(1), false),
+    ("1. ", BlockKind::Numbered, false),
+    ("```", BlockKind::Code, false),
+];
+
+pub fn kind_prefix(kind: BlockKind, checked: bool) -> &'static str {
+    let kind = match kind {
+        BlockKind::Heading(l) => BlockKind::Heading(l.clamp(1, 3)),
+        BlockKind::Todo => return if checked { "[x] " } else { "[ ] " },
+        other => other,
+    };
+    KIND_PREFIXES
+        .iter()
+        .find(|(_, k, _)| *k == kind)
+        .map_or("", |(p, _, _)| p)
+}
+
+pub fn split_kind_prefix(text: &str) -> (BlockKind, bool, &str) {
+    KIND_PREFIXES
+        .iter()
+        .find_map(|(p, kind, checked)| text.strip_prefix(p).map(|rest| (*kind, *checked, rest)))
+        .unwrap_or((BlockKind::Bullet, false, text))
+}
+
+fn leading_width(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+fn after_columns(line: &str, columns: usize) -> &str {
+    let mut seen = 0;
+    for (i, c) in line.char_indices() {
+        if seen >= columns || !(c == ' ' || c == '\t') {
+            return &line[i..];
+        }
+        seen += if c == '\t' { 4 } else { 1 };
+    }
+    ""
+}
+
+fn starts_item(body: &str) -> bool {
+    strip_marker(body) != body || matches!(body, "-" | "*" | "+")
+}
+
+pub fn parse_block_outline(src: &str) -> Vec<OutlineItem> {
+    let mut out: Vec<OutlineItem> = Vec::new();
+    let mut widths: Vec<usize> = Vec::new();
+    let mut item_width = 0;
+    for line in src.lines() {
+        let width = leading_width(line);
+        let body = line.trim();
+        if let Some(last) = out.last_mut() {
+            if width >= item_width + INDENT.len() && !starts_item(body) {
+                last.text.push('\n');
+                last.text
+                    .push_str(after_columns(line, item_width + INDENT.len()));
+                continue;
+            }
+        }
+        if body.is_empty() {
+            continue;
+        }
+        while widths.last().is_some_and(|top| *top > width) {
+            widths.pop();
+        }
+        if widths.last() != Some(&width) {
+            widths.push(width);
+        }
+        item_width = width;
+        let (kind, checked, text) = split_kind_prefix(strip_marker(body));
+        out.push(OutlineItem {
+            depth: widths.len() - 1,
+            text: text.to_string(),
+            kind,
+            checked,
+        });
+    }
+    out
+}
+
 fn strip_marker(s: &str) -> &str {
     for m in ["- ", "* ", "+ "] {
         if let Some(rest) = s.strip_prefix(m) {

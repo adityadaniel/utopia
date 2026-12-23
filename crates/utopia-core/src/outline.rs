@@ -5,7 +5,8 @@ use crate::markdown::parse_outline;
 use crate::text::{diff, floor_char_boundary};
 use crate::tree::PageState;
 
-pub const MAX_DROP_DEPTH: usize = 12;
+mod drop;
+pub use drop::{drop_lands_too_deep, drop_to, MAX_DROP_DEPTH};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Focus {
@@ -308,17 +309,6 @@ pub fn move_to(
             return Err(DomainError::CycleDetected(id.clone()));
         }
     }
-    let base = parent.map_or(0, |p| st.depth(p) + 1);
-    let own = st.depth(id);
-    let max_rel = st
-        .subtree(id, true)
-        .iter()
-        .map(|b| st.depth(b) - own)
-        .max()
-        .unwrap_or(0);
-    if base + max_rel >= MAX_DROP_DEPTH {
-        return Err(DomainError::TooDeep);
-    }
     if after == Some(id) {
         return Err(DomainError::NoOp);
     }
@@ -434,13 +424,6 @@ pub fn append_outline_kinds(
             (id, parent.cloned())
         }
     };
-    let base = anchor_parent.as_ref().map_or(0, |p| st.depth(p) + 1);
-    if items
-        .iter()
-        .any(|(depth, _, _)| base + depth >= MAX_DROP_DEPTH)
-    {
-        return Err(DomainError::TooDeep);
-    }
     if first.2 != BlockKind::Bullet {
         cmds.push(Command::SetBlockKind {
             id: anchor.clone(),
@@ -464,12 +447,6 @@ pub fn append_outline_kinds(
             offset: first.1.len(),
         })),
     })
-}
-
-pub fn too_deep(items: &[(usize, String)], base: usize) -> bool {
-    items
-        .iter()
-        .any(|(depth, _)| base + depth >= MAX_DROP_DEPTH)
 }
 
 fn insert_after(
@@ -674,21 +651,6 @@ pub fn join_next(
             sim.last_child(Some(id), false)
         };
         for c in &n.children {
-            if sim.block(c).is_none_or(|b| !b.present) {
-                continue;
-            }
-            let deepest = sim
-                .subtree(c, false)
-                .into_iter()
-                .filter(|d| sim.block(d).is_some_and(|b| b.present))
-                .map(|d| sim.depth(&d).saturating_sub(sim.depth(c)))
-                .max()
-                .unwrap_or(0);
-            if sim.depth(id) + 1 + deepest >= MAX_DROP_DEPTH {
-                return Err(DomainError::TooDeep);
-            }
-        }
-        for c in &n.children {
             if sim.block(c).is_some_and(|b| b.present) {
                 join.push(Command::MoveBlock {
                     id: c.clone(),
@@ -724,10 +686,6 @@ pub fn insert_tree_after(
     node(st, id)?;
     if tree.is_empty() {
         return Err(DomainError::NoOp);
-    }
-    let deepest = tree.iter().map(|r| r.depth).max().unwrap_or(0);
-    if st.depth(id) + deepest >= MAX_DROP_DEPTH {
-        return Err(DomainError::TooDeep);
     }
     let parent = st.parent_of(id);
     let anchor = if before {
@@ -805,15 +763,6 @@ pub fn restore_after(
     let Some(first) = roots.first().cloned() else {
         return Err(DomainError::NoOp);
     };
-    let root_depth = st.depth(&first);
-    let deepest = ids
-        .iter()
-        .map(|id| st.depth(id))
-        .max()
-        .unwrap_or(root_depth);
-    if st.depth(target) + deepest.saturating_sub(root_depth) >= MAX_DROP_DEPTH {
-        return Err(DomainError::TooDeep);
-    }
     let parent = st.parent_of(target);
     let mut after = if before {
         let mut prev = st.prev_sibling(target, false);
@@ -1019,16 +968,7 @@ mod tests {
             move_to(&st, &ids[0], Some(&ids[1]), None),
             Err(DomainError::CycleDetected(_))
         ));
-        let mut lines: Vec<(String, usize)> = (0..12).map(|d| (format!("d{d}"), d)).collect();
-        lines.push(("leaf".into(), 0));
-        let lines_ref: Vec<(&str, usize)> = lines.iter().map(|(t, d)| (t.as_str(), *d)).collect();
-        let (st, ids) = page_with(&lines_ref);
-        let leaf = &ids[12];
-        assert_eq!(
-            move_to(&st, leaf, Some(&ids[11]), None),
-            Err(DomainError::TooDeep)
-        );
-        assert!(move_to(&st, leaf, Some(&ids[10]), None).is_ok());
+        let leaf = &ids[1];
         assert_eq!(move_to(&st, leaf, None, Some(leaf)), Err(DomainError::NoOp));
     }
 
@@ -1059,10 +999,6 @@ mod tests {
         let plan = paste(&st, &ids[0], 2..2, "--").unwrap();
         apply(&mut st, &plan);
         assert_eq!(st.block(&ids[0]).unwrap().text, "ke--ep");
-    }
-
-    fn chain(n: usize) -> Vec<(usize, String)> {
-        (0..n).map(|d| (d, format!("d{d}"))).collect()
     }
 
     fn empty_page() -> (PageState, BlockId) {
@@ -1138,21 +1074,6 @@ mod tests {
         assert_eq!(
             append_outline(&st, None, Some(&root), &[]),
             Err(DomainError::NoOp)
-        );
-    }
-
-    #[test]
-    fn mc_8_an_outline_past_twelve_levels_is_refused() {
-        let (st, ids) = page_with(&[("root", 0)]);
-        assert!(append_outline(&st, None, None, &chain(MAX_DROP_DEPTH)).is_ok());
-        assert_eq!(
-            append_outline(&st, None, None, &chain(MAX_DROP_DEPTH + 1)),
-            Err(DomainError::TooDeep)
-        );
-        assert_eq!(
-            append_outline(&st, Some(&ids[0]), None, &chain(MAX_DROP_DEPTH)),
-            Err(DomainError::TooDeep),
-            "one level down, twelve more would be thirteen"
         );
     }
 
@@ -1284,33 +1205,6 @@ mod tests {
     }
 
     #[test]
-    fn vm_8_join_next_refuses_a_join_that_would_pass_the_ceiling() {
-        let mut lines: Vec<(String, usize)> = vec![("a".into(), 0)];
-        lines.extend((0..(MAX_DROP_DEPTH - 1)).map(|d| (format!("c{d}"), d + 1)));
-        lines.push(("b".into(), 0));
-        lines.push(("b1".into(), 1));
-        let refs: Vec<(&str, usize)> = lines.iter().map(|(t, d)| (t.as_str(), *d)).collect();
-        let (mut st, ids) = page_with(&refs);
-        let deepest = ids[MAX_DROP_DEPTH - 1].clone();
-        let before = rows(&st);
-        let r = join_next(&st, &deepest, 1, None, &|_| false, 7);
-        assert!(
-            matches!(r, Err(DomainError::TooDeep)),
-            "`b1` would land at depth {MAX_DROP_DEPTH}: {r:?}"
-        );
-        assert_eq!(rows(&st), before, "and nothing was planned");
-
-        let shallow = ids[MAX_DROP_DEPTH - 2].clone();
-        let plan = join_next(&st, &shallow, 1, None, &|_| false, 7).unwrap();
-        apply(&mut st, &plan);
-        assert!(
-            st.live_preorder().iter().all(|(_, d)| *d < MAX_DROP_DEPTH),
-            "the outline stays inside the ceiling: {:?}",
-            st.live_preorder()
-        );
-    }
-
-    #[test]
     fn vm_10_restore_after_refuses_a_target_inside_the_cut() {
         let (mut st, ids) = page_with(&[("a", 0), ("a1", 1), ("b", 0)]);
         let cut = block_ids(&st, &ids[0], 1).unwrap();
@@ -1436,36 +1330,6 @@ mod tests {
             rows(&st)[1..3].to_vec(),
             vec![("todo".into(), 0), ("todo".into(), 0)]
         );
-    }
-
-    #[test]
-    fn vm_10_insert_tree_refuses_past_the_depth_ceiling() {
-        let mut lines: Vec<(String, usize)> =
-            (0..MAX_DROP_DEPTH).map(|d| (format!("d{d}"), d)).collect();
-        lines.push(("leaf".into(), 0));
-        let refs: Vec<(&str, usize)> = lines.iter().map(|(t, d)| (t.as_str(), *d)).collect();
-        let (st, ids) = page_with(&refs);
-        let deep = ids[MAX_DROP_DEPTH - 1].clone();
-        let shallow = ids[MAX_DROP_DEPTH].clone();
-        let tree = vec![
-            TreeRow {
-                depth: 0,
-                text: "x".into(),
-                kind: BlockKind::Bullet,
-                checked: false,
-            },
-            TreeRow {
-                depth: 1,
-                text: "y".into(),
-                kind: BlockKind::Bullet,
-                checked: false,
-            },
-        ];
-        assert_eq!(
-            insert_tree_after(&st, &deep, &tree, false, 1),
-            Err(DomainError::TooDeep)
-        );
-        assert!(insert_tree_after(&st, &shallow, &tree, false, 1).is_ok());
     }
 
     #[test]

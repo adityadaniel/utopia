@@ -25,6 +25,7 @@ is where the "why" lives. Cite an ADR from a test name, a commit or a PR, not fr
 | [0017](0017-property-icons-on-a-config-page.md) | Property icon choices live on a `config/properties` page; icon names are frozen |
 | [0018](0018-opened-blocks-on-the-phone.md) | An opened block on the phone: its own draft, one compose area, and taps that links win |
 | [0019](0019-linked-references-edited-in-place.md) | Linked References are edited in place: Enter makes a child, the right sidebar keeps click-to-open |
+| [0020](0020-no-depth-ceiling-outside-drag-and-drop.md) | Only drag-and-drop refuses depth > 12; iOS Connect needs a URL and a graph id; the MCP outline keeps kinds, can empty a block, and caps at 5,000 blocks |
 
 To add one: copy the shape of an existing file (Status, Context, Decision, Consequences),
 take the next number, and add a row here.

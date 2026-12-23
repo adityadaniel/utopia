@@ -427,4 +427,15 @@ check(
     keychainError { try Keychain.set("missing", nil, in: keys) } == errSecInteractionNotAllowed,
     "a clear the Keychain refuses reaches the caller"
 )
+let deepGraph = try Graph.open(path: dir.appendingPathComponent("deep.utopia").path, passphrase: nil)
+try deepGraph.setToday(date: "2026-11-02")
+let deepDay = try deepGraph.appendOutline(lines: (0..<15).map {
+    OutlineLine(text: "level \($0)", depth: UInt32($0), todo: false)
+})
+check(deepDay.blocks.last?.depth == 14, "a draft line goes past twelve levels (PRD §6.1, AC-3.7)")
+check(ConnectFields(relayURL: "http://mac.local:8787", graphID: "g").canConnect, "Connect needs only the relay and the graph id (IO-10)")
+check(ConnectFields(relayURL: "http://mac.local:8787", graphID: "g").needsPlaintextConfirmation, "a connection with no passphrase is confirmed first")
+check(!ConnectFields(relayURL: "https://r", graphID: "g", token: "t", passphrase: "p").needsPlaintextConfirmation, "a passphrase needs no confirmation")
+check(!ConnectFields(relayURL: " ", graphID: "g").canConnect, "a blank relay cannot connect")
+check(!ConnectFields(relayURL: "https://r", graphID: "").canConnect, "a blank graph id cannot connect")
 print("all checks passed")

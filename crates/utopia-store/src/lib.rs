@@ -10,6 +10,7 @@
 //! *debounced* mode (the desktop UI) commits accumulate until [`Store::flush`] and index
 //! reads never wait; the UI refreshes when a [`WriteTicket`] completes.
 
+mod append;
 mod attach;
 mod blockquery;
 mod clock;

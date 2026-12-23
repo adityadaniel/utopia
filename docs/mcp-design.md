@@ -327,12 +327,12 @@ The legacy rules:
   outline. The HTTP route stays as it is.
 - A large page is cut at the size budget (§4.2). The result tells the agent how to read a
   subtree with `read_block`.
-- **`append_blocks`** accepts a Markdown outline. It uses `markdown::parse_outline`
-  (`crates/utopia-core/src/markdown.rs:12`) and commits one transaction and one undo step.
+- **`append_blocks`** accepts a Markdown outline. It uses `markdown::parse_block_outline`
+  (`crates/utopia-core/src/markdown.rs`), which keeps the kinds `read_page` writes, and commits one transaction and one undo step.
   With `create`, it makes the page if the title does not resolve; a title that names a date
-  is that day's page (FR-1.2). One call adds at most 2,000 blocks and no line may be deeper
-  than 12 levels (FR-2.9); a larger or deeper outline is refused with `isError` and nothing
-  is written, not even the page.
+  is that day's page (FR-1.2). One call adds at most 5,000 blocks (a measurement, ADR 0020); a larger outline is
+  refused with `isError` and nothing is written, not even the page. Depth has no limit
+  (PRD §6.1; FR-2.9's limit is for the editor's drag only, ADR 0020).
 - **`update_block`** changes one block: its `text`, its `kind` (bullet, numbered, to-do,
   quote, code or a heading) and `checked`, any of which may be absent, which leaves that
   part of the block alone. `kind` takes the names `block_json` writes — `bullet`,
@@ -345,8 +345,8 @@ The legacy rules:
   newline that ended the line, and — when the line carried a marker — the outline's `- ` and
   kind prefixes (`[ ] `, `[x] `, `> `, `#`…`### `) come off `text` first, so the block gets
   the text, not the outline's punctuation. Text the agent wrote itself is left exactly as
-  given, a leading `- ` included. A `text` that is nothing but a copied line is refused
-  rather than emptying the block.
+  given, a leading `- ` included. An empty `text`, or one that is nothing but a copied
+  line, empties the block (ADR 0020): one undo step, and a stale `if_rev` writes nothing.
 - **`move_block`** uses `outline::move_to` and `Store::move_block_to_page`. `page` names the
   target page the way `read_page` names one; absent leaves the block where it is. `parent` is
   the block it becomes a child of, `after` the sibling it comes to sit behind. Without
@@ -355,8 +355,8 @@ The legacy rules:
   that wanted the end of the page knows to send `after`. A `parent` or `after` that is not a
   live block on the target page, and a `parent` and `after` that are not parent and child, are
   refused rather than guessed at. The blocks keep their ids, so a `((reference))` to one still
-  resolves. A move into the block's own subtree, and one that would put a descendant at depth
-  12 or deeper (FR-2.9), fail with a domain error and write nothing.
+  resolves. A move into the block's own subtree fails with a domain error and writes nothing.
+  Depth has no limit (PRD §6.1, ADR 0020).
 - **`delete_block`** uses `outline::delete_subtree`. It makes a tombstone (rule 5), so the id
   stays and a `((reference))` to it still resolves and reads "deleted block", and undo
   restores the subtree. The answer gives the number of blocks that became tombstones.
@@ -645,24 +645,26 @@ app on a scratch graph while the real graph is open. A cap on the app breaks tha
   keeps the text it moves, and a delete is a tombstone that one undo reverses, so neither
   overwrites the owner's words. A block whose text changed between the agent's read and its
   call is still moved or deleted.
-- **`append_blocks` writes a line's kind prefixes as text.** The outline is read with
-  `markdown::parse_outline`, which takes off the list markers but not the `[ ] `, `[x] `,
-  `## ` and `> ` prefixes that `read_page` writes for a to-do, a heading and a quote: those
-  stay in the block's text, and `kind` and `checked` are the way to set a kind there.
-  `update_block` does strip them, but only from a line that carried the `{id:…}` marker —
-  a line the outline format wrote — because a text without a marker is the agent's own and
-  a block may legitimately start with `- ` or `>`. A copied multi-line block carries its
-  marker on the last line, so its first line's prefix stays: sending the text alone is what
-  both schemas say to do.
+- **`append_blocks` keeps the kinds `read_page` writes** (ADR 0020). The outline is read
+  with `markdown::parse_block_outline`. After the `- `, the prefixes `[ ] `, `[x] `, `> `,
+  `# `, `## `, `### `, `1. ` and `` ``` `` set a to-do (open or done), a quote, a heading,
+  a numbered block and a code block. A line under a block with no list marker, indented
+  two more spaces, is the next line of that block's text, so a code block and any other
+  multi-line block round-trip. `read_page` → `append_blocks` → `read_page` gives the same
+  text, kinds and done states. The cost: a bullet whose text starts with one of those
+  prefixes comes back as that kind, and a line in a block's text that starts with `- `
+  comes back as a child block. `update_block` strips the same prefixes (one parser,
+  `markdown::split_kind_prefix`), but only from a line that carried the `{id:…}` marker,
+  because a text without a marker is the agent's own.
 - **A refused `append_blocks` writes nothing.** It does not even create the page `create`
   would have made, and it records no undo step.
 - **`update_block` writes the block and then the pages its new `[[links]]` make**, in that
   order and as two commits, which is how the editor commits a block. The call is one undo
   step, and a page that cannot be made answers an error rather than losing the text.
-- **`update_block` cannot empty a block through MCP.** The tool refuses an empty `text`,
-  because wiping the only copy of a block's words is never an agent turn's intent; the op
-  and `PATCH /v1/blocks/{id}` still accept one, so nothing that works today changes. A
-  `[[link]]` in the new text makes its page, so an update is not "text only".
+- **`update_block` can empty a block** (ADR 0020). The tool, the op and
+  `PATCH /v1/blocks/{id}` all accept an empty `text`. It is one undo step, and `if_rev`
+  still guards it (MC-10). The tool carries `destructiveHint: true`, so a client can ask
+  first. A `[[link]]` in the new text makes its page, so an update is not "text only".
 - **An `if_rev` covers the text, not the block.** `rev` is a hash of the block's text
   (`block_rev`), so a block whose kind or `checked` state changed under the agent still
   agrees with the rev it read: a call carrying a stale `text` from that read can overwrite

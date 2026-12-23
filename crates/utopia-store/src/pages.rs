@@ -11,7 +11,7 @@ use utopia_core::date::{iso, parse_unambiguous_date};
 use utopia_core::inline::{extract_refs, heal_tags, rewrite_page_refs, unlink_page_refs};
 use utopia_core::text::{diff, nfc};
 use utopia_core::title::{clean_title, normalize_title};
-use utopia_core::{outline, BlockId, BlockKind, Command, DomainError, PageId, PageKind, PageState};
+use utopia_core::{BlockId, BlockKind, Command, DomainError, PageId, PageKind, PageState};
 use utopia_doc::PageDoc;
 
 use crate::project::resolve_page_key;
@@ -153,7 +153,7 @@ impl Store {
     /// caller's flush so it lands in the caller's transaction with its own writes (MC-8).
     /// `Later` does not sync first: `sync_index` would ship the pages the caller has already
     /// queued, and the caller has synced before it starts.
-    fn create_page_with(&mut self, title: &str, ship: Ship) -> Result<PageId> {
+    pub(crate) fn create_page_with(&mut self, title: &str, ship: Ship) -> Result<PageId> {
         if ship == Ship::Now {
             self.sync_index()?;
         }
@@ -493,7 +493,7 @@ impl Store {
         Ok((page, block))
     }
 
-    fn is_live_title(&self, phrase: &str) -> bool {
+    pub(crate) fn is_live_title(&self, phrase: &str) -> bool {
         let key = normalize_title(phrase);
         parse_unambiguous_date(&key, &self.date_format).is_none()
             && resolve_page_key(&self.conn, &key, &self.date_format)
@@ -622,130 +622,6 @@ impl Store {
         // coalesces into the text the owner was typing (FR-2.12).
         self.execute(page, cmds, EditOpts::default())?;
         Ok(true)
-    }
-
-    /// Append an indented Markdown outline in one commit and one undo step (PRD §13.8 MC-8,
-    /// MC-9; FR-2.10): an agent's `append_blocks` and any other caller of
-    /// `Op::AppendOutline`. The blocks go last, under `parent` or at the end of the page.
-    ///
-    /// The text is shaped as a committed block is, so a link typed by an agent behaves like
-    /// one typed by the owner: NFC, the hashtag longest-match rule, and a page for each new
-    /// `[[link]]`, tag and date (W3, FR-1.10). Every block edit is in the one plan, so one
-    /// `undo` takes the whole outline off (FR-2.12). FR-2.9's depth ceiling is checked by the
-    /// planner before anything is applied; `Op::AppendOutline` in `utopia-api` checks the
-    /// block count and parses, so a refused outline writes nothing.
-    ///
-    /// The pages the links make are installed ([`Ship::Later`]) before the plan runs, so the
-    /// next flush — the plan's commit — carries the outline *and* those pages in one SQLite
-    /// transaction. MC-8 asks for one commit, and it means a failure of the dependent writes
-    /// cannot leave the outline durable with its links dangling; a retry then duplicates
-    /// nothing.
-    ///
-    /// `items` are `(depth, text)` exactly as `markdown::parse_outline` gives them.
-    pub fn append_outline(
-        &mut self,
-        page: &PageId,
-        parent: Option<&BlockId>,
-        items: &[(usize, String)],
-    ) -> Result<Vec<BlockId>> {
-        let items: Vec<(usize, String, BlockKind)> = items
-            .iter()
-            .map(|(depth, text)| (*depth, text.clone(), BlockKind::Bullet))
-            .collect();
-        self.append_outline_kinds(page, parent, &items)
-    }
-
-    /// [`Store::append_outline`] with one kind for each line, so the phone's draft can send
-    /// to-dos (ios-prd §4.5). Everything else — one plan, one commit, the depth ceiling, the
-    /// pages the links make — is the same, which is what keeps a capture one write (C2).
-    pub fn append_outline_kinds(
-        &mut self,
-        page: &PageId,
-        parent: Option<&BlockId>,
-        items: &[(usize, String, BlockKind)],
-    ) -> Result<Vec<BlockId>> {
-        // `heal_tags` reads live titles from the index, and `unresolved_page_links` reads it
-        // to decide which pages to make, so the index must be current (rule 2).
-        self.sync_index()?;
-        let mut shaped: Vec<(usize, String, BlockKind)> = Vec::with_capacity(items.len());
-        for (depth, text, kind) in items {
-            let mut text = nfc(text);
-            if let Some(healed) = heal_tags(&text, |p| self.is_live_title(p)) {
-                text = healed;
-            }
-            shaped.push((*depth, text, *kind));
-        }
-        let texts: Vec<(usize, String)> = shaped
-            .iter()
-            .map(|(depth, text, _)| (*depth, text.clone()))
-            .collect();
-        // A page whose only block is empty (a fresh page or journal day for the owner's
-        // first write) takes the first line in that block, as `AppendBlock` fills it.
-        let st = self.page_state(page)?;
-        let roots = st.live_roots();
-        let anchor = match (parent, roots.as_slice()) {
-            (None, [only]) if st.block(only).is_some_and(|b| b.text.is_empty()) => {
-                (!st.has_live_children(only)).then(|| only.clone())
-            }
-            _ => None,
-        };
-        let plan = outline::append_outline_kinds(st, parent, anchor.as_ref(), &shaped).map_err(
-            |e| match e {
-                DomainError::TooDeep => StoreError::Invalid(format!(
-                    "an outline can be at most {} levels deep",
-                    outline::MAX_DROP_DEPTH
-                )),
-                other => other.into(),
-            },
-        )?;
-        // The blocks the outline lands in, in document order: a reused anchor first, then
-        // each inserted block (the plan inserts nothing for the anchor it is given).
-        let mut appended: Vec<BlockId> = anchor.into_iter().collect();
-        appended.extend(plan.cmds.iter().filter_map(|c| match c {
-            Command::InsertBlock { id, .. } => Some(id.clone()),
-            _ => None,
-        }));
-        // A page that does not exist is created now and queued, not shipped: the plan's
-        // commit below writes it and the outline in one transaction (MC-8, rule 2). This is
-        // after the plan, which borrows the page's state, and before anything is applied, so
-        // a page that cannot be made still fails before the outline lands.
-        for target in &self.unresolved_page_links(&texts)? {
-            self.create_page_with(target, Ship::Later)?;
-        }
-        self.seal_undo();
-        self.execute_plan(page, plan, None)?;
-        Ok(appended)
-    }
-
-    /// The page-like refs of an outline that no page resolves, in order and without repeats,
-    /// so [`Store::append_outline`] can make them before it writes the text that names them
-    /// (W3, FR-1.10).
-    ///
-    /// `[[A]]` twice is one page, and dates are compared by the day they name, so
-    /// `[[2026-11-02]]` and `[[November 2nd, 2026]]` are the same page. The index must be
-    /// current: the caller has synced.
-    fn unresolved_page_links(&self, items: &[(usize, String)]) -> Result<Vec<String>> {
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut out = Vec::new();
-        for (_, text) in items {
-            for r in extract_refs(text) {
-                if !r.is_page_like() {
-                    continue;
-                }
-                let key = normalize_title(&r.target);
-                let one_page = match parse_unambiguous_date(&key, &self.date_format) {
-                    Some(day) => iso(day),
-                    None => key.clone(),
-                };
-                if !seen.insert(one_page) {
-                    continue;
-                }
-                if resolve_page_key(&self.conn, &key, &self.date_format)?.is_none() {
-                    out.push(r.target.clone());
-                }
-            }
-        }
-        Ok(out)
     }
 
     /// Rename (FR-3.6, FR-4.12, FR-4.13, §5.5). Returns the surviving page: `page` itself,

@@ -47,7 +47,9 @@ struct DraftLine: Identifiable, Codable, Equatable, Sendable {
 struct Draft: Equatable, Sendable {
     var lines: [DraftLine]
 
-    static let maxDepth = 11
+    static let maxVisualIndent = 12
+
+    static func visualIndent(_ depth: Int) -> Int { min(max(0, depth), maxVisualIndent) }
 
     init(lines: [DraftLine] = [DraftLine()]) {
         self.lines = lines.isEmpty ? [DraftLine()] : lines
@@ -56,13 +58,13 @@ struct Draft: Equatable, Sendable {
 
     var isEmptyText: Bool { lines.allSatisfy(\.isEmpty) }
 
-    /// Rule 1 and rule 6: no line is deeper than the one above it plus one, the first line is
-    /// at depth 0, and no line is below `maxDepth`. This runs after every change.
+    /// Rule 1: no line is deeper than the one above it plus one, and the first line is at
+    /// depth 0. Depth has no limit (rule 6, PRD §6.1). This runs after every change.
     mutating func applyDepthRule() {
         guard !lines.isEmpty else { return }
         lines[0].depth = 0
         for i in 1..<lines.count {
-            lines[i].depth = max(0, min(lines[i].depth, min(lines[i - 1].depth + 1, Draft.maxDepth)))
+            lines[i].depth = max(0, min(lines[i].depth, lines[i - 1].depth + 1))
         }
     }
 
@@ -81,7 +83,6 @@ struct Draft: Equatable, Sendable {
     func canGrow(_ index: Int) -> Bool {
         guard index >= 0, index < lines.count else { return false }
         if index == 0 { return false }
-        if lines[index].depth >= Draft.maxDepth { return false }
         return lines[index].depth < lines[index - 1].depth + 1
     }
 
@@ -143,7 +144,7 @@ struct Draft: Equatable, Sendable {
         var started = false
         for line in lines where !line.isEmpty {
             let d = started ? min(line.depth, depth + 1) : 0
-            out.append(OutlineLine(text: resolve(line), depth: UInt32(min(d, Draft.maxDepth)), todo: line.todo))
+            out.append(OutlineLine(text: resolve(line), depth: UInt32(d), todo: line.todo))
             depth = d
             started = true
         }

@@ -1,12 +1,12 @@
 # Comment ratchet: comment lines each file may still hold (docs/adr/0001-no-code-comments.md).
 # A count may only go down. Regenerate with `cargo run -p xtask -- comments --update`.
-# total 9839
+# total 9757
 34 crates/utopia-api/src/access.rs
 25 crates/utopia-api/src/client.rs
-301 crates/utopia-api/src/lib.rs
+296 crates/utopia-api/src/lib.rs
 10 crates/utopia-api/src/url.rs
 46 crates/utopia-api/tests/http.rs
-55 crates/utopia-api/tests/move_delete.rs
+42 crates/utopia-api/tests/move_delete.rs
 60 crates/utopia-api/tests/update_block.rs
 25 crates/utopia-app/src/api_launch.rs
 63 crates/utopia-app/src/assistants.rs
@@ -24,27 +24,27 @@
 14 crates/utopia-cli/src/paths.rs
 173 crates/utopia-cli/src/sync_cli.rs
 30 crates/utopia-cli/src/sync_target.rs
-235 crates/utopia-ffi/src/lib.rs
+234 crates/utopia-ffi/src/lib.rs
 22 crates/utopia-ffi/tests/mobile.rs
 123 crates/utopia-mcp/src/backend.rs
 31 crates/utopia-mcp/src/clients.rs
 14 crates/utopia-mcp/src/lib.rs
 61 crates/utopia-mcp/src/protocol.rs
-217 crates/utopia-mcp/src/tools.rs
+204 crates/utopia-mcp/src/tools.rs
 29 crates/utopia-mcp/tests/protocol.rs
 38 crates/utopia-mcp/tests/support/mod.rs
-118 crates/utopia-mcp/tests/tools.rs
+117 crates/utopia-mcp/tests/tools.rs
 6 crates/utopia-store/examples/seed_sidebar.rs
 73 crates/utopia-store/src/attach.rs
 15 crates/utopia-store/src/blockquery.rs
 46 crates/utopia-store/src/crypt.rs
 21 crates/utopia-store/src/doctor.rs
 17 crates/utopia-store/src/export.rs
-68 crates/utopia-store/src/extras.rs
+61 crates/utopia-store/src/extras.rs
 259 crates/utopia-store/src/lib.rs
 41 crates/utopia-store/src/owner.rs
 12 crates/utopia-store/src/pagegraph.rs
-242 crates/utopia-store/src/pages.rs
+204 crates/utopia-store/src/pages.rs
 50 crates/utopia-store/src/project.rs
 125 crates/utopia-store/src/query.rs
 62 crates/utopia-store/src/schema.rs
@@ -115,7 +115,7 @@
 269 crates/utopia-ui/src/theme.rs
 545 crates/utopia-ui/src/workspace.rs
 28 crates/utopia-ui/tests/glyph_bounds.rs
-385 crates/utopia-ui/tests/layout.rs
+381 crates/utopia-ui/tests/layout.rs
 25 crates/utopia-ui/tests/line_input.rs
 85 crates/utopia-ui/tests/panes.rs
 153 crates/utopia-ui/tests/settings.rs

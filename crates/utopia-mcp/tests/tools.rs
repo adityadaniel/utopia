@@ -991,14 +991,12 @@ fn mc_2_update_block_is_refused_at_read() {
     assert!(!page.contains("zebra"), "{page}");
 }
 
-/// MC-8: the tool refuses what it cannot write — an empty `text` (it never wipes a block), a
-/// call that names nothing to change, a kind that does not exist and `checked` on a bullet.
+/// MC-8: the tool refuses what it cannot write — a call that names nothing to change, a kind that does not exist and `checked` on a bullet.
 /// Nothing is written and the block still reads as it did.
 #[test]
 fn mc_8_update_block_refuses_a_call_it_cannot_write() {
     let graph = Graph::new();
     for (args, want) in [
-        (json!({"id": graph.root, "text": "  "}), "empty"),
         (
             json!({"id": graph.root}),
             "nothing for update_block to change",
@@ -1006,10 +1004,6 @@ fn mc_8_update_block_refuses_a_call_it_cannot_write() {
         (
             json!({"id": graph.root, "kind": "toodo"}),
             "unknown block kind",
-        ),
-        (
-            json!({"id": graph.root, "text": " {id:01J8Z3K9V2}"}),
-            "marker",
         ),
         (json!({"id": graph.root, "checked": true}), "todo"),
         (

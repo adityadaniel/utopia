@@ -78,3 +78,17 @@ enum Keychain {
         ]
     }
 }
+
+struct ConnectFields: Equatable, Sendable {
+    var relayURL = ""
+    var graphID = ""
+    var token = ""
+    var passphrase = ""
+
+    var canConnect: Bool {
+        !relayURL.trimmingCharacters(in: .whitespaces).isEmpty
+            && !graphID.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var needsPlaintextConfirmation: Bool { canConnect && passphrase.isEmpty }
+}
