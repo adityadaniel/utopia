@@ -3,7 +3,8 @@
 //! The store keeps each page shard in memory after the first load and writes projections
 //! from that copy, so two processes that write one graph each project from a stale copy of
 //! the other's work. [`OwnerLock`] is held by the one process that writes: the desktop app,
-//! `serve-api`, and the short write commands (`capture`, `import-roam`, `doctor --rebuild`).
+//! `serve-api`, and the short write commands (`capture`, `import-roam`,
+//! `import-markdown`, `doctor --rebuild`).
 //! Readers (`doctor`, `export`) and [`crate::Store::open`] do not take it.
 
 use std::path::{Path, PathBuf};

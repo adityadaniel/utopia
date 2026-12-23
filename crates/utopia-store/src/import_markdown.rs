@@ -26,6 +26,7 @@ pub struct MarkdownReport {
     pub blocks: usize,
     pub attachments: usize,
     pub problems: Vec<(String, String)>,
+    pub pages: Vec<PageId>,
 }
 
 impl MarkdownReport {
@@ -66,7 +67,12 @@ impl MarkdownImport {
         }
     }
 
+    pub fn progress(&self) -> (usize, usize) {
+        (self.written, self.vault.notes.len())
+    }
+
     pub fn finish(mut self) -> MarkdownReport {
+        self.report.pages = self.pages.into_values().collect();
         self.report.problems = self.vault.problems;
         self.report.problems.sort();
         self.report

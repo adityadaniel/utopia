@@ -32,6 +32,14 @@ pub fn dispatch(args: &[String]) -> Option<Result<i32>> {
             };
             cli::import_roam(graph.as_ref(), file.as_ref()).map(|()| 0)
         }
+        "import-markdown" => {
+            let dry_run = args.iter().any(|a| a == "--dry-run");
+            let rest: Vec<&String> = args[1..].iter().filter(|a| *a != "--dry-run").collect();
+            let [graph, dir] = rest[..] else {
+                return Some(usage());
+            };
+            cli::import_markdown(graph.as_ref(), dir.as_ref(), dry_run).map(|()| 0)
+        }
         "capture" => {
             let text = args[1..].join(" ");
             match paths::resolve_graph(None, &paths::config_dir(), &paths::graphs_dir()) {
