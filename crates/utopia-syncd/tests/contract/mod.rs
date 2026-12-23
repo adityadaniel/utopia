@@ -218,7 +218,13 @@ fn update(id: String, client_seq: i64, payload: Vec<u8>) -> UpdateIn {
 }
 
 fn is_413(err: &SyncError) -> bool {
-    matches!(err, SyncError::Transport(m) if m.contains("413") && m.contains("quota exceeded"))
+    match err {
+        SyncError::Refused { status, message } => {
+            *status == 413 && message.contains("quota exceeded")
+        }
+        SyncError::Transport(m) => m.contains("413") && m.contains("quota exceeded"),
+        _ => false,
+    }
 }
 
 /// The ciphertext check the encrypted scenarios share: the marker must be on the device
