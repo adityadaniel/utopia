@@ -619,8 +619,8 @@ Known limits (pick these up deliberately, don't paper over them):
   tools), because legacy clients do not ask for the list again. `append_blocks` writes every
   line as a bullet: the `[ ] `, `## ` and `> ` prefixes `read_page` writes for to-dos,
   headings and quotes stay in the block's text. An
-  outline of more than 2,000 blocks, or deeper than 12 levels (FR-2.9), is refused and writes
-  nothing. `update_block` refuses an empty `text` (it never wipes a block), takes the
+  outline of more than 2,000 blocks is refused and writes nothing; depth has no limit (PRD
+  §6.1, ADR 0020). `update_block` refuses an empty `text` (it never wipes a block), takes the
   outline's marker, trailing newline and — from a line that carried a marker — the `- ` and
   kind prefixes off the `text` it is sent (text the agent wrote itself is left as given),
   needs the block to be a to-do or become one to set `checked`, and `heading` keeps the level
@@ -629,7 +629,8 @@ Known limits (pick these up deliberately, don't paper over them):
   `delete_block` take no `if_rev` at all, so they do not notice an edit between the agent's
   read and its call. `move_block` without `parent` or `after` puts the block first on the
   page, which is where `outline::move_to` puts it, and its answer says where it landed; a
-  move into the block's own subtree or past depth 12 (FR-2.9) fails with no write.
+  move into the block's own subtree fails with no write. Only the editor's drag refuses
+  depth past 12 levels (FR-2.9).
   `delete_block` can empty a page: the last block of a page can become a tombstone.
 - MCP, app closed: a call does not sync (the write waits in the outbox for the next launch)
   and leaves no undo step (the undo stack is the store's memory, and the store the call

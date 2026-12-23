@@ -689,15 +689,7 @@ impl Store {
             }
             _ => None,
         };
-        let plan = outline::append_outline_kinds(st, parent, anchor.as_ref(), &shaped).map_err(
-            |e| match e {
-                DomainError::TooDeep => StoreError::Invalid(format!(
-                    "an outline can be at most {} levels deep",
-                    outline::MAX_DROP_DEPTH
-                )),
-                other => other.into(),
-            },
-        )?;
+        let plan = outline::append_outline_kinds(st, parent, anchor.as_ref(), &shaped)?;
         // The blocks the outline lands in, in document order: a reused anchor first, then
         // each inserted block (the plan inserts nothing for the anchor it is given).
         let mut appended: Vec<BlockId> = anchor.into_iter().collect();

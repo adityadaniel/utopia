@@ -330,9 +330,9 @@ The legacy rules:
 - **`append_blocks`** accepts a Markdown outline. It uses `markdown::parse_outline`
   (`crates/utopia-core/src/markdown.rs:12`) and commits one transaction and one undo step.
   With `create`, it makes the page if the title does not resolve; a title that names a date
-  is that day's page (FR-1.2). One call adds at most 2,000 blocks and no line may be deeper
-  than 12 levels (FR-2.9); a larger or deeper outline is refused with `isError` and nothing
-  is written, not even the page.
+  is that day's page (FR-1.2). One call adds at most 2,000 blocks; a larger outline is
+  refused with `isError` and nothing is written, not even the page. Depth has no limit
+  (PRD §6.1; FR-2.9's limit is for the editor's drag only, ADR 0020).
 - **`update_block`** changes one block: its `text`, its `kind` (bullet, numbered, to-do,
   quote, code or a heading) and `checked`, any of which may be absent, which leaves that
   part of the block alone. `kind` takes the names `block_json` writes — `bullet`,
@@ -355,8 +355,8 @@ The legacy rules:
   that wanted the end of the page knows to send `after`. A `parent` or `after` that is not a
   live block on the target page, and a `parent` and `after` that are not parent and child, are
   refused rather than guessed at. The blocks keep their ids, so a `((reference))` to one still
-  resolves. A move into the block's own subtree, and one that would put a descendant at depth
-  12 or deeper (FR-2.9), fail with a domain error and write nothing.
+  resolves. A move into the block's own subtree fails with a domain error and writes nothing.
+  Depth has no limit (PRD §6.1, ADR 0020).
 - **`delete_block`** uses `outline::delete_subtree`. It makes a tombstone (rule 5), so the id
   stays and a `((reference))` to it still resolves and reads "deleted block", and undo
   restores the subtree. The answer gives the number of blocks that became tombstones.

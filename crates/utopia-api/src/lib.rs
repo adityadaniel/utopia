@@ -164,8 +164,8 @@ pub enum Op {
     /// absent leaves the block on the page it is on. On its own page the move is
     /// `outline::move_to`, and into another page `Store::move_block_to_page`; either way the
     /// blocks keep their ids, so a `((reference))` to one still resolves, and the whole move
-    /// is one undo step. A drop into the block's own subtree and one that would push a
-    /// descendant past the depth ceiling fail with a domain error before anything is written.
+    /// is one undo step. A drop into the block's own subtree fails with a domain error before
+    /// anything is written. Depth is unbounded (PRD §6.1, ADR 0020).
     ///
     /// `parent` is the block the moved one becomes a child of; absent means the top level of
     /// the target page, or — when `after` is given — the level of the block `after` names.
@@ -754,18 +754,6 @@ fn handle_op(store: &mut Store, op: Op) -> Result<Outcome, ApiError> {
                     ),
                 ));
             }
-            let too_deep = |base: usize| -> Option<ApiError> {
-                utopia_core::outline::too_deep(&items, base).then(|| {
-                    ApiError::new(
-                        400,
-                        format!(
-                            "an outline can be at most {} levels deep (FR-2.9); nothing was \
-                             written",
-                            utopia_core::outline::MAX_DROP_DEPTH
-                        ),
-                    )
-                })
-            };
             // A title that names a date resolves to that day, and `create_page` makes it a
             // daily page on this first write (FR-1.2). The check reads the index (rule 2).
             store.sync_index()?;
@@ -775,26 +763,14 @@ fn handle_op(store: &mut Store, op: Op) -> Result<Outcome, ApiError> {
                 // `parent` is a block id, and a page that does not exist has no blocks: the
                 // call could only fail after creating the page, so it fails without one.
                 Err(e) if e.status == 404 && create && parent.is_none() => {
-                    // A page that does not exist yet has no parent to be deep under.
-                    if let Some(e) = too_deep(0) {
-                        return Err(e);
-                    }
                     store.create_page(&title)?
                 }
                 Err(e) => return Err(e),
             };
-            let base = match &parent {
-                Some(p) => {
-                    let st = store.page_state(&page)?;
-                    if !st.is_live(p) {
-                        return Err(ApiError::new(404, format!("no block {p} on {title:?}")));
-                    }
-                    st.depth(p) + 1
+            if let Some(p) = &parent {
+                if !store.page_state(&page)?.is_live(p) {
+                    return Err(ApiError::new(404, format!("no block {p} on {title:?}")));
                 }
-                None => 0,
-            };
-            if let Some(e) = too_deep(base) {
-                return Err(e);
             }
             let appended = store.append_outline(&page, parent.as_ref(), &items)?;
             let fmt = store.date_format().clone();
@@ -1900,32 +1876,19 @@ mod tests {
         assert_eq!(store.list_pages(true).unwrap().len(), pages);
     }
 
-    /// MC-8, FR-2.9: an outline deeper than 12 levels is refused and writes nothing — not
-    /// even the page, when the call would have created it.
     #[test]
-    fn mc_8_an_outline_deeper_than_twelve_levels_writes_nothing() {
+    fn prd_6_1_an_outline_of_fifteen_levels_is_one_undo_step() {
         let (_dir, mut store) = store();
-        let too_deep: String = (0..13)
+        let body: String = (0..15)
             .map(|d| format!("{}- d{d}\n", "  ".repeat(d)))
             .collect();
-        let pages = store.list_pages(true).unwrap().len();
-        let err = handle(&mut store, append_outline("Deep", &too_deep, None, true)).unwrap_err();
-        assert_eq!(err.status, 400, "{}", err.message);
-        assert!(err.message.contains("12 levels"), "{}", err.message);
-        assert!(store.find_page("Deep").unwrap().is_none(), "no page either");
-        assert_eq!(store.list_pages(true).unwrap().len(), pages);
-
-        // Twelve levels are allowed where the ceiling leaves room for them.
-        let page = store.create_page("Deep enough").unwrap();
-        let body: String = (0..12)
-            .map(|d| format!("{}- d{d}\n", "  ".repeat(d)))
-            .collect();
-        handle(
-            &mut store,
-            append_outline("Deep enough", &body, None, false),
-        )
-        .unwrap();
-        assert_eq!(rows(&mut store, &page).len(), 12);
+        let steps = store.undo_depth();
+        handle(&mut store, append_outline("Deep", &body, None, true)).unwrap();
+        let page = store.find_page("Deep").unwrap().expect("the page was made");
+        let rows = rows(&mut store, &page);
+        assert_eq!(rows.len(), 15);
+        assert_eq!(rows.last().map(|r| r.1), Some(14));
+        assert_eq!(store.undo_depth(), steps + 1);
         assert!(store.doctor().unwrap().is_ok());
     }
 

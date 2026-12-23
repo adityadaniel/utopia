@@ -148,3 +148,31 @@ fn fr_2_9_drag_and_drop_still_refuses_past_twelve_levels() {
         Err(DomainError::CycleDetected(_))
     ));
 }
+
+#[test]
+fn mc_8_append_outline_nests_past_twelve_levels() {
+    let mut st = page();
+    let ids = chain(&mut st, MAX_DROP_DEPTH);
+    let items: Vec<(usize, String)> = (0..15).map(|d| (d, format!("o{d}"))).collect();
+    let plan = outline::append_outline(&st, Some(&ids[11]), None, &items)
+        .expect("an outline write is not drag-and-drop (PRD 6.1)");
+    apply(&mut st, &plan);
+    assert_eq!(depth_of(&st, "o0"), 12);
+    assert_eq!(depth_of(&st, "o14"), 26);
+}
+
+#[test]
+fn mc_8_move_to_goes_past_twelve_levels_but_not_into_its_own_subtree() {
+    let mut st = page();
+    let ids = chain(&mut st, MAX_DROP_DEPTH);
+    let leaf = insert(&mut st, None, "leaf");
+    insert(&mut st, Some(&leaf), "leaf child");
+    let plan = outline::move_to(&st, &leaf, Some(&ids[11]), None)
+        .expect("a move is not drag-and-drop (PRD 6.1)");
+    apply(&mut st, &plan);
+    assert_eq!(depth_of(&st, "leaf child"), 13);
+    assert!(matches!(
+        outline::move_to(&st, &ids[0], Some(&ids[5]), None),
+        Err(DomainError::CycleDetected(_))
+    ));
+}

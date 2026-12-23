@@ -31,6 +31,9 @@ decision below can be reversed by the owner.
 - The editor's drag uses only these two. A refused drop writes nothing.
 - Tab, paste, Vim `J`, Vim `p` (a yank or a cut, on the same page or on another page) do
   not check depth.
+- The MCP tools `append_blocks` and `move_block` (`Op::AppendOutline`, `Op::MoveBlock`,
+  `outline::move_to`, `Store::move_block_to_page`, `Store::append_outline`) do not check
+  depth. An agent is not dragging. A move into the block's own subtree still fails.
 - The row draws a block at most 12 indents in (`MAX_VISUAL_DEPTH`). A block deeper than
   that shows a "depth N" chip after its text (DESIGN.md §3.12). This was already built; a
   layout test now holds it (`crates/utopia-ui/tests/layout/depth.rs`).

@@ -224,9 +224,8 @@ const CATALOG: &[Tool] = &[
                       page when `page` names one. The blocks keep their ids, so a ((reference)) \
                       to one of them still resolves. `parent` is the block it goes under and \
                       `after` the sibling it comes to sit behind; without either it becomes \
-                      the first block of the page. A move into the block's own subtree, or one \
-                      that would go deeper than 12 levels, fails and writes nothing. One undo \
-                      step in Utopia.",
+                      the first block of the page. Depth has no limit. A move into the block's \
+                      own subtree fails and writes nothing. One undo step in Utopia.",
         kind: OpKind::Write,
         // Design §4.1: a move loses no text, so a client may run it without a prompt.
         destructive: false,

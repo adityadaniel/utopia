@@ -309,17 +309,6 @@ pub fn move_to(
             return Err(DomainError::CycleDetected(id.clone()));
         }
     }
-    let base = parent.map_or(0, |p| st.depth(p) + 1);
-    let own = st.depth(id);
-    let max_rel = st
-        .subtree(id, true)
-        .iter()
-        .map(|b| st.depth(b) - own)
-        .max()
-        .unwrap_or(0);
-    if base + max_rel >= MAX_DROP_DEPTH {
-        return Err(DomainError::TooDeep);
-    }
     if after == Some(id) {
         return Err(DomainError::NoOp);
     }
@@ -435,13 +424,6 @@ pub fn append_outline_kinds(
             (id, parent.cloned())
         }
     };
-    let base = anchor_parent.as_ref().map_or(0, |p| st.depth(p) + 1);
-    if items
-        .iter()
-        .any(|(depth, _, _)| base + depth >= MAX_DROP_DEPTH)
-    {
-        return Err(DomainError::TooDeep);
-    }
     if first.2 != BlockKind::Bullet {
         cmds.push(Command::SetBlockKind {
             id: anchor.clone(),
@@ -465,12 +447,6 @@ pub fn append_outline_kinds(
             offset: first.1.len(),
         })),
     })
-}
-
-pub fn too_deep(items: &[(usize, String)], base: usize) -> bool {
-    items
-        .iter()
-        .any(|(depth, _)| base + depth >= MAX_DROP_DEPTH)
 }
 
 fn insert_after(
@@ -992,16 +968,7 @@ mod tests {
             move_to(&st, &ids[0], Some(&ids[1]), None),
             Err(DomainError::CycleDetected(_))
         ));
-        let mut lines: Vec<(String, usize)> = (0..12).map(|d| (format!("d{d}"), d)).collect();
-        lines.push(("leaf".into(), 0));
-        let lines_ref: Vec<(&str, usize)> = lines.iter().map(|(t, d)| (t.as_str(), *d)).collect();
-        let (st, ids) = page_with(&lines_ref);
-        let leaf = &ids[12];
-        assert_eq!(
-            move_to(&st, leaf, Some(&ids[11]), None),
-            Err(DomainError::TooDeep)
-        );
-        assert!(move_to(&st, leaf, Some(&ids[10]), None).is_ok());
+        let leaf = &ids[1];
         assert_eq!(move_to(&st, leaf, None, Some(leaf)), Err(DomainError::NoOp));
     }
 
@@ -1032,10 +999,6 @@ mod tests {
         let plan = paste(&st, &ids[0], 2..2, "--").unwrap();
         apply(&mut st, &plan);
         assert_eq!(st.block(&ids[0]).unwrap().text, "ke--ep");
-    }
-
-    fn chain(n: usize) -> Vec<(usize, String)> {
-        (0..n).map(|d| (d, format!("d{d}"))).collect()
     }
 
     fn empty_page() -> (PageState, BlockId) {
@@ -1111,21 +1074,6 @@ mod tests {
         assert_eq!(
             append_outline(&st, None, Some(&root), &[]),
             Err(DomainError::NoOp)
-        );
-    }
-
-    #[test]
-    fn mc_8_an_outline_past_twelve_levels_is_refused() {
-        let (st, ids) = page_with(&[("root", 0)]);
-        assert!(append_outline(&st, None, None, &chain(MAX_DROP_DEPTH)).is_ok());
-        assert_eq!(
-            append_outline(&st, None, None, &chain(MAX_DROP_DEPTH + 1)),
-            Err(DomainError::TooDeep)
-        );
-        assert_eq!(
-            append_outline(&st, Some(&ids[0]), None, &chain(MAX_DROP_DEPTH)),
-            Err(DomainError::TooDeep),
-            "one level down, twelve more would be thirteen"
         );
     }
 

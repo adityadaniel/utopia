@@ -510,25 +510,6 @@ impl Store {
             return Err(StoreError::NotFound(format!("block {block}")));
         }
         let ids = s.subtree(block, false);
-        // FR-2.9's ceiling applies to a drop into another page too, exactly as
-        // `outline::move_to` applies it on one page: the subtree keeps its shape, so it lands
-        // `own` levels lower than it is now. It is measured on the blocks that are live — the
-        // same set `move_to` measures — because a subtree that already left this page keeps
-        // its rows as `moved_to` history (the loop below skips them) and a tombstone has no
-        // depth to push: counting them refused a one-block subtree that would land two levels
-        // down because the chain it used to hang from was still in the shard.
-        let d = self.page_state(dst)?.clone();
-        let base = parent.map_or(0, |p| d.depth(p) + 1);
-        let own = s.depth(block);
-        let max_rel = ids
-            .iter()
-            .filter(|b| s.is_live(b))
-            .map(|b| s.depth(b).saturating_sub(own))
-            .max()
-            .unwrap_or(0);
-        if base + max_rel >= outline::MAX_DROP_DEPTH {
-            return Err(StoreError::Domain(utopia_core::DomainError::TooDeep));
-        }
         let mut dst_cmds = Vec::new();
         for id in &ids {
             let b = s.block(id).expect("subtree member");
@@ -743,9 +724,9 @@ impl Store {
     /// Move one block and its live subtree within its own page (PRD §13.8 MC-8, MC-9;
     /// FR-2.9): `Op::MoveBlock` when the target page is the page the block is already on.
     /// One undo step, like the editor's drag. A drop into the block's own subtree
-    /// ([`utopia_core::DomainError::CycleDetected`]) or one that would push a descendant past
-    /// [`outline::MAX_DROP_DEPTH`] fails before anything is written. Returns the number of
-    /// live blocks that moved.
+    /// ([`utopia_core::DomainError::CycleDetected`]) fails before anything is written. Depth
+    /// is not checked: only the editor's drag refuses depth (FR-2.9, ADR 0020). Returns the
+    /// number of live blocks that moved.
     pub fn move_block(
         &mut self,
         page: &PageId,
