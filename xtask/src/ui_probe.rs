@@ -65,7 +65,7 @@ pub fn edited_reference(r: &mut Report, graph: &Path, config: &Path, title: &str
         ms(field(&line, "panel_ms")?),
     );
     r.ms(
-        "  … one ref edited: panel after a flush (AC-LE-12, p95)",
+        "  … one ref edited: index update after a flush (AC-LE-12, p95)",
         100.0,
         ms(field(&line, "edited_panel_p95_ms")?),
     );

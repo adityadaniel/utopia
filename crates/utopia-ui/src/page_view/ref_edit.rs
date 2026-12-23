@@ -287,6 +287,86 @@ impl PageView {
         })
     }
 
+    pub(super) fn note_change(&mut self, e: &crate::app_state::Changed) -> bool {
+        let typed_in_edit = e.local
+            && !e.pages.is_empty()
+            && self
+                .ref_edit
+                .as_ref()
+                .is_some_and(|r| e.pages.iter().all(|p| p == &r.page));
+        if !typed_in_edit {
+            self.changed_beyond_ref_edit = true;
+        }
+        typed_in_edit
+    }
+
+    fn index_caught_up(&self, cx: &mut Context<Self>) -> bool {
+        let store = &self.app.read(cx).store;
+        !store.has_pending() && store.write_ticket().is_done()
+    }
+
+    pub(super) fn refs_read_from_index(&mut self, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        {
+            self.refs_queries += 1;
+        }
+        self.refs_behind = false;
+        if self.index_caught_up(cx) {
+            self.changed_beyond_ref_edit = false;
+        }
+    }
+
+    pub(super) fn only_the_edited_reference_changed(&self) -> bool {
+        if self.changed_beyond_ref_edit {
+            return false;
+        }
+        self.ref_edit.is_some() && !self.unlinked_open
+    }
+
+    pub(super) fn follow_edited_reference(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.ref_edit.clone() else {
+            return;
+        };
+        self.refs_behind = true;
+        let text = self.app.update(cx, |app, _| {
+            app.store
+                .page_state(&edit.page)
+                .ok()
+                .and_then(|st| st.block(&edit.block).map(|b| b.text.clone()))
+        });
+        let Some(text) = text else {
+            return;
+        };
+        for item in &mut self.items {
+            let Item::Hit {
+                panel,
+                hit,
+                children,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            if panel != &edit.panel || hit.block != edit.hit {
+                continue;
+            }
+            if edit.block == hit.block {
+                hit.text = text.clone();
+            } else if let Some(c) = children.iter_mut().find(|c| c.block == edit.block) {
+                c.text = text.clone();
+            }
+        }
+    }
+
+    pub(super) fn catch_up_after_reference_edit(&mut self, cx: &mut Context<Self>) {
+        if self.refs_behind && self.ref_edit.is_none() {
+            self.cycle
+                .invalidate(Invalidation::refs() | Invalidation::unlinked());
+            self.rebuild(cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn edits_in_reference(&self, block: &BlockId) -> bool {
         self.ref_edit.as_ref().is_some_and(|r| &r.block == block)
     }
@@ -504,6 +584,7 @@ impl PageView {
             .app
             .update(cx, |app, _| app.store.page_state(&edit.page).ok().map(plan));
         let Some(Ok(plan)) = planned else { return };
+        self.changed_beyond_ref_edit = true;
         let caret = self.editor.read(cx).cursor();
         let focus = self.apply_plan(&edit.page, plan, cx);
         let (block, caret) = focus.map_or((edit.block.clone(), caret), |f| (f.block, f.offset));
