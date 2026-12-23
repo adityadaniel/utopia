@@ -450,3 +450,48 @@ fn ac_le_9_deleting_the_link_mid_edit_keeps_the_row_and_every_keystroke(cx: &mut
     assert_eq!(env.text(&ask), ASK, "Cmd+Z brings the link back");
     assert!(env.shown().contains(&ask), "and the row with it");
 }
+
+impl Env<'_> {
+    fn edit_the_last_reference(&mut self) -> BlockId {
+        self.scroll_main(-600.);
+        self.scroll_main(-600.);
+        let (_, body) = self.newest(|ix| format!("hit-body-{ix}"));
+        self.click_at(end_of_line(body), Modifiers::default());
+        let ask = self.seeded.ask.clone();
+        assert_eq!(self.editing().map(|e| e.1), Some(ask.clone()));
+        self.scroll_main(3000.);
+        self.scroll_main(3000.);
+        assert_eq!(
+            self.context().scroll,
+            (0, 0.),
+            "the column is back at the top, the edited row far out of view"
+        );
+        ask
+    }
+
+    fn palette_open(&mut self) -> bool {
+        self.ws.update(self.cx, |w, _| w.jump_palette().is_some())
+    }
+}
+
+#[gpui::test]
+fn ac_le_10_an_edited_reference_scrolled_out_of_view_keeps_its_keys(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let ask = env.edit_the_last_reference();
+
+    env.type_text("x");
+    assert_eq!(env.text(&ask), format!("{ASK}x"), "typing still reaches it");
+    env.undo();
+    assert_eq!(env.text(&ask), ASK, "Cmd+Z still acts");
+    assert_eq!(env.editing().map(|e| e.1), Some(ask.clone()));
+    env.keys("escape");
+    assert_eq!(env.editing(), None, "Escape still ends the edit");
+    assert_eq!(env.frame_queries(), 0, "no frame read reference children");
+
+    let ask = env.edit_the_last_reference();
+    assert!(!env.palette_open());
+    env.keys("cmd-k");
+    assert!(env.palette_open(), "Cmd+K still opens Quick Jump");
+    assert_eq!(env.text(&ask), ASK);
+}
