@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use gpui::{prelude::*, px, Context, Pixels, Window};
-use utopia_core::outline::{self, Plan};
+use utopia_core::outline::{self, Focus, Plan};
 use utopia_core::{BlockId, Command, DomainError, PageId, PageState};
 use utopia_store::{LinkedRefs, PageRow, RefChild, RefChildren, RefGroup, RefHit};
 
@@ -72,6 +72,14 @@ fn split_into_first_child(
         }
     }
     Ok(plan)
+}
+
+fn line_above(st: &PageState, edit: &RefEdit) -> Focus {
+    let block = st
+        .prev_sibling(&edit.block, true)
+        .unwrap_or_else(|| edit.hit.clone());
+    let offset = st.block(&block).map_or(0, |b| b.text.len());
+    Focus { block, offset }
 }
 
 pub(super) fn allowed_in_reference(event: &EditorEvent) -> bool {
@@ -351,6 +359,34 @@ impl PageView {
             }
             EditorEvent::Navigate { up, x, count } => {
                 self.step_in_panel(edit, *up, x.unwrap_or(px(0.)), (*count).max(1), window, cx)
+            }
+            _ if !edit.on_child() => {}
+            EditorEvent::MoveBlock { up } => {
+                let up = *up;
+                self.run_in_reference(edit.clone(), window, cx, move |st| {
+                    if up {
+                        st.prev_sibling(&edit.block, true)
+                            .ok_or(DomainError::NoOp)?;
+                        outline::move_up(st, &edit.block)
+                    } else {
+                        st.next_sibling(&edit.block, true)
+                            .ok_or(DomainError::NoOp)?;
+                        outline::move_down(st, &edit.block)
+                    }
+                });
+            }
+            EditorEvent::InsertAbove => {
+                self.run_in_reference(edit.clone(), window, cx, move |st| {
+                    outline::insert_above(st, &edit.block)
+                });
+            }
+            EditorEvent::DeleteBlock => {
+                let now = self.app.read(cx).store.now();
+                self.run_in_reference(edit.clone(), window, cx, move |st| {
+                    let mut plan = outline::delete_subtree(st, &edit.block, now)?;
+                    plan.focus = Some(line_above(st, &edit));
+                    Ok(plan)
+                });
             }
             _ => {}
         }

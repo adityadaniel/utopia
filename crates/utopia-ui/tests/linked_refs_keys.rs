@@ -263,3 +263,88 @@ fn ac_le_6_up_and_down_walk_the_reference_lines_and_stop_at_the_panel_edges(
     );
     assert_eq!(env.frame_queries(), 0);
 }
+
+impl Env<'_> {
+    fn undo_depth(&mut self) -> usize {
+        self.app.update(self.cx, |app, _| app.store.undo_depth())
+    }
+
+    fn deleted(&mut self, block: &BlockId) -> bool {
+        let notes = self.seeded.notes.clone();
+        self.app.update(self.cx, |app, _| {
+            let st = app.store.page_state(&notes).unwrap();
+            st.block(block).is_some_and(|b| b.deleted_at.is_some()) && !st.is_live(block)
+        })
+    }
+
+    fn writes_nothing(&mut self, keys: &str, on: &BlockId) {
+        let (outline, depth) = (self.outline(), self.undo_depth());
+        self.keys(keys);
+        assert_eq!(self.outline(), outline, "{keys} wrote no structure");
+        assert_eq!(self.undo_depth(), depth, "{keys} added no undo step");
+        assert_eq!(
+            self.editing_block().as_ref(),
+            Some(on),
+            "{keys}: the edit stays"
+        );
+    }
+}
+
+#[gpui::test]
+fn ac_le_7_structure_keys_stay_inside_the_preview(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let plan = env.plan();
+    let kids = env.live_children(&plan);
+    let (van, pack) = (kids[0].clone(), kids[1].clone());
+    let text = env.text(&plan);
+    env.edit_hit_end(&plan);
+
+    for keys in [
+        "tab",
+        "shift-tab",
+        "cmd-shift-up",
+        "cmd-shift-down",
+        "cmd-enter",
+        "cmd-shift-backspace",
+        "home backspace",
+    ] {
+        env.writes_nothing(keys, &plan);
+    }
+    assert_eq!(env.text(&plan), text);
+
+    env.edit_child_end(&plan, 0);
+    assert_eq!(env.editing_block(), Some(van.clone()));
+    for keys in ["tab", "shift-tab", "cmd-shift-up"] {
+        env.writes_nothing(keys, &van);
+    }
+
+    let depth = env.undo_depth();
+    env.keys("cmd-shift-down");
+    assert_eq!(&env.live_children(&plan)[..2], &[pack.clone(), van.clone()]);
+    assert_eq!(env.undo_depth(), depth + 1, "the swap is one undo step");
+    assert_eq!(
+        env.editing_block(),
+        Some(van.clone()),
+        "the caret moves with it"
+    );
+    assert_eq!(env.children_shown(&plan), env.live_children(&plan));
+
+    env.keys("cmd-enter");
+    let above = env.live_children(&plan)[1].clone();
+    assert_eq!(env.parent(&above), Some(plan.clone()));
+    assert_eq!(env.live_children(&plan)[2], van, "a sibling child above");
+    assert_eq!(env.editing_block(), Some(above.clone()));
+
+    env.keys("cmd-shift-backspace");
+    assert!(env.deleted(&above), "Delete block leaves a tombstone");
+    assert_eq!(
+        env.editing().map(|e| (e.1, e.2)),
+        Some((pack.clone(), "Pack".len())),
+        "the caret goes to the end of the line above"
+    );
+    env.keys("escape");
+    env.idle_flush();
+    assert_eq!(env.children_shown(&plan), env.live_children(&plan));
+    assert_eq!(env.frame_queries(), 0);
+}
