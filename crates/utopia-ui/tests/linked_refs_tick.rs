@@ -277,15 +277,15 @@ fn ac_le_2_ticking_an_inline_child_to_do_writes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn le_1_a_click_on_the_row_text_still_opens_the_source_page(cx: &mut TestAppContext) {
+fn le_1_a_click_on_a_childs_bullet_opens_the_source_page(cx: &mut TestAppContext) {
     let mut env = setup(cx, "[[Ana]]");
     env.open_ana();
-    let text = env.find(|ix| format!("hit-child-text-{ix}-1"));
-    env.click(text);
+    let bullet = env.find(|ix| format!("hit-child-bullet-{ix}-1"));
+    env.click(bullet);
     assert_eq!(
         env.main_page(),
         Some(env.seeded.notes.clone()),
-        "a click outside the box opens the page it came from"
+        "the bullet opens the page it came from"
     );
 }
 

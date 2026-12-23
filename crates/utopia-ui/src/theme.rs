@@ -352,6 +352,7 @@ pub const THREAD_OFFSET: f32 = 31.;
 pub const BULLET_SIZE: f32 = 6.;
 /// The ring around a collapsed block's bullet (§3.1).
 pub const COLLAPSED_RING: f32 = 12.;
+pub const EDIT_RING: f32 = 1.5;
 /// The collapse chevron (§3.1).
 pub const CARET_SIZE: f32 = 12.;
 pub const VIM_CURSOR_MIN_WIDTH: f32 = 8.;

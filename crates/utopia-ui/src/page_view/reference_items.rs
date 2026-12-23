@@ -199,12 +199,14 @@ impl PageView {
                     .into_any_element()
             }
             Item::Hit {
+                panel,
                 hit,
                 children,
                 hidden,
                 day_title,
             } => {
                 let th = th.clone();
+                let editing = self.in_place(&panel, &hit, &children, cx);
                 div()
                     .mx(px(self.refs_pad()))
                     .bg(th.well)
@@ -218,6 +220,7 @@ impl PageView {
                             hit: &hit,
                             children: &children,
                             hidden,
+                            editing,
                         },
                         &th,
                         &self.app.read(cx).store,
