@@ -201,7 +201,8 @@ content starts at the window's top edge: halve a Retina PNG's pixels and that is
 `drop <file>` (as
 from Finder),
 `ws open-pdf` / `ws highlight <page> <x> <y> <w> <h>` (area) / `ws select <page> <x0> <y0> <x1> <y1>`
-(text selection), `target main|last` (which window the steps after it drive and capture —
+(text selection), `ws import-folder <dir>` (what Import Markdown folder… does after its picker,
+which a script cannot drive), `target main|last` (which window the steps after it drive and capture —
 `last` is the most recently opened, which is how the Settings window is reached:
 `keys cmd-,; wait 800; target last; shot …`), `settings <tab>` (opens Settings on a tab by
 name — `appearance`, `keybindings`, `shortcuts`, `sync`, `assistants`, `help` — through the

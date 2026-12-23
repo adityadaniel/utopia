@@ -47,6 +47,15 @@ paragraphs and sections back into blocks.
    its blocks go in one flush. The app does this in steps of about 8 ms and waits for the
    writer off the UI thread, so typing and scrolling continue.
 
+10. **Speed (MI-11).** One transaction for each page made the first version take 25 to 34 s for
+    100,000 blocks, for two reasons that are not about Markdown. Writing a page that is new to
+    the index read the whole `block` table to look for its old rows. A page with no row before
+    cannot have block rows (foreign key), so that read is now skipped; sync, `import-roam` and
+    `doctor --rebuild` use the same path. And SQLite moved the WAL into the file every 4 MB.
+    During an import, and only then, it does so every 64 MB, and once more at the end. The
+    normal limit stays for typing, because the WAL reaches the disk for certain only at that
+    moment.
+
 ## What a plain Obsidian vault keeps and loses
 
 | In the vault | In Utopia |

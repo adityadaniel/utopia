@@ -113,6 +113,11 @@ impl ScriptWs {
                     w.open_pdf(b.hash, name, None, Some(host), window, cx);
                 }
             }),
+            Some("import-folder") => {
+                let dir = args[1..].join(" ");
+                let app = self.0.read(cx).app().clone();
+                app.update(cx, |app, cx| app.import_folder(dir.into(), cx));
+            }
             Some("highlight") => {
                 if let (Some(p), Some(x), Some(y), Some(wd), Some(h)) =
                     (num(1), num(2), num(3), num(4), num(5))
