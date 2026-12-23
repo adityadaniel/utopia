@@ -634,8 +634,9 @@ child** is one of its direct children shown under it (Settings → Appearance �
 shown in references", and all of them after "+N more"). Unlinked References stay
 read-only: their one action is Link (FR-3.11).
 
-Status: specified 2026-12-22, not built yet. Until it is built, every click outside a link
-opens the source page (DESIGN.md §6.2 lists the gap).
+Status: specified 2026-12-22. LE-2 (ticking) is built, in the main column and in the right
+sidebar. The rest is not built yet: until it is, every other click outside a link opens the
+source page (DESIGN.md §6.2 lists the gap).
 
 | Id | Requirement |
 |---|---|

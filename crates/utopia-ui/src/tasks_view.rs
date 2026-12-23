@@ -200,11 +200,7 @@ impl TasksView {
         }
         let (page, block) = (page.clone(), block.clone());
         self.app.update(cx, |app, cx| {
-            let res = app
-                .store
-                .set_block_kind(&page, &block, BlockKind::Todo, checked);
-            app.report(res);
-            app.changed(vec![page.clone()], true, cx);
+            app.set_block_kind(&page, &block, BlockKind::Todo, checked, cx)
         });
         cx.notify();
     }
