@@ -2326,26 +2326,6 @@ mod tests {
         );
     }
 
-    /// AC-3.7, FR-2.9: no line may sit at block depth 12.
-    #[test]
-    fn ac_3_7_a_line_can_be_eleven_levels_deep_at_most() {
-        let g = phone();
-        let mut lines = vec![line("level 0", 0, false)];
-        for d in 1..=11u32 {
-            lines.push(line(&format!("level {d}"), d, false));
-        }
-        assert!(g.append_outline(lines).is_ok(), "depth 11 is allowed");
-        let g = phone();
-        let mut too_deep = vec![line("level 0", 0, false)];
-        for d in 1..=12u32 {
-            too_deep.push(line(&format!("level {d}"), d, false));
-        }
-        assert!(
-            g.append_outline(too_deep).is_err(),
-            "a line at depth 12 is refused"
-        );
-    }
-
     /// K11: each Send starts new top-level blocks at the end of the note, never below an
     /// entry sent before.
     #[test]

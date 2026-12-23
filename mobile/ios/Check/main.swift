@@ -427,4 +427,10 @@ check(
     keychainError { try Keychain.set("missing", nil, in: keys) } == errSecInteractionNotAllowed,
     "a clear the Keychain refuses reaches the caller"
 )
+let deepGraph = try Graph.open(path: dir.appendingPathComponent("deep.utopia").path, passphrase: nil)
+try deepGraph.setToday(date: "2026-11-02")
+let deepDay = try deepGraph.appendOutline(lines: (0..<15).map {
+    OutlineLine(text: "level \($0)", depth: UInt32($0), todo: false)
+})
+check(deepDay.blocks.last?.depth == 14, "a draft line goes past twelve levels (PRD §6.1, AC-3.7)")
 print("all checks passed")

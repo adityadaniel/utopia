@@ -273,3 +273,24 @@ fn ac_12_6_a_refusal_is_not_offline() {
         "§12.6: another protocol version is its own answer"
     );
 }
+
+#[test]
+fn ac_3_7_a_draft_line_goes_past_twelve_levels() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = Graph::open(dir.path().join("m.utopia").to_string_lossy().into(), None).unwrap();
+    g.set_today(Some("2026-11-02".into())).unwrap();
+    let lines: Vec<OutlineLine> = (0..15u32)
+        .map(|d| line(&format!("level {d}"), d, false))
+        .collect();
+    let page = g
+        .append_outline(lines)
+        .expect("PRD 6.1: depth has no limit");
+    let depths: Vec<u32> = page.blocks.iter().map(|b| b.depth).collect();
+    assert_eq!(depths, (0..15u32).collect::<Vec<_>>());
+
+    let deepest = page.blocks.last().unwrap().id.clone();
+    let page = g
+        .append_children(deepest, vec![line("child", 0, false)])
+        .expect("an opened block at depth 14 takes children");
+    assert_eq!(page.blocks.last().map(|b| b.depth), Some(15));
+}

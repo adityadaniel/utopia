@@ -280,8 +280,8 @@ edge:
    children, in the order written (C2, C3). On a block screen they become the last
    children of that block instead (§4.10). Then the draft is one empty bullet line at
    depth 0, with the caret in it, and the keyboard stays up.
-6. *Depth limit.* A line can be at depth 11 at most, so no block is deeper than level 12
-   (FR-2.9).
+6. *No depth limit.* A line can be at any depth (PRD §6.1; FR-2.9's limit is for the Mac's
+   drag only, ADR 0020). Rows draw at most 12 indents in.
 7. *The draft is kept.* Lines, depths, to-do flags and accepted links are saved on the
    phone after each change and are there after the app is closed, killed or the phone is
    restarted. The draft never syncs (C7). Today and each opened block have their own
@@ -562,7 +562,7 @@ removed.)*
   note gets two blocks: the first line, and the third line as its child.
 - AC-3.6: A draft with two lines at depth 0 makes two entries in the day log, in the
   order written.
-- AC-3.7: At depth 11 Deeper is not available (FR-2.9).
+- AC-3.7: At depth 11 Deeper is available, and the line goes to depth 12 (PRD §6.1).
 - AC-3.8: On an empty line at depth 2, the delete key twice gives depth 0. A third time
   removes the line, and the caret is at the end of the line above it.
 - AC-3.9: Send a draft of five lines. It is one write on the phone. After sync, the Mac
@@ -648,8 +648,8 @@ The tick of a to-do is in IO-5.)*
   one write. The block screen and the day log show them.
 - AC-11.3: Go back to Today. The Today draft is as it was before the block was opened.
   Open the block again: its own draft is there.
-- AC-11.4: A Send to a block that another device deleted, or past the depth limit,
-  writes nothing, shows the reason, and keeps the draft.
+- AC-11.4: A Send to a block that another device deleted writes nothing, shows the
+  reason, and keeps the draft. There is no depth limit (PRD §6.1).
 
 **IO-12 Quick Find by pull.** *(0.5, K13)*
 - AC-12.1: Pull the day log down less than 80 pt and release. A grey pill showed, and

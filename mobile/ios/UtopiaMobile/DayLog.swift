@@ -142,7 +142,7 @@ struct DayLog: View {
     private func childLine(_ block: BlockView) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Color.clear
-                .frame(width: CGFloat(max(0, block.depth - 1)) * 16)
+                .frame(width: CGFloat(Draft.visualIndent(Int(block.depth) - 1)) * 16)
             if block.kind == "todo" {
                 TodoBox(done: block.checked, lineHeight: childLineHeight, blockHeight: max(44, todoLineHeight)) {
                     Task { await model.toggleTodo(block: block) }
