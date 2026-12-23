@@ -1,8 +1,8 @@
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::BackgroundExecutor;
+use gpui::{App, BackgroundExecutor};
 use utopia_api::{ApiCall, ApiServer, Level};
 pub use utopia_cli::api_launch::{load_access, plan, serve};
 
@@ -73,6 +73,19 @@ impl ApiSlot {
     }
 }
 
+pub fn launch(config: &Path, graph: &Path, cx: &mut App) -> ApiSlot {
+    remove_on_quit(utopia_api::discovery_file(config, graph), cx);
+    ApiSlot::new(start(config, graph))
+}
+
+pub fn remove_on_quit(file: PathBuf, cx: &mut App) {
+    cx.on_app_quit(move |_| {
+        let _ = std::fs::remove_file(&file);
+        async {}
+    })
+    .detach();
+}
+
 /// The app's start-up: read `UTOPIA_API` and the access file, then start the server if
 /// [`plan`] says so. A failure is logged; the app runs without the API.
 pub fn start(config: &Path, graph: &Path) -> Option<ApiServer> {
@@ -122,5 +135,20 @@ mod tests {
 
         assert!(slot.take().is_some());
         assert!(!slot.is_running());
+    }
+
+    #[gpui::test]
+    fn p0_7_quitting_the_app_removes_the_discovery_file(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = dir.path().join("g.utopia");
+        std::fs::write(&graph, b"").unwrap();
+        let config = dir.path().join("config");
+        let server = serve("127.0.0.1:0", Level::Read, &config, &graph).unwrap();
+        let file = utopia_api::discovery_file(&config, &graph);
+        assert!(file.is_file());
+        cx.update(|cx| remove_on_quit(file.clone(), cx));
+        cx.quit();
+        drop(server);
+        assert!(!file.exists(), "the discovery file outlived the app");
     }
 }

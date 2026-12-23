@@ -68,7 +68,14 @@ fn map_err(e: ureq::Error) -> SyncError {
         ureq::Error::Status(401 | 403, _) => SyncError::Unauthorized,
         ureq::Error::Status(code, resp) => {
             let body = resp.into_string().unwrap_or_default();
-            SyncError::Transport(format!("HTTP {code}: {}", body.trim()))
+            let message = body.trim().to_string();
+            match code {
+                400..=499 if code != 408 && code != 429 => SyncError::Refused {
+                    status: code,
+                    message,
+                },
+                _ => SyncError::Transport(format!("HTTP {code}: {message}")),
+            }
         }
         ureq::Error::Transport(t) => SyncError::Transport(t.to_string()),
     }
@@ -82,9 +89,25 @@ fn read_json<T: DeserializeOwned>(resp: ureq::Response) -> Result<T> {
         .read_to_end(&mut buf)
         .map_err(|e| SyncError::Transport(e.to_string()))?;
     if zstd {
-        buf = zstd::decode_all(&buf[..]).map_err(|e| SyncError::Transport(e.to_string()))?;
+        buf = inflate(&buf, MAX_BODY)?;
     }
     serde_json::from_slice(&buf).map_err(|e| SyncError::Transport(format!("bad response: {e}")))
+}
+
+fn inflate(body: &[u8], limit: u64) -> Result<Vec<u8>> {
+    let decoder = zstd::stream::read::Decoder::with_buffer(body)
+        .map_err(|e| SyncError::Transport(e.to_string()))?;
+    let mut out = Vec::new();
+    decoder
+        .take(limit + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| SyncError::Transport(e.to_string()))?;
+    if out.len() as u64 > limit {
+        return Err(SyncError::Transport(format!(
+            "response body inflates past {limit} bytes"
+        )));
+    }
+    Ok(out)
 }
 
 impl HttpTransport {
@@ -243,6 +266,115 @@ mod tests {
         );
         let other_graph = HttpTransport::new("http://relay.example", "h", None).unwrap();
         assert_ne!(a.cursor_space(), other_graph.cursor_space());
+    }
+
+    #[test]
+    fn p0_2_a_zstd_response_stops_at_the_limit() {
+        let body = vec![b' '; 4097];
+        let frame = zstd::encode_all(&body[..], 3).unwrap();
+        assert_eq!(inflate(&frame, 4097).unwrap(), body);
+        assert!(matches!(
+            inflate(&frame, 4096),
+            Err(SyncError::Transport(m)) if m.contains("inflates past 4096 bytes")
+        ));
+    }
+
+    #[test]
+    fn p0_2_a_zstd_bomb_response_is_a_transport_error() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut bomb = zstd::stream::write::Encoder::new(Vec::new(), 19).unwrap();
+        let zeros = vec![0u8; 1 << 20];
+        for _ in 0..=(MAX_BODY >> 20) {
+            bomb.write_all(&zeros).unwrap();
+        }
+        let bomb = bomb.finish().unwrap();
+        assert!(bomb.len() < (1 << 20), "{} bytes on the wire", bomb.len());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = std::io::Read::read(&mut socket, &mut request).unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                 Content-Encoding: zstd\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bomb.len()
+            );
+            socket.write_all(head.as_bytes()).unwrap();
+            socket.write_all(&bomb).unwrap();
+        });
+        let mut t = HttpTransport::new(&format!("http://{addr}"), "g", None).unwrap();
+        let err = t.manifest(None).unwrap_err();
+        assert!(
+            matches!(&err, SyncError::Transport(m) if m.contains("inflates past")),
+            "{err}"
+        );
+        server.join().unwrap();
+    }
+
+    fn read_request(socket: &mut std::net::TcpStream) {
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let head_end = loop {
+            let n = std::io::Read::read(socket, &mut chunk).unwrap();
+            assert!(n > 0, "the request ended before its headers");
+            seen.extend_from_slice(&chunk[..n]);
+            if let Some(at) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&seen[..head_end]).to_ascii_lowercase();
+        let length: usize = head
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .map_or(0, |v| v.trim().parse().unwrap());
+        while seen.len() < head_end + length {
+            let n = std::io::Read::read(socket, &mut chunk).unwrap();
+            assert!(n > 0, "the request ended before its body");
+            seen.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    fn answer_once(status: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            read_request(&mut socket);
+            let body = "quota exceeded";
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).unwrap();
+        });
+        (format!("http://{addr}"), server)
+    }
+
+    #[test]
+    fn p0_9a_a_snapshot_the_relay_will_not_store_is_refused() {
+        let (url, server) = answer_once("413 Payload Too Large");
+        let mut t = HttpTransport::new(&url, "g", None).unwrap();
+        let err = t
+            .put_snapshot(&PageId("p".into()), 1, vec![1, 2, 3])
+            .unwrap_err();
+        assert!(
+            matches!(&err, SyncError::Refused { status: 413, message } if message == "quota exceeded"),
+            "{err}"
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn p0_9a_a_busy_relay_is_a_transport_error_worth_retrying() {
+        let (url, server) = answer_once("503 Service Unavailable");
+        let mut t = HttpTransport::new(&url, "g", None).unwrap();
+        let err = t
+            .put_snapshot(&PageId("p".into()), 1, vec![1, 2, 3])
+            .unwrap_err();
+        assert!(matches!(&err, SyncError::Transport(_)), "{err}");
+        server.join().unwrap();
     }
 
     #[test]

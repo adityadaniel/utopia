@@ -175,7 +175,7 @@ fn open_encrypted(graph: &Path, pass: Option<String>) -> std::result::Result<Sto
              (service \"utopia-db\", account \"{}\"). utopia mcp cannot ask for one: its input \
              is the MCP protocol channel. Nothing was read or written.",
             graph.display(),
-            crate::paths::graph_id(graph)
+            crate::paths::db_account(graph)
         ));
     };
     Store::open_with_key(graph, Some(&pass)).map_err(|e| {

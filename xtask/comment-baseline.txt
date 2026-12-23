@@ -1,6 +1,6 @@
 # Comment ratchet: comment lines each file may still hold (docs/adr/0001-no-code-comments.md).
 # A count may only go down. Regenerate with `cargo run -p xtask -- comments --update`.
-# total 9878
+# total 9839
 34 crates/utopia-api/src/access.rs
 25 crates/utopia-api/src/client.rs
 301 crates/utopia-api/src/lib.rs
@@ -22,7 +22,7 @@
 38 crates/utopia-cli/src/cli.rs
 45 crates/utopia-cli/src/mcp.rs
 14 crates/utopia-cli/src/paths.rs
-184 crates/utopia-cli/src/sync_cli.rs
+173 crates/utopia-cli/src/sync_cli.rs
 30 crates/utopia-cli/src/sync_target.rs
 235 crates/utopia-ffi/src/lib.rs
 22 crates/utopia-ffi/tests/mobile.rs
@@ -63,7 +63,7 @@
 20 crates/utopia-sync/src/folder.rs
 18 crates/utopia-sync/src/http.rs
 37 crates/utopia-sync/src/inspect.rs
-244 crates/utopia-sync/src/lib.rs
+221 crates/utopia-sync/src/lib.rs
 27 crates/utopia-sync/src/log.rs
 9 crates/utopia-sync/src/realtime.rs
 11 crates/utopia-sync/src/relay.rs
@@ -75,7 +75,7 @@
 47 crates/utopia-sync/tests/convergence.rs
 137 crates/utopia-sync/tests/sync.rs
 8 crates/utopia-syncd/src/lan.rs
-30 crates/utopia-syncd/src/lib.rs
+28 crates/utopia-syncd/src/lib.rs
 5 crates/utopia-syncd/src/main.rs
 11 crates/utopia-syncd/tests/cloudflare.rs
 83 crates/utopia-syncd/tests/contract/mod.rs
@@ -144,7 +144,7 @@
 26 relay-cloudflare/test/helpers.ts
 17 relay-cloudflare/test/large.test.ts
 34 relay-cloudflare/test/protocol.test.ts
-29 relay-cloudflare/test/quota.test.ts
+26 relay-cloudflare/test/quota.test.ts
 15 relay-cloudflare/test/realtime.test.ts
 8 relay-cloudflare/test/token.test.ts
 14 relay-cloudflare/test/unit.test.ts

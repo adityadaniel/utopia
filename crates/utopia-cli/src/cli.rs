@@ -359,23 +359,31 @@ pub fn capture(graph: &Path, config: &Path, text: &str) -> Result<()> {
 }
 
 /// `utopia serve-api`: the automation API over a graph with no window, for scripts and
-/// servers. Runs until killed, and owns the graph for all of that time (MC-4). The level of
+/// servers. Runs until SIGTERM or SIGINT, and owns the graph for all of that time (MC-4). The level of
 /// `/v1/op` comes from the graph's access file (MC-1), and the discovery file is the graph's
 /// own, `<config>/api/<graph_key>.json`.
 pub fn serve_api(graph: &Path, addr: &str, config: &Path) -> Result<()> {
+    crate::stop::install_handlers();
     let mut owned = open_owned(graph)?;
     let level = crate::api_launch::load_access(config, graph).level;
+    let _discovery = crate::stop::DiscoveryGuard(utopia_api::discovery_file(config, graph));
     let server = crate::api_launch::serve(addr, level, config, graph)?;
     println!(
         "automation API on {} (assistant access: {level:?}; token in {})",
         server.url(),
         utopia_api::discovery_file(config, graph).display()
     );
-    loop {
-        if let Some(call) = server.recv_timeout(std::time::Duration::from_secs(1)) {
+    while !crate::stop::requested() {
+        if let Some(call) = server.recv_timeout(std::time::Duration::from_millis(200)) {
             call.run(&mut owned.store);
         }
     }
+    drop(server);
+    owned.store.sync_index()?;
+    owned.store.flush()?;
+    drop(owned);
+    eprintln!("utopia: serve-api stopped");
+    Ok(())
 }
 
 #[cfg(test)]

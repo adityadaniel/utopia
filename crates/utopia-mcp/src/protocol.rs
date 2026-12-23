@@ -20,8 +20,7 @@
 //! line about the first request goes to `stderr` (or to [`Options::log`]), for PR 4 to
 //! record the era each real client uses.
 
-use std::collections::HashSet;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -29,6 +28,7 @@ use std::thread;
 use serde_json::{json, Value};
 
 use crate::backend::Backend;
+use crate::input::{read_line, Cancelled, Line, MAX_LINE_BYTES};
 use crate::tools;
 
 /// The revision with no `initialize` handshake (design §3.2).
@@ -87,7 +87,7 @@ where
     R: Read + Send + 'static,
     W: Write,
 {
-    let cancelled: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let cancelled: Arc<Mutex<Cancelled>> = Arc::default();
     let (tx, rx) = mpsc::channel::<Incoming>();
     let read_cancelled = Arc::clone(&cancelled);
     let reader_thread = thread::spawn(move || read_lines(reader, tx, read_cancelled));
@@ -109,6 +109,7 @@ where
                     continue;
                 };
                 if is_cancelled(&cancelled, &id) {
+                    finish(&cancelled, &id);
                     continue;
                 }
                 let request = match Request::parse(&message) {
@@ -120,7 +121,9 @@ where
                 };
                 let answer = server.handle(&request);
                 // The client may have cancelled while the call ran: the answer is kept back.
-                if is_cancelled(&cancelled, &id) {
+                let cancelled_meanwhile = is_cancelled(&cancelled, &id);
+                finish(&cancelled, &id);
+                if cancelled_meanwhile {
                     continue;
                 }
                 let message = match answer {
@@ -128,6 +131,13 @@ where
                     Err(e) => error_response(id, e),
                 };
                 write_message(&mut out, message)?;
+            }
+            Incoming::TooLong => {
+                let error = RpcError::new(
+                    INVALID_REQUEST,
+                    format!("a message is longer than {MAX_LINE_BYTES} bytes"),
+                );
+                write_message(&mut out, error_response(Value::Null, error))?;
             }
             Incoming::BadLine => {
                 write_message(
@@ -147,24 +157,25 @@ enum Incoming {
     Message(Value),
     /// One line that did not.
     BadLine,
+    TooLong,
 }
 
 /// Read the input line by line and hand each message to the calls thread. Cancellations are
 /// recorded here rather than on the calls thread, so a call that is running sees the cancel
 /// before it answers.
-fn read_lines<R: Read>(
-    reader: R,
-    tx: mpsc::Sender<Incoming>,
-    cancelled: Arc<Mutex<HashSet<String>>>,
-) {
+fn read_lines<R: Read>(reader: R, tx: mpsc::Sender<Incoming>, cancelled: Arc<Mutex<Cancelled>>) {
     let mut reader = BufReader::new(reader);
     let mut buf = Vec::new();
     loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => return,
-            Ok(_) => {}
-            Err(_) => return,
+        match read_line(&mut reader, &mut buf, MAX_LINE_BYTES) {
+            Line::End => return,
+            Line::TooLong => {
+                if tx.send(Incoming::TooLong).is_err() {
+                    return;
+                }
+                continue;
+            }
+            Line::Text => {}
         }
         let line = String::from_utf8_lossy(&buf);
         let line = line.trim();
@@ -198,11 +209,17 @@ fn id_key(id: &Value) -> String {
     }
 }
 
-fn is_cancelled(cancelled: &Arc<Mutex<HashSet<String>>>, id: &Value) -> bool {
+fn is_cancelled(cancelled: &Arc<Mutex<Cancelled>>, id: &Value) -> bool {
     cancelled
         .lock()
         .map(|set| set.contains(&id_key(id)))
         .unwrap_or(false)
+}
+
+fn finish(cancelled: &Arc<Mutex<Cancelled>>, id: &Value) {
+    if let Ok(mut set) = cancelled.lock() {
+        set.finish(&id_key(id));
+    }
 }
 
 // ---------------------------------------------------------------------------------------

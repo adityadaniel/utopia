@@ -13,6 +13,7 @@ mdns-sd.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 tokio.workspace = true
 utopia-proto.workspace = true
 zstd.workspace = true

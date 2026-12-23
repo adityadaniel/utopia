@@ -2,7 +2,7 @@
 // policy, id/hash validation, routing, the body limit and the wire codec. These need no
 // storage, so they call the functions directly.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Env } from "../src/graph";
 import {
@@ -27,15 +27,15 @@ function headers(init: Record<string, string> = {}): Headers {
 }
 
 describe("auth policy", () => {
-  it("accepts only a configured bearer token", () => {
+  it("accepts only a configured bearer token", async () => {
     // The answer is yes or no: the token is not an identity anything downstream receives
     // (test/token.test.ts).
     const tokens = env({ RELAY_TOKENS: "alpha,beta" });
-    expect(authorize(tokens, headers({ authorization: "Bearer alpha" }))).toBe(true);
-    expect(authorize(tokens, headers({ authorization: "Bearer beta" }))).toBe(true);
+    expect(await authorize(tokens, headers({ authorization: "Bearer alpha" }))).toBe(true);
+    expect(await authorize(tokens, headers({ authorization: "Bearer beta" }))).toBe(true);
     for (const header of [undefined, "", "alpha", "Bearer", "Bearer gamma", "bearer alpha"]) {
       const h = headers(header === undefined ? {} : { authorization: header });
-      expect(authorize(tokens, h)).toBe(false);
+      expect(await authorize(tokens, h)).toBe(false);
     }
     // Whitespace around a comma-separated list is not part of a token.
     expect(acceptedTokens(env({ RELAY_TOKENS: " alpha , beta ," }))).toEqual([
@@ -44,24 +44,35 @@ describe("auth policy", () => {
     ]);
   });
 
-  it("an empty token list is auth off only with ALLOW_ANONYMOUS=1", () => {
+  it("an empty token list is auth off only with ALLOW_ANONYMOUS=1", async () => {
     // A deliberate difference from utopia-syncd, whose empty list disables auth: a hosted
     // relay that silently accepts everyone because a secret failed to load is worse than
     // one that refuses everyone until it is configured.
-    expect(authorize(env({ RELAY_TOKENS: "" }), headers())).toBe(false);
-    expect(authorize(env({}), headers())).toBe(false);
-    expect(authorize(env({ RELAY_TOKENS: "", ALLOW_ANONYMOUS: "0" }), headers())).toBe(false);
-    expect(authorize(env({ RELAY_TOKENS: "", ALLOW_ANONYMOUS: "1" }), headers())).toBe(true);
+    expect(await authorize(env({ RELAY_TOKENS: "" }), headers())).toBe(false);
+    expect(await authorize(env({}), headers())).toBe(false);
+    expect(await authorize(env({ RELAY_TOKENS: "", ALLOW_ANONYMOUS: "0" }), headers())).toBe(false);
+    expect(await authorize(env({ RELAY_TOKENS: "", ALLOW_ANONYMOUS: "1" }), headers())).toBe(true);
     // Configured tokens win over anonymous mode, even with no Authorization header.
     expect(
-      authorize(
+      await authorize(
         env({ RELAY_TOKENS: "alpha", ALLOW_ANONYMOUS: "1" }),
         headers({ authorization: "Bearer alpha" }),
       ),
     ).toBe(true);
-    expect(authorize(env({ RELAY_TOKENS: "alpha", ALLOW_ANONYMOUS: "1" }), headers())).toBe(
+    expect(await authorize(env({ RELAY_TOKENS: "alpha", ALLOW_ANONYMOUS: "1" }), headers())).toBe(
       false,
     );
+  });
+
+  it("compares the token with every accepted one in constant time", async () => {
+    const compare = vi.spyOn(crypto.subtle, "timingSafeEqual");
+    const tokens = env({ RELAY_TOKENS: "alpha,beta,gamma" });
+    expect(await authorize(tokens, headers({ authorization: "Bearer alpha" }))).toBe(true);
+    expect(compare).toHaveBeenCalledTimes(3);
+    compare.mockClear();
+    expect(await authorize(tokens, headers({ authorization: "Bearer alphb" }))).toBe(false);
+    expect(compare).toHaveBeenCalledTimes(3);
+    compare.mockRestore();
   });
 });
 
