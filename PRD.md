@@ -108,7 +108,7 @@ write the graph, and it is off by default.
 5. **Local is the truth.** The network is an optimization. Every feature works in airplane mode, including first launch.
 6. **Derived data is disposable.** Backlinks, search index, and outline cache must be rebuildable from the block table. If they disagree, the block table wins.
 7. **Never lose a character.** Merge conflicts may produce odd ordering; they may not produce deletion.
-8. **Escape hatches are features.** Markdown export, SQL access to the file, and plain-text block bodies are part of the product, not an afterthought.
+8. **Escape hatches are features.** Markdown export and import, SQL access to the file, and plain-text block bodies are part of the product, not an afterthought.
 
 ---
 
@@ -1456,6 +1456,28 @@ trade-offs are in ADR 0016.
 | EX-7 | Attachments keep a readable name and an extension so Obsidian previews them. Images and `{{pdf: …}}` embed (`![[attachments/x]]`), other files link, and a `{{highlight: …}}` links to its page of the PDF. |
 | EX-8 | `key:: value` attributes stay as written (Dataview reads them). `{{query: …}}` has no Obsidian form and keeps its text. `^^highlight^^` becomes `==highlight==`. |
 | EX-9 | The outline format used by copy and paste, templates and the MCP tools, `graph.json` and `graph.opml` do not change. |
+
+### B.2 Markdown import (MI)
+
+`utopia import-markdown` (and Import Markdown folder… in the page menu) reads a folder of
+Markdown files into the graph: a folder Utopia exported (B.1) or a plain Obsidian vault. With
+B.1 it makes the files a way out and a way back in (principle 8). Notes still live in the
+graph; Utopia writes files only on an export. The decisions and their trade-offs are in
+ADR 0021.
+
+| Id | Requirement |
+|---|---|
+| MI-1 | `utopia import-markdown <file.utopia> <dir>` runs headless in both binaries. It prints how many pages it created, how many it appended to, how many blocks it wrote, and each file it could not map fully, with the reason. |
+| MI-2 | "Import Markdown folder…" is next to Export in the page menu: a folder picker, then the work off the UI thread, then the notice "Imported N pages from …". An error goes to the footer, never to a modal. The app stays responsive during the import. |
+| MI-3 | Every `.md` file in the folder and its subfolders is read. Hidden files and folders (`.obsidian/`, `.trash/`, `.git/`) are skipped. The contents of `graph.json` and `graph.opml` are not imported: the `.md` files are the source, so an edit made in another app counts. A file that a note embeds or links becomes an attachment. |
+| MI-4 | The page title is the alias that the file name was made from (EX-3), else the file name without `.md`. A file in a subfolder is titled `Folder/Note`. `YYYY-MM-DD.md` is that day's daily page, in any folder. |
+| MI-5 | The Markdown is read as the inverse of B.1. Paragraphs become top-level blocks, a heading's section becomes its children, a list directly under a block becomes its children, and lists nest by indent. Links, block references, embeds, highlights and attachments become Utopia's own markup. Anything with no Utopia form stays as text. |
+| MI-6 | A page that already exists (same title, alias or day) gets the imported blocks after its own. Nothing already in the graph is changed or deleted. |
+| MI-7 | Export a graph to folder F, import F into an empty graph, export that to F2: the Markdown files and the attachments of F and F2 are byte-identical. |
+| MI-8 | A plain vault imports with no lost line. A frontmatter key other than `aliases` becomes a `key:: value` block at the top of the page, and a link to a note that does not exist creates its page. |
+| MI-9 | An import only adds. A repeat import appends the blocks again with fresh ids and corrupts nothing. `--dry-run` prints the same summary and changes no byte of the graph. |
+| MI-10 | Each page is one transaction through the normal command path, so projections, search, references and the sync outbox stay correct and `utopia doctor` passes. |
+| MI-11 | A folder of 100,000 blocks imports within the G4 budget: 10 s in a release build. |
 
 ### C. Command surface (`utopia-core`)
 
