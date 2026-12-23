@@ -11,6 +11,8 @@ use utopia_ui::theme::Theme;
 use utopia_ui::workspace::Workspace;
 
 const ASK: &str = "Ask [[Ana]] about relay quota";
+const DAY_LINK: &str = "[[November 2nd, 2026]]";
+const CALL: &str = "Call [[November 2nd, 2026]] back";
 
 fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
@@ -21,6 +23,7 @@ struct Seeded {
     notes: PageId,
     ask: BlockId,
     pack: BlockId,
+    call: Option<(PageId, BlockId)>,
 }
 
 fn insert(
@@ -114,12 +117,26 @@ fn seed(store: &mut Store, link: &str) -> Seeded {
         &ASK.replace("[[Ana]]", link),
         BlockKind::Bullet,
     );
+    let call = (link == DAY_LINK).then(|| {
+        let yesterday = today().pred_opt().unwrap();
+        let day = store.ensure_daily_page(yesterday).unwrap();
+        let call = insert(
+            store,
+            &day,
+            None,
+            None,
+            "Call [[November 2nd, 2026]] back",
+            BlockKind::Bullet,
+        );
+        (day, call)
+    });
     store.sync_index().unwrap();
     Seeded {
         ana,
         notes,
         ask,
         pack,
+        call,
     }
 }
 
@@ -228,9 +245,13 @@ impl Env<'_> {
 
     fn text(&mut self, block: &BlockId) -> String {
         let notes = self.seeded.notes.clone();
+        self.text_on(&notes, block)
+    }
+
+    fn text_on(&mut self, page: &PageId, block: &BlockId) -> String {
         self.app.update(self.cx, |app, _| {
             app.store
-                .page_state(&notes)
+                .page_state(page)
                 .unwrap()
                 .block(block)
                 .unwrap()
@@ -494,4 +515,83 @@ fn ac_le_10_an_edited_reference_scrolled_out_of_view_keeps_its_keys(cx: &mut Tes
     env.keys("cmd-k");
     assert!(env.palette_open(), "Cmd+K still opens Quick Jump");
     assert_eq!(env.text(&ask), ASK);
+}
+
+impl Env<'_> {
+    fn in_feed(&mut self) -> bool {
+        self.ws
+            .update(self.cx, |w, cx| w.main_view().read(cx).is_journal())
+    }
+
+    fn sticky_day(&mut self) -> Option<chrono::NaiveDate> {
+        self.ws
+            .update(self.cx, |w, cx| w.main_view().read(cx).sticky_day())
+    }
+}
+
+#[gpui::test]
+fn ac_le_3_a_reference_in_the_feed_edits_in_place(cx: &mut TestAppContext) {
+    let mut env = setup(cx, DAY_LINK);
+    assert!(env.in_feed(), "the launch view is the Daily Notes feed");
+    let (day, call) = env.seeded.call.clone().unwrap();
+    let before = env.context();
+
+    let (ix, body) = env.find(|ix| format!("hit-body-{ix}"));
+    env.click_at(end_of_line(body), Modifiers::default());
+    assert_eq!(
+        env.editing(),
+        Some((day.clone(), call.clone(), CALL.len())),
+        "the scheduled reference from yesterday is edited in today's panel"
+    );
+    assert!(env.drawn(format!("hit-ring-{ix}")).is_some());
+    assert!(env.in_feed(), "the click did not leave the feed");
+    env.type_text("x");
+    assert_eq!(
+        env.text_on(&day, &call),
+        format!("{CALL}x"),
+        "the typed x is on yesterday's block"
+    );
+    env.keys("escape");
+    assert_eq!(env.editing(), None);
+    assert!(env.in_feed());
+    assert_eq!(env.context(), before, "the feed's context stays (LE-4)");
+    env.undo();
+    assert_eq!(env.text_on(&day, &call), CALL);
+}
+
+#[gpui::test]
+fn ac_le_3_a_reference_edits_in_place_under_the_pinned_day(cx: &mut TestAppContext) {
+    let mut env = setup(cx, DAY_LINK);
+    env.scroll_main(-160.);
+    assert_eq!(env.sticky_day(), Some(today()), "today's header is pinned");
+    let before = env.context();
+    let pack = env.seeded.pack.clone();
+
+    let (_, text) = env.find(|ix| format!("hit-child-body-{ix}-1"));
+    env.click_at(end_of_line(text), Modifiers::default());
+    assert_eq!(env.editing().map(|e| e.1), Some(pack.clone()));
+    assert_eq!(env.sticky_day(), Some(today()), "the day stays pinned");
+    env.type_text("ed");
+    env.keys("escape");
+    assert_eq!(env.text(&pack), "Packed");
+    assert!(env.in_feed());
+    assert_eq!(env.context(), before, "the scroll stays (LE-4)");
+}
+
+#[gpui::test]
+fn ac_le_11_the_sidebar_text_click_still_opens_the_page(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    env.keys("escape cmd-shift-\\");
+    let (ix, text) = env.find(|ix| format!("ref-block-body-{ix}"));
+    env.click(text);
+    assert_eq!(
+        env.main_page(),
+        Some(env.seeded.notes.clone()),
+        "the sidebar's text click opens the source page (LE-10)"
+    );
+    assert!(
+        env.drawn(format!("ref-block-ring-{ix}")).is_none(),
+        "the sidebar never draws the edit ring"
+    );
 }
