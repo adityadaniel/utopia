@@ -10,13 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::NaiveDate;
 use utopia_core::{outline, BlockId, PageId};
-use utopia_store::{RefQuery, Store, StoreError};
+use utopia_store::{Store, StoreError};
 use utopia_sync::{StoreDone, StoreStep, SyncEngine, SyncError, SyncReport, SyncStatus, Transport};
 
 uniffi::setup_scaffolding!();
 
 mod children;
+mod refs;
 mod verified;
+pub use refs::RefView;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
@@ -425,14 +427,6 @@ pub struct SearchHit {
 pub struct SearchResults {
     pub pages: Vec<PageRef>,
     pub blocks: Vec<SearchHit>,
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct RefView {
-    pub page_id: String,
-    pub page_title: String,
-    pub block_id: String,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
@@ -1496,35 +1490,6 @@ impl Graph {
         })
     }
 
-    /// Linked References of a page, newest source pages first.
-    pub fn backlinks(&self, page_id: String) -> Result<Vec<RefView>> {
-        self.with(|s| {
-            let page = PageId(page_id);
-            let refs = s.linked_references(
-                &page,
-                &RefQuery {
-                    sort: utopia_store::RefSort::Recency,
-                    ..Default::default()
-                },
-            )?;
-            Ok(refs
-                .groups
-                .into_iter()
-                .flat_map(|g| {
-                    let title = g.page.title.clone();
-                    let pid = g.page.id.as_str().to_string();
-                    g.hits.into_iter().map(move |h| RefView {
-                        page_id: pid.clone(),
-                        page_title: title.clone(),
-                        block_id: h.block.as_str().to_string(),
-                        // A row the phone draws is readable text, never raw markup (§4.4).
-                        text: utopia_core::inline::plain_text(&h.text),
-                    })
-                })
-                .collect())
-        })
-    }
-
     /// Page titles for `[[` autocomplete.
     pub fn search_titles(&self, query: String, limit: u32) -> Result<Vec<String>> {
         self.with(|s| {
@@ -1597,9 +1562,16 @@ fn relay_transport(
 /// The round's answer for the shell: [`SyncStatus`] (the desktop's one reading of a round,
 /// so mobile and desktop cannot drift) plus the counts the shell shows.
 fn outcome_of(result: &std::result::Result<SyncReport, SyncError>, store: &Store) -> SyncOutcome {
+    use utopia_sync::setup::verified_target::UNREADABLE;
+
     // A refusal is read from the error, because only the error knows the relay's protocol
     // version (§12.6).
     match result {
+        Err(SyncError::Transport(message)) if message == UNREADABLE => {
+            return SyncOutcome::LocalError {
+                message: message.clone(),
+            }
+        }
         Err(SyncError::Unauthorized) => return SyncOutcome::NeedsAuth,
         Err(SyncError::ProtocolVersion(version)) => {
             return SyncOutcome::Unsupported { version: *version }
@@ -1997,6 +1969,8 @@ mod tests {
     /// other.
     #[test]
     fn a_refusal_is_not_offline() {
+        use utopia_sync::setup::verified_target::UNREADABLE;
+
         let g = Graph::in_memory().unwrap();
         let outcome = |error: SyncError| {
             g.sync_via(Box::new(Scripted::failing(error)))
@@ -2012,13 +1986,10 @@ mod tests {
             SyncOutcome::Unsupported { version: 9 },
             "§12.6: another protocol version is its own answer"
         );
-        assert!(
-            matches!(
-                outcome(SyncError::Transport("refused".into())),
-                SyncOutcome::Offline { .. }
-            ),
-            "a transport failure is Offline"
-        );
+        let offline = outcome(SyncError::Transport("refused".into()));
+        assert!(matches!(offline, SyncOutcome::Offline { .. }));
+        let unreadable = outcome(SyncError::Transport(UNREADABLE.into()));
+        assert!(matches!(unreadable, SyncOutcome::LocalError { message } if message == UNREADABLE));
         let local = outcome(SyncError::Store(StoreError::Invalid("disk".into())));
         assert!(
             matches!(&local, SyncOutcome::LocalError { message } if message.contains("disk")),

@@ -27,6 +27,7 @@
 use std::time::Duration;
 
 use gpui::{AnyWindowHandle, AsyncApp, Keystroke, Window};
+use utopia_ui::settings::Tab;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -43,12 +44,14 @@ pub enum Step {
     Ws(Vec<String>),
     /// Switch which window later steps drive: `main` or `last`.
     Target(String),
+    Settings(Tab),
 }
 
 /// How `drop` and `ws` steps reach the workspace.
 pub trait Hooks {
     fn drop_files(&self, paths: &[std::path::PathBuf], window: &mut Window, cx: &mut gpui::App);
     fn ws(&self, args: &[String], window: &mut Window, cx: &mut gpui::App);
+    fn open_settings(&self, tab: Tab, cx: &mut gpui::App);
 }
 
 pub fn parse(script: &str) -> Result<Vec<Step>, String> {
@@ -99,6 +102,12 @@ pub fn parse(script: &str) -> Result<Vec<Step>, String> {
                 "target" if matches!(rest.trim(), "main" | "last") => {
                     Ok(Step::Target(rest.trim().to_string()))
                 }
+                "settings" => Tab::all()
+                    .iter()
+                    .copied()
+                    .find(|t| t.key() == rest.trim())
+                    .map(Step::Settings)
+                    .ok_or_else(|| format!("no Settings tab: {line}")),
                 _ => Err(format!("unknown step: {line}")),
             }
         })
@@ -132,6 +141,7 @@ pub async fn run(
                 hooks.drop_files(&[std::path::PathBuf::from(&path)], window, cx)
             }),
             Step::Ws(args) => handle.update(cx, |_, window, cx| hooks.ws(&args, window, cx)),
+            Step::Settings(tab) => cx.update(|cx| hooks.open_settings(tab, cx)),
             Step::Target(which) => {
                 // `last` is the most recently opened window, which is the one a step like
                 // `keys cmd-,` just put on screen.
@@ -165,6 +175,7 @@ pub async fn run(
                 Ok(())
             }
             Step::Click(x, y) | Step::RightClick(x, y) => {
+                present_fresh_frame(handle, cx).await;
                 // Real AppKit mouse events, sent outside any window update (as for scroll).
                 let target = handle.update(cx, |_, window, _| click_target(window));
                 if let Ok(Some((w, height))) = target {
@@ -209,23 +220,7 @@ pub async fn run(
                 }
             }),
             Step::Shot(path) => {
-                // Capture reads what the window server shows, so let the display link
-                // present a fresh frame first rather than drawing synchronously.
-                let view = handle
-                    .update(cx, |_, window, _| {
-                        window.refresh();
-                        ns_view(window)
-                    })
-                    .ok()
-                    .flatten();
-                // The display link may be paused (display asleep, window hidden), so also
-                // render and present synchronously, outside any window update.
-                if let Some(view) = view {
-                    present(view);
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
+                present_fresh_frame(handle, cx).await;
                 handle.update(cx, |_, window, _| match capture(window, &path) {
                     Ok((w, h)) => println!("shot {path} {w}x{h}"),
                     Err(e) => eprintln!("shot: {path}: {e}"),
@@ -241,6 +236,26 @@ pub async fn run(
             .await;
     }
     let _ = cx.update(|cx| cx.quit());
+}
+
+async fn present_fresh_frame(handle: AnyWindowHandle, cx: &mut AsyncApp) {
+    // Capture reads what the window server shows, so let the display link
+    // present a fresh frame first rather than drawing synchronously.
+    let view = handle
+        .update(cx, |_, window, _| {
+            window.refresh();
+            ns_view(window)
+        })
+        .ok()
+        .flatten();
+    // The display link may be paused (display asleep, window hidden), so also
+    // render and present synchronously, outside any window update.
+    if let Some(view) = view {
+        present(view);
+    }
+    cx.background_executor()
+        .timer(Duration::from_millis(100))
+        .await;
 }
 
 /// The window's NSView, as an address so it can leave the window update.
@@ -517,6 +532,21 @@ fn capture(_: &Window, _: &str) -> Result<(usize, usize), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn e5_a_settings_step_names_its_tab() {
+        assert_eq!(
+            parse("settings assistants; target last"),
+            Ok(vec![
+                Step::Settings(Tab::Assistants),
+                Step::Target("last".into())
+            ])
+        );
+        assert_eq!(
+            parse("settings nope"),
+            Err("no Settings tab: settings nope".into())
+        );
+    }
 
     #[cfg(target_os = "macos")]
     #[allow(unexpected_cfgs)]

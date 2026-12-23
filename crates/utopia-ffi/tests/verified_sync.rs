@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use utopia_ffi::{Graph, OutlineLine, SyncOutcome};
+use utopia_sync::{http::HttpTransport, Transport};
 
 const SECRET: &str = "shared secret";
 
@@ -87,8 +88,16 @@ fn p0_1_a_wrong_passphrase_pushes_nothing_and_keeps_its_edits() {
 
     let stranger = device();
     capture(&stranger, "written under the wrong key");
-    let message = refusal(sync(&stranger, &relay, Some("wrong")));
-    assert!(message.contains("cannot be read"), "{message}");
+    let mut remote = HttpTransport::new(&relay.url, "g1", None).unwrap();
+    let before = remote.manifest(None).unwrap().unwrap();
+    for pass in [Some("wrong"), None] {
+        let message = refusal(sync(&stranger, &relay, pass));
+        assert!(
+            message.contains("cannot be read") && message.contains("passphrase"),
+            "{message}"
+        );
+        assert_eq!(remote.manifest(None).unwrap().unwrap(), before);
+    }
 
     let laptop = device();
     pushed(sync(&laptop, &relay, Some(SECRET)));
@@ -99,7 +108,14 @@ fn p0_1_a_wrong_passphrase_pushes_nothing_and_keeps_its_edits() {
         "the refused round kept the stranger's edit queued"
     );
     pushed(sync(&laptop, &relay, Some(SECRET)));
-    assert!(today_texts(&laptop).contains(&"written under the wrong key".to_string()));
+    for device in [&laptop, &stranger] {
+        let mut lines = today_texts(device);
+        lines.sort();
+        assert_eq!(
+            lines,
+            ["written on the phone", "written under the wrong key"]
+        );
+    }
 }
 
 #[test]

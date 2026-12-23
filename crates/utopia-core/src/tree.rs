@@ -116,24 +116,60 @@ impl PageState {
         self.ancestors(id).len()
     }
 
-    pub fn ancestors(&self, id: &BlockId) -> Vec<BlockId> {
+    fn parent_chain(&self, id: &BlockId) -> (Vec<BlockId>, bool) {
         let mut out = Vec::new();
+        let mut seen = HashSet::from([id.clone()]);
         let mut cur = self.parent_of(id);
-        let mut guard = 0;
+        let mut looped = false;
         while let Some(p) = cur {
-            guard += 1;
-            if guard > self.blocks.len() {
+            if !seen.insert(p.clone()) {
+                looped = true;
                 break;
             }
             cur = self.parent_of(&p);
             out.push(p);
         }
         out.reverse();
-        out
+        (out, looped)
+    }
+
+    pub fn ancestors(&self, id: &BlockId) -> Vec<BlockId> {
+        self.parent_chain(id).0
     }
 
     pub fn is_ancestor(&self, a: &BlockId, b: &BlockId) -> bool {
         self.ancestors(b).iter().any(|x| x == a)
+    }
+
+    pub fn would_cycle(&self, id: &BlockId, new_parent: &BlockId) -> bool {
+        let (chain, looped) = self.parent_chain(new_parent);
+        new_parent == id || looped || chain.contains(id)
+    }
+
+    fn on_parent_cycle(&self, id: &BlockId) -> bool {
+        let mut seen = HashSet::new();
+        let mut cur = self.parent_of(id);
+        while let Some(p) = cur {
+            if p == *id {
+                return true;
+            }
+            if !seen.insert(p.clone()) {
+                return false;
+            }
+            cur = self.parent_of(&p);
+        }
+        false
+    }
+
+    pub fn parent_cycles(&self) -> Vec<BlockId> {
+        let mut out: Vec<BlockId> = self
+            .blocks
+            .keys()
+            .filter(|id| self.on_parent_cycle(id))
+            .cloned()
+            .collect();
+        out.sort();
+        out
     }
 
     pub fn subtree(&self, id: &BlockId, live_only: bool) -> Vec<BlockId> {
@@ -224,7 +260,7 @@ impl PageState {
         }
     }
 
-    pub fn recompute_liveness(&mut self) {
+    pub fn recompute_liveness(&mut self) -> Vec<BlockId> {
         fn visit(
             st: &mut HashMap<BlockId, BlockNode>,
             id: &BlockId,
@@ -257,6 +293,7 @@ impl PageState {
         for r in self.roots.clone() {
             visit(&mut self.blocks, &r, true, &mut seen);
         }
+        self.parent_cycles()
     }
 
     fn remove_from_parent(&mut self, id: &BlockId) {
@@ -367,7 +404,7 @@ impl PageState {
                     if !self.blocks.contains_key(p) {
                         return Err(DomainError::BlockNotFound(p.clone()));
                     }
-                    if p == id || self.is_ancestor(id, p) {
+                    if self.would_cycle(id, p) {
                         return Err(DomainError::CycleDetected(id.clone()));
                     }
                 }
@@ -539,6 +576,62 @@ mod tests {
             1,
         );
         assert_eq!(err, Err(DomainError::CycleDetected("a".into())));
+    }
+
+    fn page_with_parent_cycle() -> PageState {
+        let mut st = page();
+        ins(&mut st, "a", None, None, "A");
+        ins(&mut st, "b", Some("a"), None, "B");
+        ins(&mut st, "b1", Some("b"), None, "B1");
+        ins(&mut st, "c", None, Some("a"), "C");
+        st.blocks.get_mut(&BlockId::from("a")).unwrap().parent = Some("b".into());
+        st
+    }
+
+    #[test]
+    fn e1_recompute_liveness_names_the_blocks_on_a_parent_cycle() {
+        let mut st = page_with_parent_cycle();
+        assert_eq!(
+            st.recompute_liveness(),
+            vec![BlockId::from("a"), BlockId::from("b")]
+        );
+        assert!(st.is_live(&"a".into()) && st.is_live(&"b1".into()));
+    }
+
+    #[test]
+    fn e1_ancestors_on_a_parent_cycle_end_without_repeats() {
+        let st = page_with_parent_cycle();
+        assert_eq!(st.ancestors(&"a".into()), vec![BlockId::from("b")]);
+        assert_eq!(
+            st.ancestors(&"b1".into()),
+            vec![BlockId::from("a"), BlockId::from("b")]
+        );
+        assert_eq!(st.depth(&"b1".into()), 2);
+    }
+
+    #[test]
+    fn e1_a_move_into_a_parent_cycle_is_refused() {
+        let mut st = page_with_parent_cycle();
+        for target in ["a", "b", "b1"] {
+            let target = BlockId::from(target);
+            assert_eq!(
+                crate::outline::move_to(&st, &"c".into(), Some(&target), None),
+                Err(DomainError::CycleDetected("c".into())),
+                "plan into {target}"
+            );
+            assert_eq!(
+                st.apply(
+                    &Command::MoveBlock {
+                        id: "c".into(),
+                        parent: Some(target.clone()),
+                        after: None,
+                    },
+                    2,
+                ),
+                Err(DomainError::CycleDetected("c".into())),
+                "apply into {target}"
+            );
+        }
     }
 
     #[test]

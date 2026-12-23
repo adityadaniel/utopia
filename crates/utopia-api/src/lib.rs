@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | GET | `/v1/pages` | `?daily=true` to include journal pages |
 //! | GET | `/v1/pages/{title}` | the page and its outline |
-//! | GET | `/v1/pages/{title}/backlinks` | Linked References |
+//! | GET | `/v1/pages/{title}/backlinks` | Linked References; each hit has `kind`, `heading`, `checked` |
 //! | POST | `/v1/pages/{title}/blocks` | `{"text", "parent"?, "create"?}` |
 //! | GET | `/v1/blocks/{id}` | one block |
 //! | PATCH | `/v1/blocks/{id}` | `{"text"}` |

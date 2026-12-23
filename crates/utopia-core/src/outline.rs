@@ -304,7 +304,7 @@ pub fn move_to(
     node(st, id)?;
     if let Some(p) = parent {
         node(st, p)?;
-        if p == id || st.is_ancestor(id, p) {
+        if st.would_cycle(id, p) {
             return Err(DomainError::CycleDetected(id.clone()));
         }
     }
@@ -794,7 +794,7 @@ pub fn restore_after(
             Some(_) => {}
         }
     }
-    if ids.contains(target) || ids.iter().any(|id| st.is_ancestor(id, target)) {
+    if ids.contains(target) || ids.iter().any(|id| st.would_cycle(id, target)) {
         return Err(DomainError::NoOp);
     }
     let roots: Vec<BlockId> = ids

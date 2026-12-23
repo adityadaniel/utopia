@@ -18,9 +18,9 @@ use crate::app_state::{AppState, IndexUpdated};
 use crate::icons::{icon, Icon};
 use crate::rich::{self, ChipState, LinkTarget};
 use crate::theme::{
-    code_mono, count_chip, label_mono, theme, Theme, CARET_SIZE, CONTENT_MAX_WIDTH, COUNT,
-    PAGE_TITLE, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_PANEL, REF_LABEL, REF_TYPE_PADDING_X, SECTION,
-    SMALL, TODO_CHECK_SIZE, TODO_GAP, TODO_SIZE,
+    count_chip, label_mono, theme, Theme, CARET_SIZE, CONTENT_MAX_WIDTH, COUNT, PAGE_TITLE,
+    RADIUS_CONTROL, RADIUS_PANEL, REF_LABEL, REF_TYPE_PADDING_X, SECTION, SMALL, TODO_GAP,
+    TODO_SIZE,
 };
 
 /// Column padding (DESIGN.md §4.5): tighter than a page, so the list reads as one sheet.
@@ -399,23 +399,14 @@ impl TasksView {
         let (cpage, cblock) = (t.page.clone(), t.block.clone());
         let checked = t.checked;
         let check_id = id.clone();
-        let checkbox = div()
-            .id(gpui::ElementId::Name(format!("task-check-{id}").into()))
-            .debug_selector(move || format!("task-check-{check_id}"))
-            .flex_none()
-            .size(px(TODO_SIZE))
-            .mt(px((lh - TODO_SIZE) / 2.))
-            .rounded(px(RADIUS_CHIP))
-            .border_1()
-            .border_color(if checked { th.link } else { th.line_strong })
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .font_family(code_mono())
-            .text_size(px(TODO_CHECK_SIZE))
-            .when(checked, |d| d.bg(th.link).text_color(th.paper).child("✓"))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&cpage, &cblock, cx)));
+        let checkbox = crate::todo_box::todo_box(
+            gpui::ElementId::Name(format!("task-check-{id}").into()),
+            checked,
+            lh,
+            th,
+        )
+        .debug_selector(move || format!("task-check-{check_id}"))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle(&cpage, &cblock, cx)));
 
         let text_id = id.clone();
         let text = div()

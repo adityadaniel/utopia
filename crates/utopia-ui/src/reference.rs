@@ -6,12 +6,19 @@
 
 use std::ops::Range;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, MouseButton, StyledText, Window};
-use utopia_core::{BlockId, PageId};
-use utopia_store::{BlockRefStatus, RefHit, Store};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, Div, ElementId, Entity, MouseButton, StyledText,
+    Window,
+};
+use utopia_core::{BlockId, BlockKind, PageId};
+use utopia_store::{BlockRefStatus, RefChild, RefHit, Store};
 
 use crate::rich::{self, ChipState, LinkTarget};
-use crate::theme::{Theme, CAPTION_SIZE, REFERENCE};
+use crate::theme::{
+    code_mono, Theme, CAPTION_SIZE, CODE_TEXT_SIZE, RADIUS_CONTROL, REFERENCE, TODO_GAP,
+};
+use crate::todo_box::todo_box;
+use utopia_core::markdown::code_language;
 
 /// How a `((uid))` chip should look in a row of `store` (FR-4.3, FR-4.7, AC-4.5).
 pub fn chip_state(store: &Store, uid: &str, row_block: &BlockId) -> ChipState {
@@ -29,7 +36,7 @@ pub fn chip_state(store: &Store, uid: &str, row_block: &BlockId) -> ChipState {
 pub struct RefRow<'a> {
     pub hit: &'a RefHit,
     /// The first children of the referencing block and how many more there are (LR-4).
-    pub children: &'a [(BlockId, String)],
+    pub children: &'a [RefChild],
     pub hidden: usize,
 }
 
@@ -97,23 +104,97 @@ struct Body {
     rendered: rich::Rendered,
 }
 
-fn body(text: &str, block: &BlockId, theme: &Theme, store: &Store, self_titles: &[String]) -> Body {
-    let rendered = rich::render_self(
-        text,
-        theme,
-        &mut |uid| chip_state(store, uid, block),
-        self_titles,
-    );
+fn to_do_box(kind: BlockKind, checked: bool, id: String, th: &Theme) -> Option<AnyElement> {
+    (kind == BlockKind::Todo).then(|| {
+        let selector = id.clone();
+        todo_box(ElementId::Name(id.into()), checked, REFERENCE.line, th)
+            .debug_selector(move || selector.clone())
+            .mr(px(TODO_GAP))
+            .into_any_element()
+    })
+}
+
+fn text_look(d: Div, kind: BlockKind, checked: bool, th: &Theme) -> Div {
+    match kind {
+        BlockKind::Todo if checked => d.text_color(th.muted).line_through(),
+        BlockKind::Heading(_) => d.text_color(th.ink).font_weight(gpui::FontWeight::SEMIBOLD),
+        BlockKind::Quote => d
+            .border_l_2()
+            .border_color(th.link)
+            .pl_2()
+            .text_color(th.ink_3)
+            .italic(),
+        BlockKind::Code => d
+            .bg(th.code_bg)
+            .border_1()
+            .border_color(th.line)
+            .rounded(px(RADIUS_CONTROL))
+            .px_2()
+            .py_1()
+            .font_family(code_mono())
+            .text_size(px(CODE_TEXT_SIZE)),
+        _ => d,
+    }
+}
+
+fn kind_name(kind: BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Heading(_) => "heading",
+        BlockKind::Quote => "quote",
+        BlockKind::Code => "code",
+        _ => "body",
+    }
+}
+
+fn body(
+    text: &str,
+    kind: BlockKind,
+    selector: String,
+    block: &BlockId,
+    theme: &Theme,
+    store: &Store,
+    self_titles: &[String],
+) -> Body {
+    let code = (kind == BlockKind::Code).then(|| match code_language(text) {
+        Some((lang, shown, _)) => (Some(lang), shown),
+        None => (None, text),
+    });
+    let rendered = match &code {
+        Some((lang, shown)) => rich::render_verbatim(
+            shown,
+            lang.as_deref()
+                .map_or_else(Vec::new, |l| crate::syntax::highlights(l, shown, 0, theme)),
+        ),
+        None => rich::render_self(
+            text,
+            theme,
+            &mut |uid| chip_state(store, uid, block),
+            self_titles,
+        ),
+    };
     let styled =
         StyledText::new(rendered.text.clone()).with_highlights(rendered.highlights.clone());
     let layout = styled.layout().clone();
     let links: Vec<Range<usize>> = rendered.links.iter().map(|(r, _)| r.clone()).collect();
     let chips = rendered.chips.clone();
+    let language = code.and_then(|(lang, _)| lang).map(|lang| {
+        div()
+            .flex()
+            .justify_end()
+            .text_size(px(CAPTION_SIZE))
+            .text_color(theme.muted)
+            .child(lang)
+    });
     Body {
         element: div()
             .flex_1()
             .min_w_0()
-            .child(rich::LinkText::new(styled, links).with_chips(chips, theme.tag_bg))
+            .children(language)
+            .child(
+                div()
+                    .debug_selector(move || selector)
+                    .child(rich::LinkText::new(styled, links).with_chips(chips, theme.tag_bg)),
+            )
             .into_any_element(),
         layout,
         rendered,
@@ -191,15 +272,31 @@ pub fn reference_row<H: RefRowHost + 'static>(
         }
     }
 
-    let main_body = body(&hit.text, &hit.block, &th, store, self_titles);
+    let main_body = body(
+        &hit.text,
+        hit.kind,
+        format!("{prefix}-{}-{ix}", kind_name(hit.kind)),
+        &hit.block,
+        &th,
+        store,
+        self_titles,
+    );
     let (row_host, body_host) = (host.clone(), host.clone());
 
     // LR-4: the first children inline, then a chip that opens the rest. Each child is its
     // own shaped text, so it gets its own hit-testing: a link inside it is followed, and a
     // click on anything else falls through to the row, which opens the referencing block.
     let mut kids = div().flex().flex_col();
-    for (i, (child, child_text)) in row.children.iter().enumerate() {
-        let child_body = body(child_text, child, &th, store, self_titles);
+    for (i, child) in row.children.iter().enumerate() {
+        let child_body = body(
+            &child.text,
+            child.kind,
+            format!("hit-child-{}-{ix}-{i}", kind_name(child.kind)),
+            &child.block,
+            &th,
+            store,
+            self_titles,
+        );
         let child_host = host.clone();
         kids = kids.child(
             div()
@@ -210,7 +307,24 @@ pub fn reference_row<H: RefRowHost + 'static>(
                 .border_l_1()
                 .border_color(th.line)
                 .child(bullet())
-                .child(child_body.element)
+                .children(to_do_box(
+                    child.kind,
+                    child.checked,
+                    format!("{prefix}-child-todo-{ix}-{i}"),
+                    &th,
+                ))
+                .child(
+                    text_look(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| format!("hit-child-text-{ix}-{i}")),
+                        child.kind,
+                        child.checked,
+                        &th,
+                    )
+                    .child(child_body.element),
+                )
                 .on_mouse_down(MouseButton::Left, move |e, window, cx| {
                     let Ok(i) = child_body.layout.index_for_position(e.position) else {
                         return;
@@ -265,14 +379,25 @@ pub fn reference_row<H: RefRowHost + 'static>(
             div()
                 .flex()
                 .child(bullet())
+                .children(to_do_box(
+                    hit.kind,
+                    hit.checked,
+                    format!("{prefix}-todo-{ix}"),
+                    &th,
+                ))
                 // A flex item's minimum width is its unwrapped text unless `min_w_0`, so
                 // the body would run wide instead of wrapping at the panel's edge.
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .debug_selector(|| format!("{prefix}-{ix}"))
-                        .child(main_body.element),
+                    text_look(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| format!("{prefix}-{ix}")),
+                        hit.kind,
+                        hit.checked,
+                        &th,
+                    )
+                    .child(main_body.element),
                 ),
         )
         .when(!row.children.is_empty(), |d| d.child(kids))

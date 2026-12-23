@@ -64,12 +64,15 @@ impl<T: Transport> Transport for VerifiedTarget<T> {
                 let id = PageId(page.page_id.clone());
                 let pulled = self.inner.pull(&id, 0);
                 if let Err(error) = &pulled {
-                    let encryption_error = matches!(error, SyncError::Transport(message) if message.starts_with("decryption failed") || message == "not an encrypted Utopia payload");
+                    let encryption_error = matches!(error, SyncError::Transport(message) if message.starts_with("decryption failed") || message.starts_with("not an encrypted Utopia payload"));
                     if !encryption_error {
                         return pulled.map(|_| None);
                     }
                 }
                 let valid = pulled.and_then(|pull| {
+                    if pull.snapshot.is_none() && pull.updates.is_empty() {
+                        return Err(SyncError::Transport(UNREADABLE.into()));
+                    }
                     let mut doc = LoroPageDoc::new(id, 0);
                     for bytes in pull
                         .snapshot

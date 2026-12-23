@@ -77,7 +77,9 @@ impl GraphKey {
                     aad: &aad,
                 },
             )
-            .map_err(|_| SyncError::Transport("decryption failed (wrong passphrase?)".into()))
+            .map_err(|_| {
+                SyncError::Transport("decryption failed (different key or damaged payload)".into())
+            })
     }
 }
 
@@ -95,6 +97,19 @@ impl<T: Transport> Encrypted<T> {
             key,
             graph: graph.into(),
         }
+    }
+
+    fn open_page_payload(&self, page: &PageId, bytes: &[u8], seq: Option<u64>) -> Result<Vec<u8>> {
+        self.key.open(&self.graph, page, bytes).map_err(|error| {
+            let SyncError::Transport(reason) = error else {
+                return error;
+            };
+            let part = match seq {
+                Some(seq) => format!("update {seq}"),
+                None => "snapshot".to_owned(),
+            };
+            SyncError::Transport(format!("{reason} on {part}"))
+        })
     }
 
     pub fn inner_mut(&mut self) -> &mut T {
@@ -122,10 +137,10 @@ impl<T: Transport> Transport for Encrypted<T> {
     fn pull(&mut self, page: &PageId, since_seq: u64) -> Result<PullResponse> {
         let mut resp = self.inner.pull(page, since_seq)?;
         if let Some(s) = &resp.snapshot {
-            resp.snapshot = Some(self.key.open(&self.graph, page, s)?);
+            resp.snapshot = Some(self.open_page_payload(page, s, None)?);
         }
         for u in &mut resp.updates {
-            u.payload = self.key.open(&self.graph, page, &u.payload)?;
+            u.payload = self.open_page_payload(page, &u.payload, Some(u.seq))?;
         }
         Ok(resp)
     }

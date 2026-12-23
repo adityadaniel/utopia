@@ -74,6 +74,10 @@ impl shot::Hooks for ScriptHooks {
         let this = ScriptWs(ws);
         this.run(args, window, cx);
     }
+
+    fn open_settings(&self, tab: SettingsTab, cx: &mut App) {
+        open_settings(tab, cx);
+    }
 }
 
 struct ScriptWs(Entity<Workspace>);
