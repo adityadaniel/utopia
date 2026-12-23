@@ -97,7 +97,7 @@ struct ComposeBox: View {
     private func lineRow(_ line: DraftLine) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Color.clear
-                .frame(width: CGFloat(line.depth) * indent, height: rowHeight)
+                .frame(width: CGFloat(Draft.visualIndent(line.depth)) * indent, height: rowHeight)
             mark(line)
             ZStack(alignment: .topLeading) {
                 if line.text.isEmpty {

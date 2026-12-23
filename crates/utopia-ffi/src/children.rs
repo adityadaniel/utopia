@@ -1,4 +1,4 @@
-use utopia_core::{outline, BlockId, BlockKind};
+use utopia_core::{BlockId, BlockKind};
 
 use crate::{page_view, FfiError, Graph, OutlineLine, PageView, Result};
 
@@ -13,14 +13,6 @@ pub(crate) fn shape(lines: Vec<OutlineLine>) -> Result<Vec<(usize, String, Block
             None => 0,
             Some((d, _, _)) => (line.depth as usize).min(d + 1),
         };
-        if depth >= outline::MAX_DROP_DEPTH {
-            return Err(FfiError::Invalid {
-                msg: format!(
-                    "a line can be at most {} levels deep",
-                    outline::MAX_DROP_DEPTH - 1
-                ),
-            });
-        }
         let kind = if line.todo {
             BlockKind::Todo
         } else {

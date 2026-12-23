@@ -455,7 +455,7 @@ impl PageView {
                     .page_state(&tp)
                     .ok()
                     .and_then(|st| st.parent_of(&target.block));
-                let r = app.store.move_block_to_page(
+                let r = app.store.drop_block_to_page(
                     &dp,
                     &d.block,
                     &tp,
@@ -471,7 +471,7 @@ impl PageView {
         let page = d.page.clone();
         let plan = self.app.update(cx, |app, _| {
             app.store.page_state(&page).ok().map(|st| {
-                outline::move_to(
+                outline::drop_to(
                     st,
                     &d.block,
                     st.parent_of(&target.block).as_ref(),

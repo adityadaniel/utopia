@@ -425,6 +425,7 @@ impl PageView {
                     .when(r.depth > MAX_VISUAL_DEPTH, |d| {
                         d.child(
                             div()
+                                .debug_selector(move || format!("depth-badge-{ix}"))
                                 .ml_1()
                                 .px_1()
                                 .text_size(px(crate::theme::CAPTION_SIZE))

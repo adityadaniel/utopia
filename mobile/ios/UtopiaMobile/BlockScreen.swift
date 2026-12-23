@@ -30,7 +30,7 @@ struct OutlineRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Color.clear.frame(width: CGFloat(depth) * 16)
+            Color.clear.frame(width: CGFloat(Draft.visualIndent(depth)) * 16)
             if block.kind == "todo" {
                 TodoBox(done: block.checked, lineHeight: lineHeight, blockHeight: max(44, todoLineHeight)) {
                     Task { await model.toggleTodo(block: block) }

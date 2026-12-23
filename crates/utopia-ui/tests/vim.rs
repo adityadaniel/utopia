@@ -1489,89 +1489,39 @@ fn vm_8_dd_in_a_zoom_focuses_a_visible_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn vm_10_a_cut_that_is_too_deep_here_is_not_spent(cx: &mut TestAppContext) {
+fn fr_2_9_vim_p_of_a_cut_lands_past_twelve_levels(cx: &mut TestAppContext) {
     let seeded = std::cell::RefCell::new(None);
-    let (app, ws, cx, src) = setup_page(cx, |s| {
+    let (app, _ws, cx, src) = setup_page(cx, |s| {
         let src = s.create_page("Source").unwrap();
         let chain = seed_chain(s, &src, utopia_core::outline::MAX_DROP_DEPTH);
         let other = seed_chain(s, &src, utopia_core::outline::MAX_DROP_DEPTH - 1);
-        let dst = s.create_page("Destination").unwrap();
-        let deep = seed_chain(s, &dst, utopia_core::outline::MAX_DROP_DEPTH - 1);
-        let shelf = seed_chain(s, &dst, 1);
-        seeded.replace(Some((chain, other, dst, deep, shelf)));
+        seeded.replace(Some((chain, other)));
         src
     });
-    let (chain, other, dst, deep, shelf) = seeded.into_inner().expect("seeded");
+    let (chain, other) = seeded.into_inner().expect("seeded");
     let root = chain[0].clone();
 
     click_block(cx, &root);
     cx.simulate_keystrokes("d d");
     cx.run_until_parked();
-    assert!(!app.update(cx, |app, _| app
-        .store
-        .page_state(&src)
-        .unwrap()
-        .is_live(&root)));
-    let before = all_block_ids(&app, &src, cx);
-
     click_block(cx, &other[other.len() - 1]);
     cx.simulate_keystrokes("p");
     cx.run_until_parked();
-    assert_eq!(
-        all_block_ids(&app, &src, cx),
-        before,
-        "the too-deep same-page paste wrote nothing"
-    );
-    assert!(
-        matches!(
-            utopia_ui::vim::last(),
-            Register::Blocks { cut: Some(_), .. }
-        ),
-        "and the cut is still a cut (F3)"
-    );
-
-    let dst2 = dst.clone();
-    ws.update_in(cx, |w, window, cx| {
-        w.open(dst2, None, None, false, window, cx)
+    let deepest = app.update(cx, |app, _| {
+        let st = app.store.page_state(&src).unwrap();
+        assert!(st.is_live(&root), "the cut came back (PRD 6.1)");
+        st.depth(chain.last().unwrap())
     });
-    cx.run_until_parked();
-    let dst_before = all_block_ids(&app, &dst, cx);
-    click_block(cx, &deep[deep.len() - 1]);
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
     assert_eq!(
-        all_block_ids(&app, &dst, cx),
-        dst_before,
-        "the too-deep cross-page paste wrote nothing"
+        deepest, 21,
+        "the cut root lands at depth 10, its leaf eleven levels under it"
     );
     assert!(
-        matches!(
+        !matches!(
             utopia_ui::vim::last(),
             Register::Blocks { cut: Some(_), .. }
         ),
-        "and the cut survived that refusal too (F3)"
-    );
-
-    click_block(cx, &shelf[0]);
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
-    for id in &chain {
-        assert!(
-            app.update(cx, |app, _| app
-                .store
-                .page_state(&dst)
-                .unwrap()
-                .contains(id)),
-            "block {id} arrived with its id (VM-10)"
-        );
-    }
-    assert!(
-        app.update(cx, |app, _| app
-            .store
-            .page_state(&src)
-            .unwrap()
-            .contains(&root)),
-        "and the source keeps its rows as history"
+        "the cut is spent once it lands"
     );
     app.update(cx, |app, _| {
         let report = app.store.doctor().unwrap();

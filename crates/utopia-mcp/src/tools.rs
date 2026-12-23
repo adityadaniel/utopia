@@ -40,6 +40,7 @@ use chrono::NaiveDate;
 use serde_json::{json, Map, Value};
 use utopia_api::{block_rev, strip_id_markers, Op, OpKind};
 use utopia_core::date::{iso, parse_iso, relative_date};
+use utopia_core::BlockKind;
 
 use crate::backend::{Backend, BackendError};
 
@@ -195,9 +196,12 @@ const CATALOG: &[Tool] = &[
                       each block, two spaces per level. The {id:…} markers of read_page are \
                       ignored, so an outline read from a page can be sent back. `page` is a \
                       title, an alias, `today`, `yesterday` or an ISO date; `create` makes \
-                      the page when it does not exist, and a date is that day's note. The \
-                      whole outline is one commit and one undo step, and at most 2000 blocks \
-                      in one call.",
+                      the page when it does not exist, and a date is that day's note. After \
+                      the `- `, the prefixes `[ ] `, `[x] `, `> `, `# `, `## `, `### `, `1. ` \
+                      and ``` make a to-do, a done to-do, a quote, a heading, a numbered block \
+                      and a code block, as read_page writes them. A line with no `- `, \
+                      indented under a block, continues its text. The whole outline is one \
+                      commit and one undo step, and at most 5000 blocks in one call.",
         kind: OpKind::Write,
         destructive: false,
         idempotent: false,
@@ -224,9 +228,8 @@ const CATALOG: &[Tool] = &[
                       page when `page` names one. The blocks keep their ids, so a ((reference)) \
                       to one of them still resolves. `parent` is the block it goes under and \
                       `after` the sibling it comes to sit behind; without either it becomes \
-                      the first block of the page. A move into the block's own subtree, or one \
-                      that would go deeper than 12 levels, fails and writes nothing. One undo \
-                      step in Utopia.",
+                      the first block of the page. Depth has no limit. A move into the block's \
+                      own subtree fails and writes nothing. One undo step in Utopia.",
         kind: OpKind::Write,
         // Design §4.1: a move loses no text, so a client may run it without a prompt.
         destructive: false,
@@ -331,7 +334,7 @@ impl Args<'_> {
     }
 
     /// A text argument that keeps its whitespace. The markdown of `append_blocks` is
-    /// structure: `parse_outline` reads relative indentation as nesting, so trimming the
+    /// structure: `parse_block_outline` reads relative indentation as nesting, so trimming the
     /// first line's indentation — the only one `trim` can reach — would turn siblings into a
     /// parent and its child (MC-8). Emptiness is still judged without the whitespace.
     fn text(&self, key: &str) -> Result<String, ToolError> {
@@ -384,17 +387,10 @@ impl Args<'_> {
         }
     }
 
-    /// An optional text argument that keeps its whitespace, like [`Args::text`]. An empty
-    /// one is refused: emptying a block is not something these tools do, and a model that
-    /// meant to write a word should learn that it did not, not lose the block's text.
     fn optional_text(&self, key: &str) -> Result<Option<String>, ToolError> {
         match self.map.get(key) {
             None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.clone())),
-            Some(Value::String(_)) => Err(ToolError::Failed(format!(
-                "The `{key}` argument is empty: send the block's new text, or leave `{key}` \
-                 out to keep the text it has."
-            ))),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
             Some(other) => Err(ToolError::Failed(format!(
                 "The `{key}` argument must be a string, not {other}."
             ))),
@@ -563,9 +559,10 @@ fn schema_update_block() -> Value {
                 "description": "The block's new text, in Utopia markup ([[Page]], #tag, \
                                 ((block-id)), key:: value). A line copied from read_page or \
                                 read_block may be sent as it was shown: its {id:…} marker \
-                                and the outline's - , [ ] , ## and > prefixes are taken off, \
-                                and `kind` and `checked` set the kind. Leave it out to keep \
-                                the text the block has.",
+                                and the outline's - and kind prefixes are taken off, \
+                                and `kind` and `checked` set the kind. An empty text \
+                                empties the block. Leave it out to keep the text the block \
+                                has.",
             },
             "kind": {
                 "type": "string",
@@ -724,18 +721,7 @@ fn run_append_blocks(backend: &dyn Backend, args: &Args<'_>) -> Result<String, T
 
 fn run_update_block(backend: &dyn Backend, args: &Args<'_>) -> Result<String, ToolError> {
     let id = args.string("id")?;
-    let text = match args.optional_text("text")?.map(block_text) {
-        // A line that was nothing but its marker leaves no text: wiping the block is not
-        // what an agent's turn is for, so it is refused like an empty `text` is.
-        Some(t) if t.trim().is_empty() => {
-            return Err(ToolError::Failed(
-                "The `text` argument is empty once the outline's {id:…} marker is taken off: \
-                 send the block's new text, or leave `text` out to keep the text it has."
-                    .to_string(),
-            ))
-        }
-        other => other,
-    };
+    let text = args.optional_text("text")?.map(block_text);
     let kind = args.optional_string("kind")?;
     let checked = args.optional_boolean("checked")?;
     let if_rev = args.optional_string("if_rev")?;
@@ -793,8 +779,7 @@ fn run_delete_block(backend: &dyn Backend, args: &Args<'_>) -> Result<String, To
 /// it back. Those prefixes show the block's kind, which `kind` and `checked` set, so a copied
 /// line lands as the text and not as markup. A text without a marker is the caller's own and
 /// is left exactly as given, including a leading `- ` or `>`: nothing guesses at characters
-/// the agent may have meant (rule 5). `append_blocks` has no such split — `parse_outline`
-/// requires the `- ` — so its limit stays as design §10 records it.
+/// the agent may have meant (rule 5).
 fn block_text(text: String) -> String {
     let copied = text
         .lines()
@@ -813,17 +798,9 @@ fn block_text(text: String) -> String {
 fn strip_outline_prefix(line: &str) -> &str {
     let rest = line.trim_start_matches([' ', '\t']);
     let Some(rest) = rest.strip_prefix("- ") else {
-        // A copied empty block is the line `- {id:…}`, and taking the marker off leaves the
-        // bare dash: an empty text, which the call refuses rather than writing "-".
         return if rest == "-" { "" } else { line };
     };
-    // Longest first, so a level-3 heading does not read as a level-2 one.
-    for prefix in ["[ ] ", "[x] ", "> ", "### ", "## ", "# "] {
-        if let Some(text) = rest.strip_prefix(prefix) {
-            return text;
-        }
-    }
-    rest
+    utopia_core::markdown::split_kind_prefix(rest).2
 }
 
 /// The day a `page` argument names, if it names one: `today`, `yesterday` or an ISO date.
@@ -842,22 +819,19 @@ fn day_of(page: &str) -> Option<NaiveDate> {
 // ---------------------------------------------------------------------------------------
 // One block line
 
-/// The `- ` line of one block, mirroring `utopia_core::markdown`'s export: the `[ ] `,
-/// `## ` and `> ` prefix is how a reader sees the kind. `append_blocks` reads such a line as
-/// a bullet whose text starts with that prefix (`markdown::parse_outline` has no kind
-/// parsing), so a kind does not round-trip yet (design §10).
 fn block_line(node: &Value, depth: usize, text: &str) -> String {
     let pad = "  ".repeat(depth);
-    let prefix = match node["kind"].as_str() {
-        Some("todo") if node["checked"] == Value::Bool(true) => "[x] ",
-        Some("todo") => "[ ] ",
-        Some("quote") => "> ",
+    let kind = match node["kind"].as_str() {
+        Some("todo") => BlockKind::Todo,
+        Some("quote") => BlockKind::Quote,
+        Some("numbered") => BlockKind::Numbered,
+        Some("code") => BlockKind::Code,
         Some("heading") => {
-            let level = node["heading"].as_u64().unwrap_or(1).clamp(1, 3) as usize;
-            return heading_line(&pad, level, text);
+            BlockKind::Heading(node["heading"].as_u64().unwrap_or(1).clamp(1, 3) as u8)
         }
-        _ => "",
+        _ => BlockKind::Bullet,
     };
+    let prefix = utopia_core::markdown::kind_prefix(kind, node["checked"] == Value::Bool(true));
     let mut s = String::new();
     for (i, line) in text.split('\n').enumerate() {
         if i == 0 {
@@ -869,12 +843,6 @@ fn block_line(node: &Value, depth: usize, text: &str) -> String {
             s.push_str(line);
         }
     }
-    s.push('\n');
-    s
-}
-
-fn heading_line(pad: &str, level: usize, text: &str) -> String {
-    let mut s = format!("{pad}- {} {text}", "#".repeat(level));
     s.push('\n');
     s
 }
