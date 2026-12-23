@@ -180,7 +180,7 @@ fn mi_8_windows_line_ends_and_a_byte_order_mark() {
 struct Vault;
 
 impl NoteLinks for Vault {
-    fn from_utopia(&self) -> bool {
+    fn is_utopia_export(&self) -> bool {
         false
     }
     fn has_note(&self, path: &str) -> bool {
@@ -412,7 +412,7 @@ fn rebuilt(note: &Note) -> PageState {
 struct Plain;
 
 impl NoteLinks for Plain {
-    fn from_utopia(&self) -> bool {
+    fn is_utopia_export(&self) -> bool {
         true
     }
     fn has_note(&self, _: &str) -> bool {

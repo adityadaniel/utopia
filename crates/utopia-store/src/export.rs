@@ -282,7 +282,7 @@ impl<'a> Vault<'a> {
         let mut out = text.to_string();
         for r in blob_refs(text).into_iter().rev() {
             let path = self.attachment_paths.get(&r.hash);
-            if let (BlobKind::Image, Some(path)) = (r.kind, path) {
+            if let (BlobKind::Image | BlobKind::Pdf, Some(path)) = (r.kind, path) {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 out.replace_range(r.range, &format!("![{name}](blob:{})", r.hash));
             }

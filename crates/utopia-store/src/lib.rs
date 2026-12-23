@@ -19,6 +19,8 @@ mod doctor;
 mod export;
 pub use export::{write_export, ExportSnapshot};
 mod extras;
+mod import_markdown;
+pub use import_markdown::{MarkdownImport, MarkdownReport, MarkdownVault, VaultReader};
 mod owner;
 pub use owner::{graph_key, OwnerLock};
 mod pagegraph;

@@ -22,7 +22,7 @@ pub enum LinkedFile {
 }
 
 pub trait NoteLinks {
-    fn from_utopia(&self) -> bool;
+    fn is_utopia_export(&self) -> bool;
     fn has_note(&self, path: &str) -> bool;
     fn page(&self, path: &str, shown: Option<&str>) -> LinkedPage;
     fn block(&self, path: &str, anchor: &str) -> Option<String>;
@@ -75,6 +75,16 @@ fn percent_decoded(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
+const NO_ALT: &str = "\u{fffc}";
+
+fn with_alt(src: &str) -> String {
+    if src.contains(NO_ALT) {
+        src.to_string()
+    } else {
+        src.replace("![](", &format!("![{NO_ALT}]("))
+    }
+}
+
 pub fn file_targets(src: &str) -> Vec<String> {
     fn walk(nodes: &[Inline], out: &mut Vec<String>) {
         for n in nodes {
@@ -87,7 +97,7 @@ pub fn file_targets(src: &str) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    walk(&parse(src), &mut out);
+    walk(&parse(&with_alt(src)), &mut out);
     out.retain(|p| !p.is_empty());
     out
 }
@@ -164,8 +174,8 @@ fn swapped(src: &str, pairs: &[Pair]) -> String {
     out
 }
 
-fn with_utopia_marks(src: &str, from_utopia: bool) -> String {
-    let stars = !from_utopia && src.contains('*');
+fn with_utopia_marks(src: &str, is_utopia_export: bool) -> String {
+    let stars = !is_utopia_export && src.contains('*');
     if !stars && !src.contains("==") {
         return src.to_string();
     }
@@ -211,11 +221,11 @@ impl Rewriter<'_> {
                     title,
                     bracketed: false,
                     range,
-                } if !self.links.from_utopia() => self.tag(title, range.clone()),
-                Inline::BlockRef { range, .. } if !self.links.from_utopia() => {
+                } if !self.links.is_utopia_export() => self.tag(title, range.clone()),
+                Inline::BlockRef { range, .. } if !self.links.is_utopia_export() => {
                     self.edits.push((range.start..range.start, "\\".into()));
                 }
-                Inline::Link { text, url, range } if !self.links.from_utopia() => {
+                Inline::Link { text, url, range } if !self.links.is_utopia_export() => {
                     self.markdown_link(text, url, range.clone());
                 }
                 _ => {}
@@ -236,7 +246,7 @@ impl Rewriter<'_> {
         let t = Target::of(raw);
         match self.links.file(t.path).filter(|_| !t.path.is_empty()) {
             Some(LinkedFile::Stored { hash, name, mime }) => {
-                let rep = attachment(&t, &hash, &name, &mime, embeds);
+                let rep = self.attachment(&t, &hash, &name, &mime, embeds);
                 let over = if embeds { whole } else { range };
                 self.edits.push((over, rep));
                 return;
@@ -255,7 +265,7 @@ impl Rewriter<'_> {
                     return;
                 }
                 let own_words = t.shown.filter(|s| {
-                    !self.links.from_utopia()
+                    !self.links.is_utopia_export()
                         && self
                             .links
                             .block_text(t.path, anchor)
@@ -311,10 +321,10 @@ impl Rewriter<'_> {
         let t = Target {
             path: &path,
             fragment,
-            shown: Some(text),
+            shown: Some(text).filter(|t| *t != NO_ALT),
         };
         if let Some(LinkedFile::Stored { hash, name, mime }) = self.links.file(&path) {
-            let rep = attachment(&t, &hash, &name, &mime, embeds);
+            let rep = self.attachment(&t, &hash, &name, &mime, embeds);
             self.edits.push((range, rep));
         } else if self.links.has_note(&path) && !embeds {
             let fragment = percent_decoded(fragment);
@@ -325,36 +335,43 @@ impl Rewriter<'_> {
             self.edits.push((range, rep));
         }
     }
-}
 
-fn attachment(t: &Target, hash: &str, name: &str, mime: &str, embeds: bool) -> String {
-    let page = t
-        .fragment
-        .strip_prefix("page=")
-        .and_then(|n| n.parse::<usize>().ok())
-        .filter(|n| *n > 0 && mime == "application/pdf");
-    if let Some(page) = page {
-        let chip = highlight_markup(hash, page - 1, &[[0.; 4]]);
-        return match t.shown.filter(|s| *s != format!("p. {page}")) {
-            Some(words) => format!("{words} {chip}"),
-            None => chip,
-        };
+    fn attachment(&self, t: &Target, hash: &str, name: &str, mime: &str, embeds: bool) -> String {
+        let page = t
+            .fragment
+            .strip_prefix("page=")
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|n| *n > 0 && mime == "application/pdf");
+        if let Some(page) = page {
+            let chip = highlight_markup(hash, page - 1, &[[0.; 4]]);
+            return match t.shown.filter(|s| *s != format!("p. {page}")) {
+                Some(words) => format!("{words} {chip}"),
+                None => chip,
+            };
+        }
+        if embeds && mime == "application/pdf" {
+            return format!("{{{{pdf: blob:{hash}}}}}");
+        }
+        if embeds && (mime.starts_with("image/") || self.links.is_utopia_export()) {
+            let name = match t.shown {
+                Some(shown) if shown != name => format!("{name}|{shown}"),
+                _ => name.to_string(),
+            };
+            return markup(&name, hash, "image/");
+        }
+        markup(t.shown.unwrap_or(name), hash, "")
     }
-    if embeds && mime == "application/pdf" {
-        return format!("{{{{pdf: blob:{hash}}}}}");
-    }
-    if mime.starts_with("image/") && embeds {
-        let name = match t.shown {
-            Some(shown) if shown != name => format!("{name}|{shown}"),
-            _ => name.to_string(),
-        };
-        return markup(&name, hash, mime);
-    }
-    markup(t.shown.unwrap_or(name), hash, "")
 }
 
 pub fn to_utopia(src: &str, links: &dyn NoteLinks) -> String {
-    let src = with_utopia_marks(src, links.from_utopia());
+    if links.is_utopia_export() || src.contains(NO_ALT) || !src.contains("![](") {
+        return rewritten(src, links);
+    }
+    rewritten(&with_alt(src), links).replace(NO_ALT, "")
+}
+
+fn rewritten(src: &str, links: &dyn NoteLinks) -> String {
+    let src = with_utopia_marks(src, links.is_utopia_export());
     let mut r = Rewriter {
         src: &src,
         links,

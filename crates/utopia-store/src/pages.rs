@@ -72,7 +72,7 @@ impl PageFate {
 }
 
 impl Store {
-    fn live_daily(&self, date: NaiveDate) -> Result<Option<PageId>> {
+    pub(crate) fn live_daily(&self, date: NaiveDate) -> Result<Option<PageId>> {
         Ok(self
             .conn
             .query_row(
@@ -197,7 +197,7 @@ impl Store {
     }
 
     /// [`Store::ensure_daily_page`] with the ship rule of [`Store::create_page_with`].
-    fn ensure_daily_page_with(&mut self, date: NaiveDate, ship: Ship) -> Result<PageId> {
+    pub(crate) fn ensure_daily_page_with(&mut self, date: NaiveDate, ship: Ship) -> Result<PageId> {
         if ship == Ship::Now {
             self.sync_index()?;
         }
