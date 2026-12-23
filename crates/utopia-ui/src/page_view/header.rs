@@ -128,57 +128,6 @@ impl PageView {
         cx.notify();
     }
 
-    pub(crate) fn export_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Export".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let Some(dir) = paths.into_iter().next() else {
-                return;
-            };
-            let snapshot = match this
-                .update_in(cx, |this, _, cx| {
-                    this.app.update(cx, |app, _| app.store.export_snapshot())
-                })
-                .ok()
-            {
-                Some(Ok(snapshot)) => snapshot,
-                Some(Err(e)) => {
-                    let _ = this.update_in(cx, |this, _, cx| {
-                        this.app.update(cx, |app, cx| {
-                            app.last_error = Some(e.to_string());
-                            cx.notify();
-                        });
-                    });
-                    return;
-                }
-                None => return,
-            };
-            let exported = cx
-                .background_executor()
-                .spawn(async move { utopia_store::write_export(&snapshot, &dir).map(|n| (n, dir)) })
-                .await;
-            let _ = this.update_in(cx, |this, _, cx| {
-                this.app.update(cx, |app, cx| {
-                    let dir = exported.as_ref().ok().map(|(_, d)| d.clone());
-                    if let Some(n) = app.report(exported.map(|(n, _)| n)) {
-                        if let Some(dir) = dir {
-                            app.notice = Some(format!("Exported {n} pages to {}", dir.display()));
-                        }
-                    }
-                    app.changed(Vec::new(), false, cx);
-                });
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn button(
         &self,
         id: &'static str,
@@ -203,6 +152,12 @@ impl PageView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.page_menu = false;
                 this.export_graph(window, cx);
+            }));
+        let import = quiet_control("page-menu-import", "Import Markdown folder…", &th)
+            .debug_selector(|| "page-menu-import".into())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.page_menu = false;
+                this.import_folder(window, cx);
             }));
         let rename = (self.header.kind != PageKind::Daily).then(|| {
             quiet_control("page-menu-rename", "Rename", &th)
@@ -247,6 +202,7 @@ impl PageView {
         page_menu_surface("page-menu-popup", &th)
             .child(graph.w_full().justify_start())
             .child(export.w_full().justify_start())
+            .child(import.w_full().justify_start())
             .children(rename.map(|r| r.w_full().justify_start()))
             .children(rewrite.map(|r| r.w_full().justify_start()))
             .children(pin.map(|p| p.w_full().justify_start()))

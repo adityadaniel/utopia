@@ -2821,7 +2821,7 @@ fn setup_alias_page(cx: &mut TestAppContext) -> &mut VisualTestContext {
 }
 
 /// PG-2: under the title sits one toolbar — alias chips, "+ alias", then the "···" menu —
-/// and the menu's items run Open in graph, Export, Rename, Delete page last.
+/// and the menu's items run Open in graph, Export, Import, Rename, Delete page last.
 #[gpui::test]
 fn page_toolbar_sits_under_the_title(cx: &mut TestAppContext) {
     let cx = setup_alias_page(cx);
@@ -2863,11 +2863,13 @@ fn page_toolbar_sits_under_the_title(cx: &mut TestAppContext) {
     );
     let graph = bounds(cx, "page-menu-graph");
     let export = bounds(cx, "page-menu-export");
+    let import = bounds(cx, "page-menu-import");
     let rename = bounds(cx, "page-menu-rename");
     let delete = bounds(cx, "page-menu-delete");
     assert!(
         graph.origin.y < export.origin.y
-            && export.origin.y < rename.origin.y
+            && export.origin.y < import.origin.y
+            && import.origin.y < rename.origin.y
             && rename.origin.y < delete.origin.y,
         "menu order: {graph:?} {export:?} {rename:?} {delete:?}"
     );

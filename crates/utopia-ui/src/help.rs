@@ -215,7 +215,8 @@ pub const TOPICS: &[HelpTopic] = &[
         body: &[
             "The graph is a single file you can copy, back up or put in version control. \
              Export writes a folder of Markdown that opens as an Obsidian vault, plus JSON \
-             and OPML, so nothing is trapped here.",
+             and OPML, so nothing is trapped here. Import Markdown Folder, next to it in the \
+             page menu, reads such a folder or an Obsidian vault and adds it to this graph.",
             "Sync runs against a relay or a shared folder and merges edits from several \
              machines without a server deciding who wins; turn on end-to-end encryption and \
              the relay only ever sees ciphertext.",
