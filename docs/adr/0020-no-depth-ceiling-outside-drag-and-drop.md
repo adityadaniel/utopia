@@ -1,9 +1,11 @@
-# 0020. Only drag-and-drop refuses depth; the MCP outline keeps block kinds
+# 0020. Reversed refusals: depth, iOS Connect, and the MCP outline
 
-Status: Accepted (2026-12-23). Source: issue #146 (audit batch 4). PRD §6.1, FR-2.9,
-§13.8 (MC-8, MC-10). Code: `crates/utopia-core/src/outline/drop.rs`,
-`crates/utopia-store/src/extras.rs` (`drop_block_to_page`),
-`crates/utopia-ui/src/page_view/navigation.rs` (`drop_block`).
+Status: Accepted (2026-12-23), each decision open to the owner. Source: issue #146 (audit
+batch 4). PRD §6.1, FR-2.9, §13.8 (MC-8, MC-10), ios-prd IO-10. Code:
+`crates/utopia-core/src/outline/drop.rs`, `crates/utopia-core/src/markdown.rs`,
+`crates/utopia-store/src/extras.rs` (`drop_block_to_page`), `crates/utopia-store/src/append.rs`,
+`crates/utopia-api/src/lib.rs` (`MAX_OUTLINE_BLOCKS`), `crates/utopia-mcp/src/tools.rs`,
+`mobile/ios/UtopiaMobile/Draft.swift`, `mobile/ios/UtopiaMobile/Setup.swift`.
 
 ## Context
 
@@ -17,8 +19,11 @@ something different:
 - FR-2.9: drag-and-drop rejects an invalid drop ("own descendant, depth > 12") with a shake.
 
 So the limit was a rule for one gesture, and the code made it a rule for the model. The
-owner did not ask for that. This ADR records how the code now follows the PRD. Each
-decision below can be reversed by the owner.
+owner did not ask for that. The audit found three more refusals of the same kind: the
+iPhone's Connect wanted a token and a passphrase, `append_blocks` dropped the kinds that
+`read_page` writes, and `update_block` refused an empty text. Its block cap of 2,000 had no
+measurement behind it. This ADR records the lead's decisions for each. Each decision below
+can be reversed by the owner.
 
 ## Decision
 
@@ -69,12 +74,44 @@ decision below can be reversed by the owner.
 - The editor's paste (FR-2.10) still uses `parse_outline`, which reads every line as a
   block. Only `Op::AppendOutline` changed.
 
+### 4. `update_block` accepts an empty text
+
+- The MCP tool refused an empty `text`. The op and `PATCH /v1/blocks/{id}` accepted it. Now
+  the tool accepts it too, and the block becomes empty. A copied line that is only its
+  `{id:…}` marker also empties the block.
+- It is one undo step, and a stale `if_rev` still writes nothing (MC-10). The tool keeps
+  `destructiveHint: true`, so a client can ask the person first.
+
+### 5. `MAX_OUTLINE_BLOCKS` is 5,000, from a measurement
+
+The open app runs each `/v1/op` call on its UI thread (the inbox loop in
+`crates/utopia-app/src/main.rs` calls `call.run(&mut store)` inside `cx.update`). So the
+time of one `append_blocks` call is time the window does not answer.
+
+Measured on 2026-12-23 on this Mac (Apple silicon, release build), one outline of lines
+like `- line N with [[Ana]] and some words`, four levels deep:
+
+| Blocks | `handle` on a debounced store, as in the app (`tests/outline_cap.rs`) | `POST /v1/op` to `ut serve-api`, end to end |
+|---|---|---|
+| 2,000 | 32 ms | 58 ms |
+| 5,000 | 81 ms | not measured |
+| 10,000 | 185 ms | 341 ms |
+| 50,000 | 1,736 ms | refused: 413, the body is over the API's 2 MB limit |
+
+The cap is 5,000: one call then stays under the 100 ms budget the PRD uses for a panel
+(AC-3.1), so the window stalls for less than that. 10,000 is a visible stall of about
+0.2 s. Rerun the measurement with
+`cargo test --release -p utopia-api --test outline_cap -- --ignored --nocapture`. The
+re-render after the call is not in these numbers.
+
 ## Consequences
 
 - A page can hold blocks at any depth. The model, the store, sync and `doctor` never had a
   limit, so no data changes.
 - A drag onto a block at the twelfth level is still refused. Other paths do not refuse.
-  This is the PRD's split, and it is now in one place for each kind of drop.
-- The editor has no shake animation for a refused drop. The drop is ignored on the same
-  page; a drop onto another page shows the store's error in the notice line. This is not
-  new.
+  The editor has no shake animation for a refused drop: the drop is ignored on the same
+  page, and a drop onto another page shows the store's error. This is not new.
+- The phone can connect to an anonymous or a plaintext relay, as the Mac can.
+- An agent can copy a page with its kinds, and can empty a block. One call can now send
+  up to 5,000 blocks; before, the limit was 2,000. A larger outline is still refused and
+  writes nothing.

@@ -621,8 +621,9 @@ Known limits (pick these up deliberately, don't paper over them):
   line with no `- ` indented under a block continues its text, so a page round-trips; a
   bullet whose text starts with one of those prefixes comes back as that kind, and a text
   line that starts with `- ` comes back as a child block. An
-  outline of more than 2,000 blocks is refused and writes nothing; depth has no limit (PRD
-  §6.1, ADR 0020). `update_block` refuses an empty `text` (it never wipes a block), takes the
+  outline of more than 5,000 blocks (set from a measurement, ADR 0020) is refused and writes nothing; depth has no limit (PRD
+  §6.1, ADR 0020). `update_block` accepts an empty `text` and empties the block (one undo step, `if_rev`
+  still applies; ADR 0020), takes the
   outline's marker, trailing newline and — from a line that carried a marker — the `- ` and
   kind prefixes off the `text` it is sent (text the agent wrote itself is left as given),
   needs the block to be a to-do or become one to set `checked`, and `heading` keeps the level

@@ -201,7 +201,7 @@ const CATALOG: &[Tool] = &[
                       and ``` make a to-do, a done to-do, a quote, a heading, a numbered block \
                       and a code block, as read_page writes them. A line with no `- `, \
                       indented under a block, continues its text. The whole outline is one \
-                      commit and one undo step, and at most 2000 blocks in one call.",
+                      commit and one undo step, and at most 5000 blocks in one call.",
         kind: OpKind::Write,
         destructive: false,
         idempotent: false,
@@ -387,17 +387,10 @@ impl Args<'_> {
         }
     }
 
-    /// An optional text argument that keeps its whitespace, like [`Args::text`]. An empty
-    /// one is refused: emptying a block is not something these tools do, and a model that
-    /// meant to write a word should learn that it did not, not lose the block's text.
     fn optional_text(&self, key: &str) -> Result<Option<String>, ToolError> {
         match self.map.get(key) {
             None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.clone())),
-            Some(Value::String(_)) => Err(ToolError::Failed(format!(
-                "The `{key}` argument is empty: send the block's new text, or leave `{key}` \
-                 out to keep the text it has."
-            ))),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
             Some(other) => Err(ToolError::Failed(format!(
                 "The `{key}` argument must be a string, not {other}."
             ))),
@@ -567,8 +560,9 @@ fn schema_update_block() -> Value {
                                 ((block-id)), key:: value). A line copied from read_page or \
                                 read_block may be sent as it was shown: its {id:…} marker \
                                 and the outline's - and kind prefixes are taken off, \
-                                and `kind` and `checked` set the kind. Leave it out to keep \
-                                the text the block has.",
+                                and `kind` and `checked` set the kind. An empty text \
+                                empties the block. Leave it out to keep the text the block \
+                                has.",
             },
             "kind": {
                 "type": "string",
@@ -727,18 +721,7 @@ fn run_append_blocks(backend: &dyn Backend, args: &Args<'_>) -> Result<String, T
 
 fn run_update_block(backend: &dyn Backend, args: &Args<'_>) -> Result<String, ToolError> {
     let id = args.string("id")?;
-    let text = match args.optional_text("text")?.map(block_text) {
-        // A line that was nothing but its marker leaves no text: wiping the block is not
-        // what an agent's turn is for, so it is refused like an empty `text` is.
-        Some(t) if t.trim().is_empty() => {
-            return Err(ToolError::Failed(
-                "The `text` argument is empty once the outline's {id:…} marker is taken off: \
-                 send the block's new text, or leave `text` out to keep the text it has."
-                    .to_string(),
-            ))
-        }
-        other => other,
-    };
+    let text = args.optional_text("text")?.map(block_text);
     let kind = args.optional_string("kind")?;
     let checked = args.optional_boolean("checked")?;
     let if_rev = args.optional_string("if_rev")?;
@@ -815,8 +798,6 @@ fn block_text(text: String) -> String {
 fn strip_outline_prefix(line: &str) -> &str {
     let rest = line.trim_start_matches([' ', '\t']);
     let Some(rest) = rest.strip_prefix("- ") else {
-        // A copied empty block is the line `- {id:…}`, and taking the marker off leaves the
-        // bare dash: an empty text, which the call refuses rather than writing "-".
         return if rest == "-" { "" } else { line };
     };
     utopia_core::markdown::split_kind_prefix(rest).2

@@ -435,3 +435,26 @@ fn mc_9_a_kind_only_call_is_one_step_and_leaves_the_text_alone() {
         "one undo takes the tick off and nothing else"
     );
 }
+
+#[test]
+fn mc_10_an_empty_text_empties_the_block_in_one_undo_step() {
+    let mut s = store();
+    let id = block(&mut s, "words to remove");
+    let steps = s.undo_depth();
+    update(&mut s, json!({"op": "update_block", "id": id, "text": ""}))
+        .expect("an empty text is a valid edit");
+    assert_eq!(fields(&mut s, &id).0, "");
+    assert_eq!(s.undo_depth(), steps + 1);
+    s.undo().unwrap();
+    assert_eq!(fields(&mut s, &id).0, "words to remove");
+
+    let stale = block_rev("something else");
+    let err = update(
+        &mut s,
+        json!({"op": "update_block", "id": id, "text": "", "if_rev": stale}),
+    )
+    .expect_err("a stale if_rev writes nothing");
+    assert_eq!(err.status, 409, "{}", err.message);
+    assert_eq!(fields(&mut s, &id).0, "words to remove");
+    assert!(s.doctor().unwrap().is_ok());
+}

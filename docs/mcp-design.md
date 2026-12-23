@@ -330,7 +330,7 @@ The legacy rules:
 - **`append_blocks`** accepts a Markdown outline. It uses `markdown::parse_block_outline`
   (`crates/utopia-core/src/markdown.rs`), which keeps the kinds `read_page` writes, and commits one transaction and one undo step.
   With `create`, it makes the page if the title does not resolve; a title that names a date
-  is that day's page (FR-1.2). One call adds at most 2,000 blocks; a larger outline is
+  is that day's page (FR-1.2). One call adds at most 5,000 blocks (a measurement, ADR 0020); a larger outline is
   refused with `isError` and nothing is written, not even the page. Depth has no limit
   (PRD §6.1; FR-2.9's limit is for the editor's drag only, ADR 0020).
 - **`update_block`** changes one block: its `text`, its `kind` (bullet, numbered, to-do,
@@ -345,8 +345,8 @@ The legacy rules:
   newline that ended the line, and — when the line carried a marker — the outline's `- ` and
   kind prefixes (`[ ] `, `[x] `, `> `, `#`…`### `) come off `text` first, so the block gets
   the text, not the outline's punctuation. Text the agent wrote itself is left exactly as
-  given, a leading `- ` included. A `text` that is nothing but a copied line is refused
-  rather than emptying the block.
+  given, a leading `- ` included. An empty `text`, or one that is nothing but a copied
+  line, empties the block (ADR 0020): one undo step, and a stale `if_rev` writes nothing.
 - **`move_block`** uses `outline::move_to` and `Store::move_block_to_page`. `page` names the
   target page the way `read_page` names one; absent leaves the block where it is. `parent` is
   the block it becomes a child of, `after` the sibling it comes to sit behind. Without
@@ -661,10 +661,10 @@ app on a scratch graph while the real graph is open. A cap on the app breaks tha
 - **`update_block` writes the block and then the pages its new `[[links]]` make**, in that
   order and as two commits, which is how the editor commits a block. The call is one undo
   step, and a page that cannot be made answers an error rather than losing the text.
-- **`update_block` cannot empty a block through MCP.** The tool refuses an empty `text`,
-  because wiping the only copy of a block's words is never an agent turn's intent; the op
-  and `PATCH /v1/blocks/{id}` still accept one, so nothing that works today changes. A
-  `[[link]]` in the new text makes its page, so an update is not "text only".
+- **`update_block` can empty a block** (ADR 0020). The tool, the op and
+  `PATCH /v1/blocks/{id}` all accept an empty `text`. It is one undo step, and `if_rev`
+  still guards it (MC-10). The tool carries `destructiveHint: true`, so a client can ask
+  first. A `[[link]]` in the new text makes its page, so an update is not "text only".
 - **An `if_rev` covers the text, not the block.** `rev` is a hash of the block's text
   (`block_rev`), so a block whose kind or `checked` state changed under the agent still
   agrees with the rev it read: a call carrying a stale `text` from that read can overwrite

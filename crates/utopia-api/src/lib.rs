@@ -137,9 +137,8 @@ pub enum Op {
     /// alone.
     UpdateBlock {
         id: String,
-        /// The block's new text. Absent leaves the text alone; the empty string still
-        /// empties the block, as it does through the REST route (the MCP tool refuses an
-        /// empty one, because wiping a block is never what an agent's turn is for).
+        /// The block's new text. Absent leaves the text alone; the empty string empties the
+        /// block (ADR 0020).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
         /// The new kind: `bullet`, `numbered`, `todo`, `quote`, `code`, `heading`, or
@@ -217,10 +216,10 @@ fn default_limit() -> usize {
 pub const ID_MARKER_PREFIX: &str = "{id:";
 pub const ID_MARKER_SUFFIX: &str = "}";
 
-/// The most blocks one `Op::AppendOutline` call may add (PRD §13.8 MC-8). A page of notes is
-/// a few hundred lines and the AC-2.5 paste budget is measured on 500; this is four of
-/// those, one commit's worth of work. Above it the call fails and writes nothing.
-pub const MAX_OUTLINE_BLOCKS: usize = 2000;
+/// The most blocks one `Op::AppendOutline` call may add (PRD §13.8 MC-8). Set from a
+/// measurement (ADR 0020, `tests/outline_cap.rs`): the open app runs the call on its UI
+/// thread, and 5,000 blocks take about 80 ms there, 10,000 about 190 ms.
+pub const MAX_OUTLINE_BLOCKS: usize = 5_000;
 
 /// `markdown` with the id marker of [`ID_MARKER_PREFIX`] taken off the end of each line, so
 /// the outline format round-trips: `read_page` → `append_blocks` lands the text the agent
