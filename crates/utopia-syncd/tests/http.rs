@@ -172,3 +172,124 @@ fn lan_relay_serves_and_is_discoverable() {
         None => eprintln!("mDNS discovery unavailable in this environment"),
     }
 }
+
+#[test]
+fn p0_5a_the_relay_database_holds_no_token() {
+    let token = "token-8d0c4a7e-never-stored";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("relay.db");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let db = std::sync::Arc::new(Db::open(&path).unwrap());
+    let app = router(
+        db.clone(),
+        Config {
+            tokens: vec![token.into()],
+            ..Config::default()
+        },
+    );
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut a = Store::open_in_memory().unwrap();
+    let transport = HttpTransport::new(&base, "graph-1", Some(token.into())).unwrap();
+    let mut ca = SyncClient::new(transport, &a).unwrap();
+    let page = a.create_page("Owned").unwrap();
+    write(&mut a, &page, "a line");
+    let blob = a.add_blob("a.txt", b"bytes").unwrap();
+    write(&mut a, &page, &format!("[a.txt](blob:{})", blob.hash));
+    ca.sync_once(&mut a).unwrap();
+    assert_eq!(SyncClient::<HttpTransport>::queued(&mut a).unwrap(), 0);
+    drop(rt);
+    drop(db);
+    let holding: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            std::fs::read(e.path())
+                .unwrap()
+                .windows(token.len())
+                .any(|w| w == token.as_bytes())
+        })
+        .map(|e| e.file_name())
+        .collect();
+    assert!(holding.is_empty(), "the token is stored in {holding:?}");
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn p0_5d_event_state_goes_with_its_last_listener() {
+    use utopia_sync::{PushRequest, SyncError, Transport, UpdateIn};
+    let token = "events-token";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let events = utopia_syncd::Events::default();
+    let app = utopia_syncd::router_with_events(
+        std::sync::Arc::new(Db::open_in_memory().unwrap()),
+        Config {
+            tokens: vec![token.into()],
+            ..Config::default()
+        },
+        events.clone(),
+    );
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let push = |graph: &str, n: i64| {
+        HttpTransport::new(&base, graph, Some(token.into()))
+            .unwrap()
+            .push(
+                &utopia_core::PageId::fresh(),
+                PushRequest {
+                    updates: vec![UpdateIn {
+                        id: format!("dev:{n}"),
+                        client_seq: n,
+                        frontier: String::new(),
+                        payload: vec![1; 8],
+                    }],
+                },
+            )
+            .unwrap();
+    };
+    push("nobody-listens", 1);
+    assert_eq!(
+        events.graphs(),
+        0,
+        "a push with no listener makes no channel"
+    );
+    let refused = utopia_sync::realtime::listen(&base, "refused", Some("wrong"), |_| false);
+    assert!(matches!(refused, Err(SyncError::Unauthorized)));
+    assert_eq!(events.graphs(), 0, "a refused listener makes no channel");
+
+    let graphs: Vec<String> = (0..5).map(|i| format!("listened-{i}")).collect();
+    let listeners: Vec<_> = graphs
+        .iter()
+        .map(|graph| {
+            let (base, graph) = (base.clone(), graph.clone());
+            std::thread::spawn(move || {
+                utopia_sync::realtime::listen(&base, &graph, Some(token), |_| false)
+            })
+        })
+        .collect();
+    wait_for("five listeners", || {
+        events.graphs() == 5 && events.tasks() == 5
+    });
+    for (n, graph) in graphs.iter().enumerate() {
+        push(graph, n as i64 + 2);
+    }
+    for l in listeners {
+        l.join().unwrap().unwrap();
+    }
+    wait_for("every channel and task to end", || {
+        events.graphs() == 0 && events.tasks() == 0
+    });
+}

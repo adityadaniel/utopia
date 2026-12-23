@@ -82,9 +82,25 @@ fn read_json<T: DeserializeOwned>(resp: ureq::Response) -> Result<T> {
         .read_to_end(&mut buf)
         .map_err(|e| SyncError::Transport(e.to_string()))?;
     if zstd {
-        buf = zstd::decode_all(&buf[..]).map_err(|e| SyncError::Transport(e.to_string()))?;
+        buf = inflate(&buf, MAX_BODY)?;
     }
     serde_json::from_slice(&buf).map_err(|e| SyncError::Transport(format!("bad response: {e}")))
+}
+
+fn inflate(body: &[u8], limit: u64) -> Result<Vec<u8>> {
+    let decoder = zstd::stream::read::Decoder::with_buffer(body)
+        .map_err(|e| SyncError::Transport(e.to_string()))?;
+    let mut out = Vec::new();
+    decoder
+        .take(limit + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| SyncError::Transport(e.to_string()))?;
+    if out.len() as u64 > limit {
+        return Err(SyncError::Transport(format!(
+            "response body inflates past {limit} bytes"
+        )));
+    }
+    Ok(out)
 }
 
 impl HttpTransport {
@@ -243,6 +259,50 @@ mod tests {
         );
         let other_graph = HttpTransport::new("http://relay.example", "h", None).unwrap();
         assert_ne!(a.cursor_space(), other_graph.cursor_space());
+    }
+
+    #[test]
+    fn p0_2_a_zstd_response_stops_at_the_limit() {
+        let body = vec![b' '; 4097];
+        let frame = zstd::encode_all(&body[..], 3).unwrap();
+        assert_eq!(inflate(&frame, 4097).unwrap(), body);
+        assert!(matches!(
+            inflate(&frame, 4096),
+            Err(SyncError::Transport(m)) if m.contains("inflates past 4096 bytes")
+        ));
+    }
+
+    #[test]
+    fn p0_2_a_zstd_bomb_response_is_a_transport_error() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut bomb = zstd::stream::write::Encoder::new(Vec::new(), 19).unwrap();
+        let zeros = vec![0u8; 1 << 20];
+        for _ in 0..=(MAX_BODY >> 20) {
+            bomb.write_all(&zeros).unwrap();
+        }
+        let bomb = bomb.finish().unwrap();
+        assert!(bomb.len() < (1 << 20), "{} bytes on the wire", bomb.len());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = std::io::Read::read(&mut socket, &mut request).unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                 Content-Encoding: zstd\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bomb.len()
+            );
+            socket.write_all(head.as_bytes()).unwrap();
+            socket.write_all(&bomb).unwrap();
+        });
+        let mut t = HttpTransport::new(&format!("http://{addr}"), "g", None).unwrap();
+        let err = t.manifest(None).unwrap_err();
+        assert!(
+            matches!(&err, SyncError::Transport(m) if m.contains("inflates past")),
+            "{err}"
+        );
+        server.join().unwrap();
     }
 
     #[test]
