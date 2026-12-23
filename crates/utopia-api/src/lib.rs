@@ -738,7 +738,7 @@ fn handle_op(store: &mut Store, op: Op) -> Result<Outcome, ApiError> {
             // Design §4: the outline format's id markers come off first, so an outline an
             // agent read can be sent straight back.
             let markdown = strip_id_markers(&markdown);
-            let items = utopia_core::markdown::parse_outline(&markdown);
+            let items = utopia_core::markdown::parse_block_outline(&markdown);
             // MC-8: the limits are checked before anything is written, so a refused call
             // does not even leave a page behind.
             if items.is_empty() {
@@ -772,7 +772,7 @@ fn handle_op(store: &mut Store, op: Op) -> Result<Outcome, ApiError> {
                     return Err(ApiError::new(404, format!("no block {p} on {title:?}")));
                 }
             }
-            let appended = store.append_outline(&page, parent.as_ref(), &items)?;
+            let appended = store.append_outline_items(&page, parent.as_ref(), &items)?;
             let fmt = store.date_format().clone();
             let page_title = utopia_store::display_title(store.page_state(&page)?, &fmt);
             store.flush()?;
@@ -1755,7 +1755,8 @@ mod tests {
                 .into_iter()
                 .map(|(t, _)| t)
                 .collect::<Vec<_>>(),
-            vec!["one", "two", "continued"]
+            vec!["one", "two\ncontinued"],
+            "a line under a block with no `- ` is the rest of its text"
         );
         assert_eq!(
             strip_id_markers("- keep {id:x} mid\n- {id:}\n- {id:a b}\n- { id:01A }\n"),

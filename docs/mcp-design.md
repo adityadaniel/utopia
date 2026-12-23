@@ -327,8 +327,8 @@ The legacy rules:
   outline. The HTTP route stays as it is.
 - A large page is cut at the size budget (§4.2). The result tells the agent how to read a
   subtree with `read_block`.
-- **`append_blocks`** accepts a Markdown outline. It uses `markdown::parse_outline`
-  (`crates/utopia-core/src/markdown.rs:12`) and commits one transaction and one undo step.
+- **`append_blocks`** accepts a Markdown outline. It uses `markdown::parse_block_outline`
+  (`crates/utopia-core/src/markdown.rs`), which keeps the kinds `read_page` writes, and commits one transaction and one undo step.
   With `create`, it makes the page if the title does not resolve; a title that names a date
   is that day's page (FR-1.2). One call adds at most 2,000 blocks; a larger outline is
   refused with `isError` and nothing is written, not even the page. Depth has no limit
@@ -645,15 +645,17 @@ app on a scratch graph while the real graph is open. A cap on the app breaks tha
   keeps the text it moves, and a delete is a tombstone that one undo reverses, so neither
   overwrites the owner's words. A block whose text changed between the agent's read and its
   call is still moved or deleted.
-- **`append_blocks` writes a line's kind prefixes as text.** The outline is read with
-  `markdown::parse_outline`, which takes off the list markers but not the `[ ] `, `[x] `,
-  `## ` and `> ` prefixes that `read_page` writes for a to-do, a heading and a quote: those
-  stay in the block's text, and `kind` and `checked` are the way to set a kind there.
-  `update_block` does strip them, but only from a line that carried the `{id:…}` marker —
-  a line the outline format wrote — because a text without a marker is the agent's own and
-  a block may legitimately start with `- ` or `>`. A copied multi-line block carries its
-  marker on the last line, so its first line's prefix stays: sending the text alone is what
-  both schemas say to do.
+- **`append_blocks` keeps the kinds `read_page` writes** (ADR 0020). The outline is read
+  with `markdown::parse_block_outline`. After the `- `, the prefixes `[ ] `, `[x] `, `> `,
+  `# `, `## `, `### `, `1. ` and `` ``` `` set a to-do (open or done), a quote, a heading,
+  a numbered block and a code block. A line under a block with no list marker, indented
+  two more spaces, is the next line of that block's text, so a code block and any other
+  multi-line block round-trip. `read_page` → `append_blocks` → `read_page` gives the same
+  text, kinds and done states. The cost: a bullet whose text starts with one of those
+  prefixes comes back as that kind, and a line in a block's text that starts with `- `
+  comes back as a child block. `update_block` strips the same prefixes (one parser,
+  `markdown::split_kind_prefix`), but only from a line that carried the `{id:…}` marker,
+  because a text without a marker is the agent's own.
 - **A refused `append_blocks` writes nothing.** It does not even create the page `create`
   would have made, and it records no undo step.
 - **`update_block` writes the block and then the pages its new `[[links]]` make**, in that

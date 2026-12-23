@@ -54,6 +54,21 @@ decision below can be reversed by the owner.
   against an encrypted relay is refused and pushes nothing
   (`crates/utopia-ffi/tests/verified_sync.rs`).
 
+### 3. `append_blocks` keeps the block kinds that `read_page` writes
+
+- `read_page` writes a kind as a prefix after the `- `. `append_blocks` used to keep the
+  prefix as text and make a bullet. Now one parser in `utopia_core::markdown`
+  (`split_kind_prefix`, `kind_prefix`, `parse_block_outline`) reads and writes them:
+  `[ ] `, `[x] `, `> `, `# `, `## `, `### `, `1. ` (numbered) and `` ``` `` (code).
+  `update_block` uses the same parser to strip a copied line.
+- A line with no list marker, indented under a block, is the next line of that block's
+  text. This makes a code block and any multi-line block round-trip.
+- The whole outline is still one transaction and one undo step.
+- The cost: a bullet whose text starts with one of the prefixes comes back as that kind. A
+  text line that starts with `- ` comes back as a child block. There is no escape.
+- The editor's paste (FR-2.10) still uses `parse_outline`, which reads every line as a
+  block. Only `Op::AppendOutline` changed.
+
 ## Consequences
 
 - A page can hold blocks at any depth. The model, the store, sync and `doctor` never had a
