@@ -14,7 +14,29 @@ pub(super) const GROUP_PREVIEW: usize = 3;
 const REF_FILTER_WIDTH: f32 = 240.;
 const REF_FILTER_MIN_WIDTH: f32 = 80.;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefContext {
+    pub page: Option<PageId>,
+    pub query: String,
+    pub controls_open: bool,
+    pub expanded: Vec<BlockId>,
+    pub scroll: (usize, f32),
+}
+
 impl PageView {
+    pub fn reference_context(&self) -> RefContext {
+        let mut expanded: Vec<BlockId> = self.expanded_children.iter().cloned().collect();
+        expanded.sort();
+        let top = self.list.logical_scroll_top();
+        RefContext {
+            page: self.page(),
+            query: format!("{:?}", self.query),
+            controls_open: self.controls_open,
+            expanded,
+            scroll: (top.item_ix, f32::from(top.offset_in_item)),
+        }
+    }
+
     #[cfg(debug_assertions)]
     pub fn ref_children_queries(&self) -> usize {
         self.ref_children_queries.get()
@@ -23,6 +45,34 @@ impl PageView {
     #[cfg(debug_assertions)]
     pub fn ref_children_frame_queries(&self) -> usize {
         self.ref_children_frame_queries.get()
+    }
+
+    pub(super) fn show_reference_checked(&mut self, block: &BlockId, checked: bool) {
+        let journal = self.mode.journal_mut().into_iter();
+        let cached = journal.flat_map(|j| j.refs.values_mut());
+        let hits = std::iter::once(&mut self.refs)
+            .chain(cached)
+            .flat_map(|r| r.groups.iter_mut())
+            .flat_map(|g| g.hits.iter_mut())
+            .filter(|h| &h.block == block);
+        hits.for_each(|h| h.checked = checked);
+        let children = self
+            .ref_children_cache
+            .values_mut()
+            .flat_map(|c| c.shown.iter_mut());
+        let shown = self.items.iter_mut().flat_map(|item| match item {
+            Item::Hit { hit, children, .. } => {
+                if &hit.block == block {
+                    hit.checked = checked;
+                }
+                children.iter_mut()
+            }
+            _ => Default::default(),
+        });
+        children
+            .chain(shown)
+            .filter(|c| &c.block == block)
+            .for_each(|c| c.checked = checked);
     }
 
     pub(super) fn refresh_unlinked(&mut self, cx: &mut Context<Self>) {

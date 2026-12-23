@@ -10,6 +10,7 @@ mod properties;
 mod rebuild;
 mod reference_items;
 mod references;
+pub use references::RefContext;
 mod row;
 
 use chrono::NaiveDate;
@@ -244,6 +245,21 @@ impl crate::reference::RefRowHost for PageView {
             self.rebuild(cx);
             cx.notify();
         }
+    }
+
+    fn tick_reference(
+        &mut self,
+        page: PageId,
+        block: BlockId,
+        checked: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_reference_checked(&block, checked);
+        self.app.update(cx, |app, cx| {
+            app.set_block_kind(&page, &block, BlockKind::Todo, checked, cx)
+        });
+        cx.notify();
     }
 }
 

@@ -95,6 +95,15 @@ pub trait RefRowHost: Sized {
         _cx: &mut Context<Self>,
     ) {
     }
+
+    fn tick_reference(
+        &mut self,
+        page: PageId,
+        block: BlockId,
+        checked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
 }
 
 /// One block body, shaped and bound to its layout so a click can tell a chip from prose.
@@ -104,12 +113,32 @@ struct Body {
     rendered: rich::Rendered,
 }
 
-fn to_do_box(kind: BlockKind, checked: bool, id: String, th: &Theme) -> Option<AnyElement> {
+struct Tick<H> {
+    host: Entity<H>,
+    page: PageId,
+    block: BlockId,
+}
+
+fn to_do_box<H: RefRowHost + 'static>(
+    kind: BlockKind,
+    checked: bool,
+    id: String,
+    th: &Theme,
+    tick: Tick<H>,
+) -> Option<AnyElement> {
     (kind == BlockKind::Todo).then(|| {
         let selector = id.clone();
         todo_box(ElementId::Name(id.into()), checked, REFERENCE.line, th)
             .debug_selector(move || selector.clone())
             .mr(px(TODO_GAP))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                let Tick { host, page, block } = &tick;
+                host.update(cx, |this, cx| {
+                    this.tick_reference(page.clone(), block.clone(), !checked, window, cx)
+                });
+            })
             .into_any_element()
     })
 }
@@ -312,6 +341,11 @@ pub fn reference_row<H: RefRowHost + 'static>(
                     child.checked,
                     format!("{prefix}-child-todo-{ix}-{i}"),
                     &th,
+                    Tick {
+                        host: host.clone(),
+                        page: page.clone(),
+                        block: child.block.clone(),
+                    },
                 ))
                 .child(
                     text_look(
@@ -384,6 +418,11 @@ pub fn reference_row<H: RefRowHost + 'static>(
                     hit.checked,
                     format!("{prefix}-todo-{ix}"),
                     &th,
+                    Tick {
+                        host: host.clone(),
+                        page: page.clone(),
+                        block: block.clone(),
+                    },
                 ))
                 // A flex item's minimum width is its unwrapped text unless `min_w_0`, so
                 // the body would run wide instead of wrapping at the panel's edge.
