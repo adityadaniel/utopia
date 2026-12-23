@@ -275,3 +275,25 @@ fn ac_le_11_the_sidebar_text_click_still_opens_the_page(cx: &mut TestAppContext)
         "the sidebar never draws the edit ring"
     );
 }
+
+#[gpui::test]
+fn le_11_the_bench_entry_edits_a_shown_reference_in_place(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let ana = Some(env.seeded.ana.clone());
+    let (notes, ask) = (env.seeded.notes.clone(), env.seeded.ask.clone());
+    let started = env.ws.update_in(env.cx, |w, window, cx| {
+        w.main_view()
+            .update(cx, |v, cx| v.edit_shown_reference(&ask, None, window, cx))
+    });
+    assert!(started, "the edit starts on a reference the panel shows");
+    assert_eq!(env.editing().map(|(p, b, _)| (p, b)), Some((notes, ask)));
+    assert_eq!(env.main_page(), ana, "the page did not change");
+    let missing = BlockId::new();
+    let started = env.ws.update_in(env.cx, |w, window, cx| {
+        w.main_view().update(cx, |v, cx| {
+            v.edit_shown_reference(&missing, None, window, cx)
+        })
+    });
+    assert!(!started, "a block the panel does not show starts no edit");
+}

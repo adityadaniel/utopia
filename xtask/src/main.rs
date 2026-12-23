@@ -2,6 +2,7 @@ mod comments;
 mod demo;
 mod icon;
 mod seed_phone;
+mod ui_probe;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -227,40 +228,6 @@ fn sync_round_trip(r: &mut Report) -> Result<()> {
 
 async fn axum_serve(listener: tokio::net::TcpListener, app: utopia_syncd::Router) {
     let _ = utopia_syncd::serve(listener, app).await;
-}
-
-fn probe(graph: &Path, config: &Path) -> Result<(f64, f64, f64)> {
-    let exe = std::env::current_exe()?.with_file_name("utopia");
-    if !exe.exists() {
-        bail!("build the app first: cargo build --release -p utopia-app");
-    }
-    let out = std::process::Command::new(&exe)
-        .env("UTOPIA_PROBE", "1")
-        .env("UTOPIA_GRAPH", graph)
-        .env("UTOPIA_CONFIG_DIR", config)
-        .output()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text
-        .lines()
-        .find(|l| l.starts_with("probe "))
-        .with_context(|| {
-            format!(
-                "probe printed nothing: {}",
-                String::from_utf8_lossy(&out.stderr)
-            )
-        })?;
-    let get = |k: &str| -> Result<f64> {
-        line.split_whitespace()
-            .find_map(|kv| kv.strip_prefix(&format!("{k}=")))
-            .context("probe field")?
-            .parse::<f64>()
-            .map_err(Into::into)
-    };
-    Ok((
-        get("first_frame_ms")?,
-        get("key_to_frame_p50_ms")?,
-        get("key_to_frame_p95_ms")?,
-    ))
 }
 
 fn bench(ui: bool) -> Result<()> {
@@ -548,11 +515,11 @@ fn bench(ui: bool) -> Result<()> {
 
     if ui {
         let config = dir.path().join("probe-config");
-        let (first_launch, _, _) = probe(&path, &config)?;
+        let (first_launch, _, _) = ui_probe::startup(&path, &config)?;
         println!(
             "first launch after a build (binary page-in, shader compile): {first_launch:.0} ms"
         );
-        let (first_frame, p50, p95) = probe(&path, &config)?;
+        let (first_frame, p50, p95) = ui_probe::startup(&path, &config)?;
         r.ms(
             "Start → window drawn, caret in today (§15.1 cold ≤ 400)",
             400.0,
@@ -568,6 +535,7 @@ fn bench(ui: bool) -> Result<()> {
             16.0,
             Duration::from_secs_f64(p95 / 1000.0),
         );
+        ui_probe::edited_reference(&mut r, &path, &config, "Mindfulness")?;
     }
 
     if !r.print() {

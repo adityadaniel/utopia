@@ -121,6 +121,29 @@ impl PageView {
             .collect()
     }
 
+    pub fn edit_shown_reference(
+        &mut self,
+        hit: &BlockId,
+        caret: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let spot = self.items.iter().enumerate().find_map(|(ix, i)| match i {
+            Item::Hit { hit: h, .. } if &h.block == hit => Some(RefSpot {
+                ix,
+                page: h.page.clone(),
+                hit: hit.clone(),
+                block: hit.clone(),
+            }),
+            _ => None,
+        });
+        let Some(spot) = spot else {
+            return false;
+        };
+        self.edit_reference_at(spot, caret, window, cx);
+        self.ref_edit.as_ref().is_some_and(|r| &r.hit == hit)
+    }
+
     pub(super) fn edit_reference_at(
         &mut self,
         spot: RefSpot,
