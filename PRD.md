@@ -636,8 +636,10 @@ read-only: their one action is Link (FR-3.11).
 
 Status: specified 2026-12-22. Built: LE-2 (ticking, #134) in the main column and in the
 right sidebar; LE-1, LE-3, LE-4, LE-9 and LE-10 (editing in place, #135) and LE-5 to LE-8
-(Enter, arrows and structure keys, #136) in a page view and in the Daily Notes feed. Not
-built yet: the LE-11 bench case (#137).
+(Enter, arrows and structure keys, #136) in a page view and in the Daily Notes feed, and
+LE-11 (#137): `xtask bench --ui` measures AC-LE-12 (`UTOPIA_PROBE=refs:<title>`), and while
+a reference is edited a flush of its own text does not re-query the panel; the panel catches
+up when the edit ends or when another change arrives.
 
 | Id | Requirement |
 |---|---|

@@ -151,9 +151,13 @@ impl PageView {
         let open_embeds = self.open_embeds.clone();
         let refs_version = self.app.read(cx).refs_version;
         let mut refs_cache = match self.mode.journal_mut() {
-            Some(j) if j.refs_version == refs_version => std::mem::take(&mut j.refs),
-            _ => HashMap::new(),
-        };
+            Some(j) if j.refs_version == refs_version => Some(std::mem::take(&mut j.refs)),
+            _ => None,
+        }
+        .unwrap_or_else(|| {
+            self.refs_read_from_index(cx);
+            HashMap::new()
+        });
         let (header, days, today_date, shown_through, oldest) = self.app.update(cx, |app, _| {
             let collapsed = app.store.collapsed_set().clone();
             let fmt = app.store.date_format().clone();

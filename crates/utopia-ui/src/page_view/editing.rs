@@ -56,6 +56,7 @@ impl PageView {
         if matches!(event, EditorEvent::Blurred) {
             self.finish_property_edit(cx);
             self.drop_stale_reference_edit(cx);
+            self.catch_up_after_reference_edit(cx);
             let host = cx.entity_id();
             let editing_here = editor.read(cx).target().is_some_and(|t| t.host == host);
             if self.focused_rows > 0 || editing_here {
