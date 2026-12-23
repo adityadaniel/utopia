@@ -50,8 +50,9 @@ check: fmt-check build test clippy ## Everything that must pass before a change 
 build: ## cargo build --workspace
 	$(CARGO) build --workspace
 
-test: ## cargo test --workspace
+test: ## cargo test --workspace, then 20 seeds of the sync convergence sweep
 	$(CARGO) test --workspace
+	UTOPIA_SYNC_FUZZ_SEEDS=20 $(CARGO) test -p utopia-sync --test convergence -- --ignored
 
 clippy: ## Clippy with warnings as errors
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
@@ -73,7 +74,8 @@ relay-check: ## Cloudflare relay: tsc, vitest, then the contract and differentia
 	$(CARGO) test -p utopia-syncd
 	relay-cloudflare/scripts/test-against-rust-client.sh
 
-# 2,000 seeds of crates/utopia-sync/tests/convergence.rs (make check runs 20). SEEDS=n changes
+# 2,000 seeds of crates/utopia-sync/tests/convergence.rs (make check runs 20, a plain
+# cargo test 3 fixed regression seeds). SEEDS=n changes
 # the count; a failure names its seed, rerun one with UTOPIA_SYNC_FUZZ_SEED=<seed>.
 sync-fuzz: ## Multi-device sync convergence, the long run (about 2 minutes)
 	UTOPIA_SYNC_FUZZ_SEEDS=$(or $(SEEDS),2000) $(CARGO) test --release -p utopia-sync --test convergence -- --ignored

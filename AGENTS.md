@@ -102,8 +102,9 @@ restarts, compaction, edit bursts past the relay's snapshot threshold, and outbo
 sent without a push). It asserts that no page differs between devices without some device's
 `utopia sync inspect` naming it, that a device holding changes it cannot apply says so in its
 own status, and that every line converges once the devices `inspect` names have repaired.
-`make check` runs 20 of those seeds. A failure prints its seed and steps; rerun one with
-`UTOPIA_SYNC_FUZZ_SEED=<seed>`. Block ids and Loro peers are random, so a seed can fail on one
+A plain `cargo test --workspace` runs 3 fixed regression seeds (1, 2 and 17; seed 17 takes a
+relay snapshot); `make check` and CI also run 20 seeds of the ignored sweep. A failure prints
+its seed and steps; rerun one with `UTOPIA_SYNC_FUZZ_SEED=<seed>`. Block ids and Loro peers are random, so a seed can fail on one
 run only: rerun it a few times before calling it fixed.
 
 A change to either sync relay (`crates/utopia-syncd`, `relay-cloudflare/`), the wire format or the

@@ -15,10 +15,10 @@
 //! 3. every line any device wrote is on every device with its last text, every page reads
 //!    the same everywhere, nothing waits, and `doctor` is clean.
 //!
-//! `make check` runs [`FAST_SEEDS`] seeds. The long run is ignored by default:
-//! `cargo test -p utopia-sync --test convergence -- --ignored`, or set
-//! `UTOPIA_SYNC_FUZZ_SEEDS=<n>` for either. A failure names its seed; rerun one with
-//! `UTOPIA_SYNC_FUZZ_SEED=<seed>`.
+//! A plain `cargo test` runs the [`REGRESSION_SEEDS`]. The sweep is ignored by default:
+//! `make check` runs it with 20 seeds and `make sync-fuzz` with 2,000
+//! (`UTOPIA_SYNC_FUZZ_SEEDS=<n> cargo test -p utopia-sync --test convergence -- --ignored`).
+//! A failure names its seed; rerun one with `UTOPIA_SYNC_FUZZ_SEED=<seed>`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -31,7 +31,8 @@ use utopia_sync::inspect::{inspect, Finding};
 use utopia_sync::relay::{Relay, RelayTransport};
 use utopia_sync::{SyncClient, SyncEngine};
 
-const FAST_SEEDS: u64 = 20;
+const REGRESSION_SEEDS: [u64; 3] = [1, 2, 17];
+const SNAPSHOT_SWEEP: usize = 20;
 const SLOW_SEEDS: u64 = 2000;
 const DEVICES: usize = 3;
 const STEPS: usize = 60;
@@ -392,38 +393,46 @@ fn divergent(devices: &mut [Device], expected: &Expected) -> BTreeSet<PageId> {
     out
 }
 
-fn seeds(default: u64) -> Vec<u64> {
+fn seeds(default: impl FnOnce() -> Vec<u64>) -> Vec<u64> {
     if let Some(one) = std::env::var("UTOPIA_SYNC_FUZZ_SEED")
         .ok()
         .and_then(|s| s.parse().ok())
     {
         return vec![one];
     }
-    let n = std::env::var("UTOPIA_SYNC_FUZZ_SEEDS")
+    match std::env::var("UTOPIA_SYNC_FUZZ_SEEDS")
         .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default);
-    (1..=n).collect()
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        Some(n) => (1..=n).collect(),
+        None => default(),
+    }
+}
+
+fn run_all(seeds: &[u64]) -> usize {
+    seeds.iter().map(|s| run(*s)).sum()
 }
 
 /// §12.4, §12.6, §2.3.7: no silent divergence. Every device converges on every line once
 /// the devices meet at one destination and repair.
 #[test]
 fn ac_12_4_devices_converge_after_switches_restarts_and_lost_rows() {
-    let seeds = seeds(FAST_SEEDS);
-    let snapshots: usize = seeds.iter().map(|s| run(*s)).sum();
+    let seeds = seeds(|| REGRESSION_SEEDS.to_vec());
+    let snapshots = run_all(&seeds);
     // Edit bursts must push some relay log past `SNAPSHOT_TAIL_UPDATES`, or the snapshot
     // paths (upload, a pull that starts from one, a comparison against one) go untested.
-    if seeds.len() >= FAST_SEEDS as usize {
-        assert!(snapshots > 0, "no relay snapshot in {} seeds", seeds.len());
+    if seeds == REGRESSION_SEEDS || seeds.len() >= SNAPSHOT_SWEEP {
+        assert!(snapshots > 0, "no relay snapshot in seeds {seeds:?}");
     }
 }
 
-/// The long run of the same script.
+/// The sweep of the same script: `make check` runs 20 seeds, `make sync-fuzz` 2,000.
 #[test]
-#[ignore = "slow: run with --ignored (or UTOPIA_SYNC_FUZZ_SEEDS)"]
+#[ignore = "sweep: make check runs 20 seeds, make sync-fuzz 2,000 (UTOPIA_SYNC_FUZZ_SEEDS=<n> with --ignored)"]
 fn ac_12_4_devices_converge_long_run() {
-    for seed in seeds(SLOW_SEEDS) {
-        run(seed);
+    let seeds = seeds(|| (1..=SLOW_SEEDS).collect());
+    let snapshots = run_all(&seeds);
+    if seeds.len() >= SNAPSHOT_SWEEP {
+        assert!(snapshots > 0, "no relay snapshot in {} seeds", seeds.len());
     }
 }
