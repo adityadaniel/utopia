@@ -15,7 +15,7 @@
 //! Object is touched; every request for a graph then goes to `idFromName(gid)`, whose
 //! state is that graph's log (PRD §12.8).
 
-import { decompress } from "fzstd";
+import { Decompress } from "fzstd";
 
 import { BLOB_SIZE_HEADER, DEFAULT_QUOTA_BYTES, type Env } from "./graph";
 import {
@@ -27,6 +27,10 @@ import {
 
 /** 64 MiB attachment plus the encryption envelope, as `DefaultBodyLimit` in Rust. */
 export const MAX_BODY_BYTES = (64 << 20) + (64 << 10);
+
+export const MAX_DECODED_BYTES = 2 * MAX_BODY_BYTES;
+
+const MAX_WINDOW_BYTES = 2 ** 27;
 
 /** A body over the limit: 413, decided before the Durable Object sees a byte. */
 export class PayloadTooLarge extends Error {
@@ -53,17 +57,26 @@ export function acceptedTokens(env: Env): string[] {
  * Whether the request may proceed: its bearer token is one of `RELAY_TOKENS`, or there are
  * no tokens and `ALLOW_ANONYMOUS=1`.
  *
- * The token stops here. `utopia_syncd::Ctx::auth` returns it as the caller's identity and
- * the Rust relay stores it in `graph.owner_id`; nothing ever reads that column, so this relay
+ * The token stops here. `utopia_syncd::Ctx::auth` returns its digest as the identity, and
+ * the Rust relay stores that in `graph.owner_id`; nothing reads that column, so this relay
  * neither forwards the token to a Durable Object (an internal URL or header ends up in
  * request traces) nor stores it.
  */
-export function authorize(env: Env, headers: Headers): boolean {
+export async function authorize(env: Env, headers: Headers): Promise<boolean> {
   const tokens = acceptedTokens(env);
   if (tokens.length === 0) return env.ALLOW_ANONYMOUS === "1";
   const bearer = /^Bearer (.+)$/.exec(headers.get("authorization") ?? "");
   if (bearer === null) return false;
-  return tokens.includes(bearer[1] ?? "");
+  const presented = await sha256(bearer[1] ?? "");
+  let matched = false;
+  for (const token of tokens) {
+    if (crypto.subtle.timingSafeEqual(presented, await sha256(token))) matched = true;
+  }
+  return matched;
+}
+
+function sha256(text: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 }
 
 /** 1–128 characters of `[A-Za-z0-9_-]`: safe in a URL and in an R2 key. */
@@ -247,11 +260,77 @@ async function blobBody(
  */
 export function decodeBody(request: Request, raw: Uint8Array): Uint8Array {
   if (request.headers.get("content-encoding") !== "zstd") return raw;
+  return inflate(raw, MAX_DECODED_BYTES);
+}
+
+function littleEndian(raw: Uint8Array, at: number, bytes: number): number {
+  if (at + bytes > raw.length) throw new BadRequest("truncated zstd frame");
+  let value = 0;
+  for (let i = 0; i < bytes; i++) value += (raw[at + i] ?? 0) * 2 ** (8 * i);
+  return value;
+}
+
+function checkFrames(raw: Uint8Array, limit: number): void {
+  let at = 0;
+  while (at < raw.length) {
+    const magic = littleEndian(raw, at, 4);
+    if (Math.floor(magic / 16) === 0x184d2a5) {
+      at += 8 + littleEndian(raw, at + 4, 4);
+      continue;
+    }
+    if (magic !== 0xfd2fb528) throw new BadRequest("not a zstd frame");
+    const descriptor = littleEndian(raw, at + 4, 1);
+    const single = (descriptor >> 5) & 1;
+    const dictionary = descriptor & 3;
+    const sizeFlag = descriptor >> 6;
+    let p = at + 5;
+    let window = 0;
+    if (single === 0) {
+      const w = littleEndian(raw, p, 1);
+      const base = 2 ** (10 + (w >> 3));
+      window = base + (base / 8) * (w & 7);
+      p += 1;
+    }
+    p += dictionary === 3 ? 4 : dictionary;
+    const sizeBytes = sizeFlag === 0 ? single : 1 << sizeFlag;
+    const size = littleEndian(raw, p, sizeBytes) + (sizeFlag === 1 ? 256 : 0);
+    p += sizeBytes;
+    if (sizeBytes > 0 && size > limit) throw new PayloadTooLarge();
+    if (single === 1) window = size;
+    if (window > MAX_WINDOW_BYTES) throw new BadRequest("zstd window too large");
+    for (;;) {
+      const block = littleEndian(raw, p, 3);
+      const kind = (block >> 1) & 3;
+      p += 3 + (kind === 1 ? 1 : block >>> 3);
+      if ((block & 1) === 1) break;
+    }
+    at = p + (((descriptor >> 2) & 1) === 1 ? 4 : 0);
+  }
+}
+
+export function inflate(raw: Uint8Array, limit: number): Uint8Array {
+  checkFrames(raw, limit);
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  const stream = new Decompress((chunk) => {
+    total += chunk.length;
+    if (total > limit) throw new PayloadTooLarge();
+    parts.push(chunk);
+  });
   try {
-    return decompress(raw);
+    stream.push(raw, true);
   } catch (e) {
+    if (e instanceof PayloadTooLarge || e instanceof BadRequest) throw e;
     throw new BadRequest(e instanceof Error ? e.message : String(e));
   }
+  if (parts.length === 1 && parts[0] !== undefined) return parts[0];
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
 }
 
 /**
@@ -285,7 +364,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   }
   if (route.kind === "healthz") return text(200, "ok");
 
-  if (!authorize(env, request.headers)) return text(401, "unauthorized");
+  if (!(await authorize(env, request.headers))) return text(401, "unauthorized");
   if (!validId(route.gid)) return text(400, invalid("id", route.gid));
 
   const stub = env.GRAPH.get(env.GRAPH.idFromName(route.gid));
@@ -322,7 +401,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         const body = decodeBody(request, await readBody(request));
         parseJsonRequest(body, parseSnapshotRequest);
         return await stub.fetch(
-          `https://graph/snapshot?pid=${encodeURIComponent(route.pid)}`,
+          `https://graph/snapshot?pid=${encodeURIComponent(route.pid)}&quota=${quota}`,
           { method: "POST", body },
         );
       }

@@ -321,19 +321,17 @@ Protocol-visible differences: none. These are behavioural, and each is a deliber
 3. **Attachments live in R2**, with an index row in SQLite for quota and write-once.
 4. **Payloads are chunked** into 512 KiB rows because a SQLite row cannot exceed ~2 MB. Invisible
    to the protocol; a 5 MiB snapshot round-trips.
-5. **Snapshots are not quota-checked** (matching `Db::put_snapshot`), but their bytes count
-   afterwards, so a client can always compact.
-6. **No hash check on blobs** (matching the Rust relay): blobs may be ciphertext, and the
+5. **No hash check on blobs** (matching the Rust relay): blobs may be ciphertext, and the
    client verifies after decrypting.
-7. **The token is neither forwarded nor stored.** `utopia-syncd` writes the caller's token in
-   plain text to `graph.owner_id` (never read); this relay checks it in the Worker and
+6. **The token is neither forwarded nor stored.** `utopia-syncd` writes a SHA-256 digest of
+   the caller's token to `graph.owner_id` (never read); this relay checks it in the Worker and
    passes it nowhere: not to the Durable Object, not into storage. As there, tokens are per
-   relay, not per graph.
-8. **Attachment uploads stream** from the client through the Worker and the Durable Object
+   relay, not per graph, and both relays compare tokens in constant time.
+7. **Attachment uploads stream** from the client through the Worker and the Durable Object
    into R2 when the request has a `Content-Length` (the Rust client always sends one), so no
    full copy of a 64 MiB attachment is held in memory; a chunked upload is held once in the
    Worker. `utopia-syncd` reads each body into memory.
-9. **No attachment garbage collection.** Removing a page or block does not delete its R2
+8. **No attachment garbage collection.** Removing a page or block does not delete its R2
    object, and there is no admin endpoint to. `utopia-syncd` has no GC either. An R2 lifecycle
    rule is not a substitute — it is not reference-aware, so it would delete attachments that
    live blocks still use — and the only safe deletion today is a retired graph's prefix (see
