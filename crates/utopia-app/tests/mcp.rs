@@ -761,10 +761,11 @@ fn encrypt_graph(graph: &Path, passphrase: &str) {
 /// MC-5: the opener never prompts. An encrypted graph with no `UTOPIA_DB_PASSPHRASE` and no
 /// Keychain item fails with a text, and the process does not hang on a read of `stdin`.
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "SQLCipher is linked only on macOS (utopia-store Cargo.toml)"
+)]
 fn mc_5_an_encrypted_graph_without_a_passphrase_is_a_text_not_a_prompt() {
-    if !utopia_store::encryption_available() {
-        return;
-    }
     let s = Scratch::new();
     s.access(Level::Read, true);
     encrypt_graph(&s.graph, "secret");

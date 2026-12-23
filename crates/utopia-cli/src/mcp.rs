@@ -242,10 +242,11 @@ mod tests {
     /// prompt, because `stdin` carries the protocol. The check takes the passphrase as an
     /// argument here, so the test never reads the environment or the Keychain.
     #[test]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        ignore = "SQLCipher is linked only on macOS (utopia-store Cargo.toml)"
+    )]
     fn mc_5_an_encrypted_graph_without_a_passphrase_is_a_text() {
-        if !utopia_store::encryption_available() {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let graph = dir.path().join("g.utopia");
         drop(Store::open(&graph).unwrap());

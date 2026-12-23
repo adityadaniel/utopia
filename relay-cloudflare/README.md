@@ -221,8 +221,9 @@ drifting apart without anyone copying anything:
 `make relay-check` (from the repository root) runs `tsc --noEmit`, `npm test`,
 `cargo test -p utopia-syncd`, then `scripts/test-against-rust-client.sh`: two
 `wrangler dev --local` runs (the 1 GiB default, then `QUOTA_BYTES=4096` for the tests with
-`quota` in their name) with `UTOPIA_RELAY_REQUIRED=1`, which turns a missing or unreachable
-Worker into a failure instead of a skip, and a run that selects no test into a failure too.
+`quota` in their name). The Rust tests that need the Worker are `#[ignore]` in a plain
+`cargo test`; the script runs them with `--ignored`, so a missing or unreachable Worker is a
+failure, and a run that selects no test is a failure too.
 `.github/workflows/relay.yml` runs the same steps in CI whenever this directory,
 `crates/utopia-syncd`, `crates/utopia-proto`, `crates/utopia-sync` or the workflow changes.
 The script respects `CARGO_TARGET_DIR` (otherwise cargo decides), keeps logs in

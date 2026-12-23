@@ -112,10 +112,10 @@ utopia-syncd`, then `relay-cloudflare/scripts/test-against-rust-client.sh`, whic
 --local` (never an account) and runs the relay contract (`crates/utopia-syncd/tests/contract`, the
 scenarios `tests/http.rs` also runs against `utopia-syncd`) and the raw differential test
 (`tests/differential.rs`, both relays' answers compared, every difference recorded in its
-`EXCEPTIONS`) with `UTOPIA_RELAY_REQUIRED=1`, so a missing Worker fails rather than skips. It needs
+`EXCEPTIONS`). Those tests are `#[ignore]` in a plain `cargo test`; the script runs them with
+`--ignored`, so a missing Worker fails rather than skips. It needs
 Node (≥ 22.12) and `npm ci` in `relay-cloudflare/` once; `.github/workflows/relay.yml` runs it in
-CI when those paths change. Without `UTOPIA_RELAY_URL` the Worker tests print a skip, so `make
-check` needs no Node. A new relay scenario goes into `tests/contract/mod.rs`, which runs it against
+CI when those paths change. `make check` reports the Worker tests as ignored and needs no Node. A new relay scenario goes into `tests/contract/mod.rs`, which runs it against
 both relays.
 
 Run the app with `cargo run -p utopia-app` (binary name `utopia`). The graph is chosen in

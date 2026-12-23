@@ -97,7 +97,7 @@ jobs:
         run: cargo test -p utopia-syncd
 
       # Starts wrangler dev --local twice (the default and a small quota) and runs
-      # tests/cloudflare.rs and tests/differential.rs with UTOPIA_RELAY_REQUIRED=1, so a
+      # the ignored tests of tests/cloudflare.rs and tests/differential.rs (--ignored), so a
       # Worker that is missing or unreachable fails the job instead of skipping.
       - name: Contract and differential against the Worker
         run: relay-cloudflare/scripts/test-against-rust-client.sh

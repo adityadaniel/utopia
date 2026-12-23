@@ -11,8 +11,8 @@
 //!
 //! Needs the Worker (`relay-cloudflare/scripts/test-against-rust-client.sh`, which sets
 //! `UTOPIA_RELAY_URL`, `UTOPIA_RELAY_TOKEN` and, in its small-quota run,
-//! `UTOPIA_RELAY_QUOTA`); without it the tests print a skip, or fail under
-//! `UTOPIA_RELAY_REQUIRED=1`.
+//! `UTOPIA_RELAY_QUOTA`, and runs these tests with `--ignored`). A plain `cargo test`
+//! reports them as ignored.
 
 mod contract;
 
@@ -790,10 +790,9 @@ const EXCEPTIONS: &[Exception] = &[
 
 /// Run `script` against both relays and hold the differences to [`EXCEPTIONS`].
 fn run(name: &'static str, script: Vec<Case>, worker: &WorkerEnv, quota: u64) {
-    let token = worker.token.clone().or_else(|| {
-        targets::unavailable::<String>("UTOPIA_RELAY_TOKEN is unset, and both relays need one")
-    });
-    let Some(token) = token else { return };
+    let Some(token) = worker.token.clone() else {
+        targets::unavailable("UTOPIA_RELAY_TOKEN is unset, and both relays need one");
+    };
     let rust = InProcess::start(Config {
         tokens: vec![token.clone()],
         quota_bytes: quota,
@@ -892,16 +891,14 @@ fn run(name: &'static str, script: Vec<Case>, worker: &WorkerEnv, quota: u64) {
 }
 
 #[test]
+#[ignore = "needs the Cloudflare Worker: make relay-check (relay-cloudflare/scripts/test-against-rust-client.sh)"]
 fn differential_protocol() {
-    let Some(worker) = targets::worker_env() else {
-        return;
-    };
+    let worker = targets::worker_env();
     if let Some(q) = worker.quota {
-        targets::unavailable::<()>(&format!(
+        targets::unavailable(&format!(
             "the relay runs with a {q}-byte quota (UTOPIA_RELAY_QUOTA); this script needs \
              the default"
         ));
-        return;
     }
     run(
         "differential_protocol",
@@ -912,16 +909,14 @@ fn differential_protocol() {
 }
 
 #[test]
+#[ignore = "needs the Cloudflare Worker: make relay-check (relay-cloudflare/scripts/test-against-rust-client.sh)"]
 fn differential_quota() {
-    let Some(worker) = targets::worker_env() else {
-        return;
-    };
+    let worker = targets::worker_env();
     let Some(quota) = worker.quota else {
-        targets::unavailable::<()>(
+        targets::unavailable(
             "this script needs a small-quota relay, and UTOPIA_RELAY_QUOTA is unset (the \
              script's second run sets it)",
         );
-        return;
     };
     run(
         "differential_quota",

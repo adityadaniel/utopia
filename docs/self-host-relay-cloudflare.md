@@ -193,12 +193,11 @@ relay-cloudflare/scripts/measure-requests.sh           # Worker requests/min, id
 
 `test-against-rust-client.sh` starts `wrangler dev --local` on a free port, sets
 `RELAY_TOKENS=test-token`, waits for `/healthz`, then runs
-`cargo test -p utopia-syncd --test cloudflare --test differential` twice: the client
+`cargo test -p utopia-syncd --test cloudflare --test differential -- --ignored` twice: the client
 scenarios and the differential script with a 1 GiB quota, then the quota scenarios with
-`QUOTA_BYTES=4096` on a second wrangler instance. It always stops wrangler. It sets
-`UTOPIA_RELAY_REQUIRED=1`, so a missing or unreachable Worker fails rather than skips;
-without `UTOPIA_RELAY_URL` (and that switch) the Rust tests print a skip and pass, so
-`make check` needs no Node. `make relay-check` runs `tsc`, `npm test` and this script in
+`QUOTA_BYTES=4096` on a second wrangler instance. It always stops wrangler. A missing or
+unreachable Worker fails rather than skips; a plain `cargo test` reports these tests as
+ignored, so `make check` needs no Node. `make relay-check` runs `tsc`, `npm test` and this script in
 one go, and `.github/workflows/relay.yml` runs the same steps in CI on every pull request
 that touches a relay, the wire format or the sync client.
 
