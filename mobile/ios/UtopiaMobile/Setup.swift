@@ -6,10 +6,8 @@ import SwiftUI
 struct SetupScreen: View {
     @Environment(AppModel.self) private var model
     @State private var connecting = false
-    @State private var relayURL = ""
-    @State private var graphID = ""
-    @State private var token = ""
-    @State private var passphrase = ""
+    @State private var fields = ConnectFields()
+    @State private var confirmingPlaintext = false
     @State private var busy = false
 
     @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 16
@@ -70,18 +68,22 @@ struct SetupScreen: View {
     private var connectForm: some View {
         Form {
             Section("Relay") {
-                TextField("https://relay.example.com", text: $relayURL)
+                TextField("https://relay.example.com", text: $fields.relayURL)
                     .textContentType(.URL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                TextField("Graph id", text: $graphID)
+                TextField("Graph id", text: $fields.graphID)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            Section("Secrets") {
-                SecureField("Token", text: $token)
-                SecureField("Passphrase", text: $passphrase)
+            Section {
+                SecureField("Token (optional)", text: $fields.token)
+                SecureField("Passphrase (optional)", text: $fields.passphrase)
+            } header: {
+                Text("Secrets")
+            } footer: {
+                Text("Leave the token empty for a relay that needs none. Without a passphrase, notes go to the relay unencrypted.")
             }
             if let message = model.errorMessage {
                 Section {
@@ -98,29 +100,36 @@ struct SetupScreen: View {
                     ProgressView()
                 } else {
                     Button("Connect") {
-                        busy = true
-                        Task {
-                            await model.connect(
-                                relayURL: relayURL,
-                                graphID: graphID,
-                                token: token,
-                                passphrase: passphrase,
-                                databasePassphrase: nil
-                            )
-                            busy = false
+                        if fields.needsPlaintextConfirmation {
+                            confirmingPlaintext = true
+                        } else {
+                            connect()
                         }
                     }
-                    .disabled(!canConnect)
+                    .disabled(!fields.canConnect)
                 }
             }
         }
+        .confirmationDialog("Connect without a passphrase?", isPresented: $confirmingPlaintext, titleVisibility: .visible) {
+            Button("Connect without encryption", role: .destructive, action: connect)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your notes go to the relay unencrypted. A relay that holds encrypted notes refuses this phone.")
+        }
     }
 
-    private var canConnect: Bool {
-        !relayURL.trimmingCharacters(in: .whitespaces).isEmpty
-            && !graphID.trimmingCharacters(in: .whitespaces).isEmpty
-            && !token.isEmpty
-            && !passphrase.isEmpty
+    private func connect() {
+        busy = true
+        Task {
+            await model.connect(
+                relayURL: fields.relayURL,
+                graphID: fields.graphID,
+                token: fields.token,
+                passphrase: fields.passphrase,
+                databasePassphrase: nil
+            )
+            busy = false
+        }
     }
 }
 

@@ -688,7 +688,10 @@ The tick of a to-do is in IO-5.)*
 
 **IO-10 First run.**
 - AC-10.1: "Start a new graph" opens the Today screen with the compose box in under 3 taps.
-- AC-10.2: "Connect to my graph" asks for relay URL, graph id, token and passphrase. After
+- AC-10.2: "Connect to my graph" asks for relay URL, graph id, token and passphrase. Only
+  the relay URL and the graph id are needed: the token is optional (a relay that needs
+  none) and so is the passphrase (a plaintext relay). With no passphrase, Connect asks
+  first. A plaintext phone against an encrypted relay is refused and pushes nothing. After
   the first sync, the Mac's pages are on the phone.
 - AC-10.3: A wrong passphrase is refused with a message and writes nothing to the relay.
 - AC-10.4: The token and passphrase fields are secure fields. Neither value is shown again.

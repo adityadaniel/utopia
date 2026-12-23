@@ -193,3 +193,15 @@ fn p0_1_a_plaintext_graph_may_move_to_another_graph_id() {
     pushed(sync_as(&laptop, &relay, "g2", None));
     assert_eq!(today_texts(&laptop), vec!["not encrypted"]);
 }
+
+#[test]
+fn io_10_a_phone_with_no_token_and_no_passphrase_syncs_with_a_plaintext_relay() {
+    let relay = Relay::start();
+    let phone = device();
+    capture(&phone, "plain note from the phone");
+    assert!(pushed(sync(&phone, &relay, None)) > 0);
+
+    let mac = device();
+    pushed(sync(&mac, &relay, None));
+    assert_eq!(today_texts(&mac), vec!["plain note from the phone"]);
+}

@@ -42,6 +42,18 @@ decision below can be reversed by the owner.
   that shows a "depth N" chip after its text (DESIGN.md §3.12). This was already built; a
   layout test now holds it (`crates/utopia-ui/tests/layout/depth.rs`).
 
+### 2. iOS Connect needs only the relay URL and the graph id
+
+- The Mac's Settings → Sync and `utopia_ffi::Graph::sync` accept no token (an anonymous
+  relay on the LAN) and no passphrase (a plaintext relay). The phone's Connect button
+  wanted both. Now it wants the relay URL and the graph id (`ConnectFields` in
+  `mobile/ios/UtopiaMobile/Keychain.swift`).
+- With no passphrase, Connect asks first: "Connect without a passphrase?" The notes go to
+  the relay unencrypted.
+- The core still checks the relay (`VerifiedTarget`, PR #151 and #158). A plaintext phone
+  against an encrypted relay is refused and pushes nothing
+  (`crates/utopia-ffi/tests/verified_sync.rs`).
+
 ## Consequences
 
 - A page can hold blocks at any depth. The model, the store, sync and `doctor` never had a
