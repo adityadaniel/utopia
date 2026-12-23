@@ -4,18 +4,19 @@
 mod api_launch;
 mod assistants;
 mod hotkey;
+mod probe;
 mod shot;
 mod sync_setup;
 
 use utopia_cli::{cli, mcp, paths, sync_target};
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, size, App, Application, Bounds, Context, Entity, EntityInputHandler,
-    Global, Menu, MenuItem, Subscription, Window, WindowBounds, WindowHandle, WindowOptions,
+    div, prelude::*, px, size, App, Application, Bounds, Context, Entity, Global, Menu, MenuItem,
+    Subscription, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use utopia_store::{OwnerLock, Store};
 use utopia_ui::actions::*;
@@ -138,37 +139,6 @@ impl ScriptWs {
     }
 }
 
-/// Process start, for the startup probe (§15.1 cold start budget).
-static START: OnceLock<Instant> = OnceLock::new();
-
-/// `UTOPIA_PROBE=1`: measure time to the first frame and keystroke → frame cost, print
-/// them, and quit. Each keystroke goes through the editor's platform input handler and is
-/// followed by a full synchronous render, layout and paint of the window.
-fn run_probe(ws: Entity<Workspace>, window: &mut Window) {
-    window.on_next_frame(move |window, cx| {
-        let first_frame = START.get().map_or(Duration::ZERO, |s| s.elapsed());
-        let editor = ws.read(cx).editor();
-        let mut samples = Vec::new();
-        for _ in 0..80 {
-            let t = Instant::now();
-            editor.update(cx, |e, cx| e.replace_text_in_range(None, "x", window, cx));
-            window.draw(cx).clear();
-            samples.push(t.elapsed());
-        }
-        samples.sort();
-        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-        let p = |q: f64| ms(samples[((samples.len() - 1) as f64 * q).round() as usize]);
-        println!(
-            "probe first_frame_ms={:.1} key_to_frame_p50_ms={:.2} key_to_frame_p95_ms={:.2} hotkey={}",
-            ms(first_frame),
-            p(0.5),
-            p(0.95),
-            u8::from(hotkey::register())
-        );
-        cx.quit();
-    });
-}
-
 enum RootState {
     Onboarding {
         input: Entity<LineInput>,
@@ -228,7 +198,7 @@ impl Global for Running {}
 enum RunMode {
     Interactive,
     Scripted(Vec<shot::Step>),
-    Probe,
+    Probe(probe::Kind),
 }
 
 impl RunMode {
@@ -239,19 +209,17 @@ impl RunMode {
         let script = std::env::var("UTOPIA_SHOT_SCRIPT").ok();
         Self::from_parts(
             script.as_deref(),
-            std::env::var_os("UTOPIA_PROBE").is_some(),
+            std::env::var("UTOPIA_PROBE").ok().as_deref(),
         )
     }
 
-    fn from_parts(script: Option<&str>, probe: bool) -> Result<Self, String> {
+    fn from_parts(script: Option<&str>, probe_env: Option<&str>) -> Result<Self, String> {
         if let Some(source) = script {
             return shot::parse(source).map(RunMode::Scripted);
         }
-        Ok(if probe {
-            RunMode::Probe
-        } else {
-            RunMode::Interactive
-        })
+        Ok(probe_env.map_or(RunMode::Interactive, |p| {
+            RunMode::Probe(probe::Kind::parse(p))
+        }))
     }
 }
 
@@ -469,8 +437,8 @@ impl Root {
                 let hotkey = match mode {
                     // A scripted run drives the window and quits at its last step.
                     RunMode::Scripted(_) => None,
-                    RunMode::Probe => {
-                        run_probe(ws.clone(), window);
+                    RunMode::Probe(kind) => {
+                        probe::run(kind.clone(), ws.clone(), window);
                         None
                     }
                     RunMode::Interactive => {
@@ -860,7 +828,7 @@ fn run_app(graph: Option<PathBuf>) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
-    START.get_or_init(Instant::now);
+    probe::START.get_or_init(Instant::now);
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = utopia_cli::dispatch(&args) {
         std::process::exit(code?);
@@ -930,7 +898,7 @@ mod tests {
     /// nothing quit. It is a parse error now, reported before a window exists.
     #[test]
     fn a_malformed_shot_script_is_an_error() {
-        let err = RunMode::from_parts(Some("taek 300"), false).expect_err("no step can run");
+        let err = RunMode::from_parts(Some("taek 300"), None).expect_err("no step can run");
         assert!(err.contains("unknown step"), "{err}");
     }
 
@@ -939,14 +907,20 @@ mod tests {
     #[test]
     fn one_mode_is_parsed_for_the_whole_run() {
         assert!(matches!(
-            RunMode::from_parts(None, false),
+            RunMode::from_parts(None, None),
             Ok(RunMode::Interactive)
         ));
-        assert!(matches!(
-            RunMode::from_parts(None, true),
-            Ok(RunMode::Probe)
-        ));
-        let scripted = RunMode::from_parts(Some("wait 10"), true).unwrap();
+        assert_eq!(
+            RunMode::from_parts(None, Some("1")),
+            Ok(RunMode::Probe(probe::Kind::Startup))
+        );
+        assert_eq!(
+            RunMode::from_parts(None, Some("refs:Mindfulness")),
+            Ok(RunMode::Probe(probe::Kind::References(
+                "Mindfulness".into()
+            )))
+        );
+        let scripted = RunMode::from_parts(Some("wait 10"), Some("1")).unwrap();
         assert_eq!(scripted, RunMode::Scripted(shot::parse("wait 10").unwrap()));
     }
 

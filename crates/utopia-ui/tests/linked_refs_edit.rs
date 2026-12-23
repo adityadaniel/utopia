@@ -275,3 +275,100 @@ fn ac_le_11_the_sidebar_text_click_still_opens_the_page(cx: &mut TestAppContext)
         "the sidebar never draws the edit ring"
     );
 }
+
+#[gpui::test]
+fn le_11_the_bench_entry_edits_a_shown_reference_in_place(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let ana = Some(env.seeded.ana.clone());
+    let (notes, ask) = (env.seeded.notes.clone(), env.seeded.ask.clone());
+    let started = env.ws.update_in(env.cx, |w, window, cx| {
+        w.main_view()
+            .update(cx, |v, cx| v.edit_shown_reference(&ask, None, window, cx))
+    });
+    assert!(started, "the edit starts on a reference the panel shows");
+    assert_eq!(env.editing().map(|(p, b, _)| (p, b)), Some((notes, ask)));
+    assert_eq!(env.main_page(), ana, "the page did not change");
+    let missing = BlockId::new();
+    let started = env.ws.update_in(env.cx, |w, window, cx| {
+        w.main_view().update(cx, |v, cx| {
+            v.edit_shown_reference(&missing, None, window, cx)
+        })
+    });
+    assert!(!started, "a block the panel does not show starts no edit");
+}
+
+#[gpui::test]
+fn ac_le_12_typing_in_a_reference_does_not_requery_the_panel(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let ask = env.seeded.ask.clone();
+    let ana = env.seeded.ana.clone();
+    let started = env.ws.update_in(env.cx, |w, window, cx| {
+        w.main_view()
+            .update(cx, |v, cx| v.edit_shown_reference(&ask, None, window, cx))
+    });
+    assert!(started);
+    env.type_text("a");
+    env.idle_flush();
+    let queries = |env: &mut Env| {
+        env.ws
+            .update(env.cx, |w, cx| w.main_view().read(cx).refs_queries())
+    };
+    let version = |env: &mut Env| env.app.read_with(env.cx, |a, _| a.refs_version);
+    let (q0, v0) = (queries(&mut env), version(&mut env));
+
+    env.type_text("bc");
+    env.idle_flush();
+    env.type_text("d");
+    env.idle_flush();
+    assert!(
+        version(&mut env) >= v0 + 2,
+        "two local flushes reached the index"
+    );
+    assert_eq!(
+        queries(&mut env),
+        q0,
+        "a flush of the typed text does not re-query the 2,000-row panel (LE-11)"
+    );
+    assert_eq!(env.text(&ask), format!("{ASK}abcd"));
+    assert_eq!(env.editing().map(|(_, b, _)| b), Some(ask.clone()));
+
+    let other = BlockId::new();
+    env.app.update(env.cx, |a, cx| {
+        let page = a.store.create_page("Other notes").unwrap();
+        a.store
+            .execute(
+                &page,
+                vec![utopia_core::Command::InsertBlock {
+                    id: other.clone(),
+                    parent: None,
+                    after: None,
+                    text: "See [[Ana]] again".into(),
+                    kind: utopia_core::BlockKind::Bullet,
+                }],
+                Default::default(),
+            )
+            .unwrap();
+        a.changed(vec![page], true, cx);
+    });
+    env.idle_flush();
+    assert!(
+        queries(&mut env) > q0,
+        "a change on another page still refreshes the panel (AC-3.1)"
+    );
+    assert!(env.shown().contains(&other), "the new reference is shown");
+    assert_eq!(env.editing().map(|(_, b, _)| b), Some(ask.clone()));
+
+    let q1 = queries(&mut env);
+    env.type_text("e");
+    env.idle_flush();
+    assert_eq!(queries(&mut env), q1, "typing is quiet again");
+    env.keys("escape");
+    env.idle_flush();
+    assert!(
+        queries(&mut env) > q1,
+        "the end of the edit refreshes the panel"
+    );
+    assert_eq!(env.main_page(), Some(ana));
+}

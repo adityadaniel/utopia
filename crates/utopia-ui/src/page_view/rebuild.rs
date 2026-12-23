@@ -204,6 +204,7 @@ impl PageView {
             (header, rows, refs)
         });
         if let Some(refs) = refs {
+            self.refs_read_from_index(cx);
             self.refs = refs;
             self.refs_key = Some((page.clone(), zoom.clone(), refs_version));
             self.suggestions = self.compute_suggestions(&page, cx);

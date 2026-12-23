@@ -225,6 +225,9 @@ cargo run -p xtask --release -- bench --ui      # --ui opens a real window for <
 ```
 
 `UTOPIA_PROBE=1` makes the app print its first-frame time and keystroke→frame cost, then quit.
+`UTOPIA_PROBE=refs:<title>` opens that page, edits its first linked reference, types with
+pauses so the debounced flushes happen, and prints the AC-LE-12 numbers (`probe_refs …`);
+`bench --ui` runs it on the bench's 2,000-backlink page.
 
 Automation (P2): `UTOPIA_API=1` (or `=127.0.0.1:<port>`) starts the loopback HTTP API with the
 app, and so does an assistant access level `read` or `write` for the graph (address
