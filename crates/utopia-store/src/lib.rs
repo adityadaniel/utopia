@@ -864,6 +864,7 @@ impl Store {
             now: self.clock.unwrap_or_else(utopia_core::now_ms),
         };
         projector.reresolve(&mut project::ResolutionWork {
+            new_pages: HashSet::new(),
             keys,
             pages: HashSet::new(),
             changed: HashSet::new(),

@@ -45,6 +45,7 @@ pub struct MarkdownImport {
     wanted: Vec<String>,
     seen: HashSet<String>,
     report: MarkdownReport,
+    bulk: bool,
 }
 
 impl MarkdownImport {
@@ -64,6 +65,7 @@ impl MarkdownImport {
             wanted: Vec::new(),
             seen: HashSet::new(),
             report,
+            bulk: false,
         }
     }
 
@@ -101,6 +103,19 @@ impl Store {
     }
 
     pub fn import_step(&mut self, import: &mut MarkdownImport, budget: Duration) -> Result<bool> {
+        if !import.bulk {
+            import.bulk = true;
+            self.persister.set_bulk(true);
+        }
+        let step = self.import_some(import, budget);
+        if !matches!(step, Ok(false)) {
+            import.bulk = false;
+            self.persister.set_bulk(false);
+        }
+        step
+    }
+
+    fn import_some(&mut self, import: &mut MarkdownImport, budget: Duration) -> Result<bool> {
         let started = Instant::now();
         self.sync_index()?;
         let writing = import.written < import.vault.notes.len();

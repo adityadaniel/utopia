@@ -7,8 +7,6 @@ use crate::theme::{
 };
 
 impl Workspace {
-    /// The page view's ⋯ button and its menu (DESIGN.md §3.3): the page actions that exist,
-    /// with Delete page last. It floats under the button, so opening it never moves the page.
     pub(super) fn page_menu_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let open = self.page_menu;
@@ -63,7 +61,6 @@ impl Workspace {
                     .update(cx, |m, cx| m.import_folder(window, cx));
                 cx.notify();
             }));
-        // Daily titles are display-only (rule 6): Rename would open the calendar instead.
         let rename = (kind != utopia_core::PageKind::Daily).then(|| {
             quiet_control("page-menu-rename", "Rename", &th)
                 .debug_selector(|| "page-menu-rename".into())

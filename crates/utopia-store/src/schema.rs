@@ -295,7 +295,10 @@ fn backfill_attrs(tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
     Ok(())
 }
 
+const CACHED_STATEMENTS: usize = 64;
+
 pub fn configure(conn: &Connection) -> rusqlite::Result<()> {
+    conn.set_prepared_statement_cache_capacity(CACHED_STATEMENTS);
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -303,6 +306,14 @@ pub fn configure(conn: &Connection) -> rusqlite::Result<()> {
          PRAGMA busy_timeout = 5000;
          PRAGMA cache_size = -32768;",
     )
+}
+
+pub fn set_bulk(conn: &Connection, on: bool) -> rusqlite::Result<()> {
+    conn.execute_batch(if on {
+        "PRAGMA wal_autocheckpoint = 16000;"
+    } else {
+        "PRAGMA wal_autocheckpoint = 1000; PRAGMA wal_checkpoint(PASSIVE);"
+    })
 }
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

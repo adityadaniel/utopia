@@ -347,6 +347,7 @@ impl Shared {
 
 pub(crate) enum Msg {
     Job(u64, Job),
+    Bulk(bool),
     Stop,
 }
 
@@ -453,6 +454,11 @@ impl Persister {
                                 }
                             }
                         }
+                        Msg::Bulk(on) => {
+                            if let Err(e) = schema::set_bulk(&conn, on) {
+                                eprintln!("utopia: checkpoint: {e}");
+                            }
+                        }
                         Msg::Stop => break,
                     }
                 }
@@ -501,6 +507,12 @@ impl Persister {
                 }
                 Ok(*submitted)
             }
+        }
+    }
+
+    pub fn set_bulk(&self, on: bool) {
+        if let Persister::Thread { tx, .. } = self {
+            let _ = tx.send(Msg::Bulk(on));
         }
     }
 
