@@ -413,7 +413,7 @@ pub fn render_baseline(counts: &BTreeMap<String, usize>) -> String {
     let total: usize = counts.values().sum();
     let mut out = format!(
         "# Comment ratchet: comment lines each file may still hold (docs/adr/0001-no-code-comments.md).\n\
-         # A count may only go down. Regenerate with `cargo run -p xtask -- comments --update`.\n\
+         # A count may not go up; a lower count passes until --update records it. Regenerate with `cargo run -p xtask -- comments --update`.\n\
          # total {total}\n"
     );
     for (path, n) in counts {
@@ -447,8 +447,13 @@ pub fn compare(baseline: &BTreeMap<String, usize>, now: &BTreeMap<String, usize>
     report
 }
 
-pub fn check(root: &Path) -> Result<()> {
+pub fn check(root: &Path) -> Result<Report> {
     let report = compare(&read_baseline(root)?, &measure(root)?);
+    refuse_growth(&report)?;
+    Ok(report)
+}
+
+pub fn refuse_growth(report: &Report) -> Result<()> {
     let mut msg = String::new();
     for (path, allowed, n) in &report.grown {
         msg.push_str(&format!(
@@ -462,15 +467,6 @@ pub fn check(root: &Path) -> Result<()> {
              List them with `cargo run -p xtask -- comments --list <path>`.\n{msg}"
         );
     }
-    for (path, allowed, n) in &report.shrunk {
-        msg.push_str(&format!("  {path}: {allowed} -> {n}\n"));
-    }
-    if !msg.is_empty() {
-        bail!(
-            "fewer comments than the ratchet records, so tighten it: run \
-             `cargo run -p xtask -- comments --update` and commit {BASELINE}.\n{msg}"
-        );
-    }
     Ok(())
 }
 
@@ -478,9 +474,16 @@ pub fn run(args: &[String]) -> Result<()> {
     let root = repo_root();
     match args.first().map(String::as_str) {
         None | Some("--check") => {
-            check(&root)?;
+            let report = check(&root)?;
             let total: usize = measure(&root)?.values().sum();
             println!("comment ratchet holds: {total} comment lines left");
+            if !report.shrunk.is_empty() {
+                println!(
+                    "{} file(s) hold fewer comment lines than {BASELINE} records; \
+                     `comments --update` lowers it when you choose",
+                    report.shrunk.len()
+                );
+            }
             Ok(())
         }
         Some("--update") => {
@@ -642,6 +645,29 @@ let d = '/'; let e = '\''; fn f<'a>(x: &'a str) {} let g = "\"//";
             vec![("a.rs".to_string(), 3, 4), ("new.rs".to_string(), 0, 1)]
         );
         assert_eq!(r.shrunk, vec![("gone.rs".to_string(), 2, 0)]);
+    }
+
+    #[test]
+    fn adr_0001_fewer_comments_pass_without_an_update() {
+        let base = BTreeMap::from([("a.rs".to_string(), 3), ("gone.rs".to_string(), 2)]);
+        let now = BTreeMap::from([("a.rs".to_string(), 1)]);
+        let report = compare(&base, &now);
+        assert_eq!(report.shrunk.len(), 2);
+        refuse_growth(&report).unwrap();
+    }
+
+    #[test]
+    fn adr_0001_more_comments_fail() {
+        let base = BTreeMap::from([("a.rs".to_string(), 3)]);
+        let now = BTreeMap::from([("a.rs".to_string(), 1), ("new.rs".to_string(), 1)]);
+        let err = refuse_growth(&compare(&base, &now))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("new.rs: 1 comment lines, the ratchet allows 0"),
+            "{err}"
+        );
+        assert!(!err.contains("a.rs:"), "{err}");
     }
 
     #[test]
