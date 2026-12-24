@@ -192,29 +192,38 @@ pub(crate) mod echo {
             assert!(Hidden::on(&file).unwrap().is_none());
         }
 
+        const CTRL_C_CHILD: &str = "UTOPIA_TEST_CTRL_C_CHILD";
+
+        #[test]
+        fn p0_8_child_that_gets_ctrl_c_while_reading() {
+            if std::env::var_os(CTRL_C_CHILD).is_none() {
+                return;
+            }
+            let _hidden = Hidden::on_fd(libc::STDIN_FILENO)
+                .unwrap()
+                .expect("a terminal");
+            // SAFETY: raise takes any signal number and SIGINT is one.
+            unsafe { libc::raise(libc::SIGINT) };
+        }
+
         #[test]
         fn p0_8_ctrl_c_while_reading_gives_the_echo_back() {
+            use std::os::fd::BorrowedFd;
+            use std::os::unix::process::ExitStatusExt;
             let pty = Pty::open();
-            // SAFETY: the child makes only async-signal-safe calls (tcgetattr,
-            // sigaction, tcsetattr, raise, _exit) and allocates nothing before it ends.
-            let child = unsafe { libc::fork() };
-            assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
-            if child == 0 {
-                // SAFETY: signal is async-signal-safe; SIG_DFL undoes an inherited SIG_IGN.
-                unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
-                let _hidden = Hidden::on_fd(pty.terminal);
-                // SAFETY: raise and _exit are async-signal-safe.
-                unsafe {
-                    libc::raise(libc::SIGINT);
-                    libc::_exit(0);
-                }
-            }
-            let mut status = 0;
-            // SAFETY: `child` is this process's child and `status` a live local.
-            assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
-            assert!(
-                libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGINT,
-                "Ctrl-C still ends the process: status {status}"
+            // SAFETY: `pty` owns the descriptor and lives past this borrow.
+            let terminal = unsafe { BorrowedFd::borrow_raw(pty.terminal) };
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("secret::echo::tests::p0_8_child_that_gets_ctrl_c_while_reading")
+                .env(CTRL_C_CHILD, "1")
+                .stdin(terminal.try_clone_to_owned().unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(
+                child.status.signal(),
+                Some(libc::SIGINT),
+                "Ctrl-C still ends the process: {child:?}"
             );
             assert!(pty.echoes(), "the terminal echoes again after Ctrl-C");
         }
