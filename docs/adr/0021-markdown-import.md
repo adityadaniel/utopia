@@ -68,6 +68,7 @@ paragraphs and sections back into blocks.
 | `[text](Note.md)`, `![](image.png)` | A page link, an attachment |
 | `*italic*`, `==mark==`, `#a/b` | `_italic_`, `^^mark^^`, `#[[a/b]]` |
 | An image size (`![[a.png\|300]]`) | Kept in the image's name, not applied |
+| A part of a linked file, such as a Base view (`![[Books.base#To read]]`) | Kept in the link's name; Utopia does not draw Bases |
 | A link to a missing note | Creates the page |
 | A link to a missing file | Kept as text; reported |
 | A file that no note links | Not imported; reported |

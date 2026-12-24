@@ -316,22 +316,18 @@ impl Rewriter<'_> {
 
     fn markdown_link(&mut self, text: &str, url: &str, range: Range<usize>) {
         let Some(path) = local_path(url) else { return };
-        let fragment = url.split_once('#').map_or("", |(_, f)| f);
+        let fragment = percent_decoded(url.split_once('#').map_or("", |(_, f)| f));
         let embeds = self.src[range.clone()].starts_with("![");
         let t = Target {
             path: &path,
-            fragment,
+            fragment: &fragment,
             shown: Some(text).filter(|t| *t != NO_ALT),
         };
         if let Some(LinkedFile::Stored { hash, name, mime }) = self.links.file(&path) {
             let rep = self.attachment(&t, &hash, &name, &mime, embeds);
             self.edits.push((range, rep));
         } else if self.links.has_note(&path) && !embeds {
-            let fragment = percent_decoded(fragment);
-            let rep = self.page_link(&Target {
-                fragment: &fragment,
-                ..t
-            });
+            let rep = self.page_link(&t);
             self.edits.push((range, rep));
         }
     }
@@ -352,6 +348,11 @@ impl Rewriter<'_> {
         if embeds && mime == "application/pdf" {
             return format!("{{{{pdf: blob:{hash}}}}}");
         }
+        let part = match t.fragment {
+            "" => String::new(),
+            part => format!("{name}#{part}"),
+        };
+        let name = if part.is_empty() { name } else { &part };
         if embeds && (mime.starts_with("image/") || self.links.is_utopia_export()) {
             let name = match t.shown {
                 Some(shown) if shown != name => format!("{name}|{shown}"),
@@ -359,7 +360,12 @@ impl Rewriter<'_> {
             };
             return markup(&name, hash, "image/");
         }
-        markup(t.shown.unwrap_or(name), hash, "")
+        let label = match t.shown {
+            Some(shown) if !part.is_empty() && shown != part => format!("{shown} ({part})"),
+            Some(shown) => shown.to_string(),
+            None => name.to_string(),
+        };
+        markup(&label, hash, "")
     }
 }
 

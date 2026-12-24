@@ -251,6 +251,23 @@ fn mi_5_links_become_utopia_markup() {
             crate::attach::highlight_markup(&h, 2, &[[0.; 4]]),
         ),
         ("[[a.zip|the zip]]", format!("[the zip](blob:{h})")),
+        (
+            "![[Books.zip#To read]]",
+            format!("[Books.zip#To read](blob:{h})"),
+        ),
+        (
+            "[[Books.zip#To read|my books]]",
+            format!("[my books (Books.zip#To read)](blob:{h})"),
+        ),
+        (
+            "[my books](Books.zip#To%20read)",
+            format!("[my books (Books.zip#To read)](blob:{h})"),
+        ),
+        (
+            "[[Books.zip#To read|Books.zip#To read]]",
+            format!("[Books.zip#To read](blob:{h})"),
+        ),
+        ("![[cat.png#dark]]", format!("![cat.png#dark](blob:{h})")),
         ("![[gone.png]]", "!\\[[gone.png]]".into()),
         (
             "![alt](my%20cat.png)",
