@@ -1,4 +1,12 @@
+mod escape;
+
 use std::ops::Range;
+
+pub use escape::{
+    escape_anchor, escape_line, names_file, sanitize_name, split_anchor, unescape_heading,
+    unescape_lines,
+};
+pub(crate) use escape::{is_thematic_break, looks_checked, opens_label};
 
 use crate::command::BlockKind;
 use crate::ids::BlockId;
@@ -162,170 +170,6 @@ fn attachment_link(slice: &str, text: &str, url: &str, links: &dyn VaultLinks) -
     Some(format!("[[{path}#page={page}|{text}]]"))
 }
 
-fn is_thematic_break(rest: &str) -> bool {
-    let mut marks = rest.bytes().filter(|b| !matches!(b, b' ' | b'\t'));
-    let Some(first) = marks.next() else {
-        return false;
-    };
-    let mut n = 1;
-    for b in marks {
-        if b != first {
-            return false;
-        }
-        n += 1;
-    }
-    n >= 3
-}
-
-fn is_table_delimiter(rest: &str) -> bool {
-    let t = rest.trim_end();
-    t.contains('|')
-        && t.contains('-')
-        && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
-}
-
-const HTML_BLOCK_TAGS: &[&str] = &[
-    "address",
-    "article",
-    "aside",
-    "base",
-    "basefont",
-    "blockquote",
-    "body",
-    "caption",
-    "center",
-    "col",
-    "colgroup",
-    "dd",
-    "details",
-    "dialog",
-    "dir",
-    "div",
-    "dl",
-    "dt",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "frame",
-    "frameset",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "head",
-    "header",
-    "hr",
-    "html",
-    "iframe",
-    "legend",
-    "li",
-    "link",
-    "main",
-    "menu",
-    "menuitem",
-    "nav",
-    "noframes",
-    "ol",
-    "optgroup",
-    "option",
-    "p",
-    "param",
-    "search",
-    "section",
-    "summary",
-    "table",
-    "tbody",
-    "td",
-    "tfoot",
-    "th",
-    "thead",
-    "title",
-    "tr",
-    "track",
-    "ul",
-];
-
-const HTML_RAW_TAGS: &[&str] = &["pre", "script", "style", "textarea"];
-
-fn is_html_block_start(rest: &str) -> bool {
-    let lower = rest.to_ascii_lowercase();
-    if lower.starts_with("<!--") || lower.starts_with("<?") || lower.starts_with("<![cdata[") {
-        return true;
-    }
-    let b = lower.as_bytes();
-    if b.len() > 2 && b[1] == b'!' && b[2].is_ascii_alphabetic() {
-        return true;
-    }
-    let closing = lower.starts_with("</");
-    let name_at = if closing { 2 } else { 1 };
-    let name_len = lower[name_at..]
-        .bytes()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-')
-        .count();
-    if name_len == 0 || !b[name_at].is_ascii_alphabetic() {
-        return false;
-    }
-    let name = &lower[name_at..name_at + name_len];
-    let after = &lower[name_at + name_len..];
-    let ends_tag =
-        after.is_empty() || after.starts_with([' ', '\t', '>']) || after.starts_with("/>");
-    if !ends_tag {
-        return false;
-    }
-    if !closing && HTML_RAW_TAGS.contains(&name) {
-        return true;
-    }
-    if HTML_BLOCK_TAGS.contains(&name) {
-        return true;
-    }
-    let line = lower.trim_end();
-    line.ends_with('>') && !line[1..].contains('<')
-}
-
-fn block_marker_at(rest: &str) -> Option<usize> {
-    let b = rest.as_bytes();
-    let spaced = |i: usize| i == b.len() || matches!(b[i], b' ' | b'\t');
-    if is_table_delimiter(rest) {
-        return Some(0);
-    }
-    match *b.first()? {
-        b'[' => rest
-            .find(']')
-            .is_some_and(|close| close > 1 && rest[close + 1..].starts_with(':'))
-            .then_some(0),
-        b'<' => is_html_block_start(rest).then_some(0),
-        b'#' => {
-            let n = b.iter().take_while(|c| **c == b'#').count();
-            (n <= 6 && spaced(n)).then_some(0)
-        }
-        b'>' => Some(0),
-        b'-' if rest.trim_end().bytes().all(|c| c == b'-') => Some(0),
-        b'-' | b'*' | b'+' => (spaced(1) || is_thematic_break(rest)).then_some(0),
-        b'_' => is_thematic_break(rest).then_some(0),
-        b'=' => rest.trim_end().bytes().all(|c| c == b'=').then_some(0),
-        b'`' => rest.starts_with("```").then_some(0),
-        b'~' => rest.starts_with("~~~").then_some(0),
-        b'0'..=b'9' => {
-            let d = b.iter().take_while(|c| c.is_ascii_digit()).count();
-            (d <= 9 && d < b.len() && matches!(b[d], b'.' | b')') && spaced(d + 1)).then_some(d)
-        }
-        _ => None,
-    }
-}
-
-pub fn escape_line(line: &str) -> String {
-    let rest = line.trim_start_matches([' ', '\t']);
-    let pad = &line[..line.len() - rest.len()];
-    match block_marker_at(rest) {
-        Some(at) => format!("{pad}{}\\{}", &rest[..at], &rest[at..]),
-        None => line.to_string(),
-    }
-}
-
 fn fence_for(code: &str) -> String {
     let mut longest = 0;
     let mut run = 0;
@@ -388,6 +232,16 @@ fn push_lines(out: &mut String, first_prefix: &str, cont: &str, lines: &[String]
     }
 }
 
+fn one_blank_between(lines: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for l in lines {
+        if !l.is_empty() || out.last().is_some_and(|p| !p.is_empty()) {
+            out.push(l);
+        }
+    }
+    out
+}
+
 impl Doc<'_> {
     fn visible(&self, ids: &[BlockId]) -> Vec<BlockId> {
         let mut out = Vec::new();
@@ -413,21 +267,21 @@ impl Doc<'_> {
         let start = lines.iter().position(|l| !l.is_empty());
         let end = lines.iter().rposition(|l| !l.is_empty());
         match (start, end) {
-            (Some(a), Some(z)) => lines[a..=z].iter().map(|l| l.to_string()).collect(),
+            (Some(a), Some(z)) => lines[a..=z].iter().map(|l| escape_anchor(l)).collect(),
             _ => vec![String::new()],
         }
     }
 
     fn text_lines(&self, text: &str) -> Vec<String> {
-        let lines = self.content_lines(text);
+        Self::escaped(&self.content_lines(text))
+    }
+
+    fn escaped(lines: &[String]) -> Vec<String> {
         lines
             .iter()
             .enumerate()
             .map(|(i, l)| {
-                let open_label = l.starts_with('[')
-                    && !l.contains(']')
-                    && lines[i + 1..].iter().any(|later| later.contains("]:"));
-                if open_label {
+                if opens_label(l, &lines[i + 1..]) {
                     format!("\\{l}")
                 } else {
                     escape_line(l)
@@ -447,7 +301,7 @@ impl Doc<'_> {
             first
         };
         let mut out = vec![format!("{hashes} {first}")];
-        out.extend(lines.map(|l| escape_line(&l)));
+        out.extend(Self::escaped(lines.as_slice()));
         out
     }
 
@@ -507,12 +361,9 @@ impl Doc<'_> {
                     BlockKind::Quote => self.quote_lines(&b.text),
                     _ => self.text_lines(&b.text),
                 };
-                let looks_checked = ["[ ]", "[x]", "[X]"].iter().any(|box_| {
-                    lines[0]
-                        .strip_prefix(box_)
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
-                });
-                if matches!(kind, BlockKind::Bullet | BlockKind::Numbered) && looks_checked {
+                if matches!(kind, BlockKind::Bullet | BlockKind::Numbered)
+                    && looks_checked(&lines[0])
+                {
                     lines[0].insert(0, '\\');
                 }
                 if kind == BlockKind::Todo {
@@ -584,7 +435,11 @@ impl Doc<'_> {
             BlockKind::Heading(l) => {
                 let mut lines = self.heading_lines(l, &b.text);
                 Self::with_anchor(&mut lines[..1], anchor.as_ref());
-                self.push(lines.join("\n"), None, None);
+                let rest = one_blank_between(lines.split_off(1));
+                self.push(lines.remove(0), None, None);
+                if !rest.is_empty() {
+                    self.push(rest.join("\n"), None, None);
+                }
                 self.section(&kids);
             }
             BlockKind::Todo | BlockKind::Numbered => {
@@ -631,8 +486,10 @@ impl Doc<'_> {
                         }
                     }
                     _ => {
-                        let mut lines = self.text_lines(&b.text);
-                        Self::with_anchor(&mut lines, anchor.as_ref());
+                        let mut lines = one_blank_between(self.text_lines(&b.text));
+                        let first = lines.iter().position(String::is_empty);
+                        let end = first.filter(|n| *n > 0).unwrap_or(lines.len());
+                        Self::with_anchor(&mut lines[..end], anchor.as_ref());
                         out.push_str(&lines.join("\n"));
                     }
                 }

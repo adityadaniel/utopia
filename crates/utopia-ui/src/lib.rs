@@ -31,5 +31,6 @@ pub mod tasks_view;
 #[allow(clippy::disallowed_methods)]
 pub mod theme;
 pub mod todo_box;
+mod vault_import;
 pub mod vim;
 pub mod workspace;

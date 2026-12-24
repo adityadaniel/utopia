@@ -5,43 +5,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use utopia_core::attach::{blob_refs, highlights, is_hash, sniff_mime};
+use utopia_core::attach::{blob_refs, highlights, is_hash, sniff_mime, BlobKind};
 use utopia_core::date::{iso, parse_unambiguous_date};
 use utopia_core::inline::{parse, Inline};
 use utopia_core::title::normalize_title;
-use utopia_core::vault::{block_label, page_document, BlockTarget, VaultLinks};
+use utopia_core::vault::{
+    block_label, names_file, page_document, sanitize_name, BlockTarget, VaultLinks,
+};
 use utopia_core::{BlockId, BlockKind, DateFormat, PageId, PageState};
 
 use crate::project::display_title;
 use crate::{Result, Store};
 
 pub const ATTACHMENT_DIR: &str = "attachments";
-
-const MAX_NAME_CHARS: usize = 120;
-
-fn sanitize(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' | '^' | '[' | ']' => '-',
-            c if c.is_control() => '-',
-            c => c,
-        })
-        .collect();
-    let s = s
-        .trim()
-        .trim_start_matches('.')
-        .trim_end_matches(['.', ' ']);
-    if s.is_empty() {
-        "untitled".into()
-    } else {
-        s.chars()
-            .take(MAX_NAME_CHARS)
-            .collect::<String>()
-            .trim_end()
-            .to_string()
-    }
-}
 
 fn claim(used: &mut HashSet<String>, base: &str, ext: &str) -> String {
     let mut name = base.to_string();
@@ -101,6 +77,14 @@ impl ExportSnapshot {
             .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
             .unwrap_or(0);
         head[..n].to_vec()
+    }
+
+    fn has_blob(&self, hash: &str) -> bool {
+        self.mem_blobs.contains_key(hash)
+            || self
+                .blob_dir
+                .as_ref()
+                .is_some_and(|d| d.join(hash).is_file())
     }
 
     fn copy_blob(&self, hash: &str, target: &Path) -> Result<()> {
@@ -176,7 +160,7 @@ impl<'a> Vault<'a> {
             let (title, st) = &pages[i];
             let base = match st.meta.daily_date {
                 Some(d) => iso(d),
-                None => sanitize(title),
+                None => sanitize_name(title),
             };
             files[i] = claim(&mut used, &base, "");
         }
@@ -260,15 +244,18 @@ impl<'a> Vault<'a> {
         let mut attachment_paths = HashMap::new();
         for (hash, name) in names {
             let (base, ext) = match split_extension(&name) {
-                Some((stem, ext)) => (sanitize(stem), format!(".{ext}")),
+                Some((stem, ext)) => (sanitize_name(stem), format!(".{ext}")),
                 None => {
-                    let clean = sanitize(&name);
+                    let clean = sanitize_name(&name);
                     let ext = extension_for(sniff_mime(&clean, &snapshot.blob_head(&hash)))
                         .map(|e| format!(".{e}"))
                         .unwrap_or_default();
                     (clean, ext)
                 }
             };
+            if !snapshot.has_blob(&hash) {
+                continue;
+            }
             let file = claim(&mut used_files, &base, &ext);
             attachment_paths.insert(hash.clone(), format!("{ATTACHMENT_DIR}/{file}"));
             attachments.push((hash, file));
@@ -291,10 +278,26 @@ impl<'a> Vault<'a> {
         }
     }
 
+    fn with_file_names(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        for r in blob_refs(text).into_iter().rev() {
+            let path = self.attachment_paths.get(&r.hash);
+            if let (BlobKind::Image | BlobKind::Pdf, Some(path)) = (r.kind, path) {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                out.replace_range(r.range, &format!("![{name}](blob:{})", r.hash));
+            }
+        }
+        out
+    }
+
     fn aliases(&self, i: usize) -> Vec<String> {
         let (title, st) = &self.snapshot.pages[i];
         let mut out = Vec::new();
         if st.meta.daily_date.is_none() && self.files[i] != *title {
+            out.push(title.clone());
+        }
+        let misread = |a: &String| *a != self.files[i] && names_file(a, &self.files[i]);
+        if out.is_empty() && st.meta.aliases.first().is_some_and(misread) {
             out.push(title.clone());
         }
         for a in &st.meta.aliases {
@@ -318,7 +321,7 @@ impl VaultLinks for Vault<'_> {
             return self.files[*i].clone();
         }
         let day = parse_unambiguous_date(target, &self.snapshot.date_format);
-        let base = day.map_or_else(|| sanitize(target), iso);
+        let base = day.map_or_else(|| sanitize_name(target), iso);
         let names_target = |i: usize| {
             let st = &self.snapshot.pages[i].1;
             match day {
@@ -346,7 +349,7 @@ impl VaultLinks for Vault<'_> {
         Some(BlockTarget {
             file: self.files[i].clone(),
             anchor,
-            label: block_label(text),
+            label: block_label(&self.with_file_names(text)),
         })
     }
 
@@ -499,24 +502,5 @@ impl Store {
     pub fn export_json(&mut self, path: &Path) -> Result<()> {
         let snapshot = self.export_snapshot()?;
         write_json(&snapshot, path)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sanitize;
-
-    #[test]
-    fn filenames_are_safe() {
-        assert_eq!(sanitize("a/b:c"), "a-b-c");
-        assert_eq!(sanitize("..hidden"), "hidden");
-        assert_eq!(sanitize("   "), "untitled");
-    }
-
-    #[test]
-    fn ex_3_no_character_obsidian_refuses_survives() {
-        assert_eq!(sanitize("Q&A? #1 ^x [[y]] a|b"), "Q&A- -1 -x --y-- a-b");
-        assert_eq!(sanitize("Mr. "), "Mr");
-        assert_eq!(sanitize("..."), "untitled");
     }
 }

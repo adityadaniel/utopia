@@ -32,6 +32,7 @@ pub(super) struct PropertyBlock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PropertyKind {
     Status,
+    LinkedStatus,
     Linked,
     Plain,
 }
@@ -51,18 +52,15 @@ pub(super) fn leading_properties(
             break;
         }
         let value = b.text[range].to_string();
-        let kind = if key.eq_ignore_ascii_case("status") {
+        let is_status = key.eq_ignore_ascii_case("status");
+        let kind = if is_status && utopia_core::inline::extract_refs(&value).is_empty() {
             PropertyKind::Status
+        } else if sole_page_link(&value).is_none() {
+            PropertyKind::Plain
+        } else if is_status {
+            PropertyKind::LinkedStatus
         } else {
-            let refs = utopia_core::inline::extract_refs(&value);
-            if refs.len() == 1
-                && refs[0].is_page_like()
-                && value.trim() == &value[refs[0].range.clone()]
-            {
-                PropertyKind::Linked
-            } else {
-                PropertyKind::Plain
-            }
+            PropertyKind::Linked
         };
         let icon = choices.resolve(&key, &value, date_format);
         out.push(PropertyBlock {
@@ -76,6 +74,15 @@ pub(super) fn leading_properties(
     out
 }
 
+fn sole_page_link(value: &str) -> Option<String> {
+    match utopia_core::inline::extract_refs(value).as_slice() {
+        [only] if only.is_page_like() && value.trim() == &value[only.range.clone()] => {
+            Some(only.target.clone())
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn page_attribute(
     kind: BlockKind,
     text: &str,
@@ -87,6 +94,26 @@ pub(super) fn page_attribute(
 }
 
 impl PageView {
+    fn property_link(&self, title: String, cx: &mut Context<Self>) -> Div {
+        div()
+            .text_color(theme(cx).link)
+            .cursor_pointer()
+            .child(title.clone())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.follow(
+                        LinkTarget::Page(title.clone()),
+                        None,
+                        e.modifiers.shift,
+                        window,
+                        cx,
+                    );
+                }),
+            )
+    }
+
     pub(super) fn render_properties(&self, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let key_w = if self.compact {
@@ -378,7 +405,7 @@ impl PageView {
     ) -> AnyElement {
         let th = theme(cx).clone();
         match p.kind {
-            PropertyKind::Status => div()
+            PropertyKind::Status | PropertyKind::LinkedStatus => div()
                 .debug_selector(|| "property-status".into())
                 .h(px(STATUS_PILL_HEIGHT))
                 .flex()
@@ -396,19 +423,19 @@ impl PageView {
                         .rounded_full()
                         .bg(th.status_progress),
                 )
-                .child(
-                    div()
+                .child(match sole_page_link(&p.value) {
+                    Some(title) => self
+                        .property_link(title, cx)
+                        .debug_selector(|| "property-status-link".into())
+                        .text_size(px(crate::theme::SMALL.size)),
+                    None => div()
                         .text_size(px(crate::theme::SMALL.size))
                         .text_color(th.ink)
                         .child(title_case(&p.value)),
-                )
+                })
                 .into_any_element(),
             PropertyKind::Linked => {
-                let title = utopia_core::inline::extract_refs(&p.value)
-                    .first()
-                    .map(|r| r.target.clone())
-                    .unwrap_or_else(|| p.value.clone());
-                let follow = title.clone();
+                let title = sole_page_link(&p.value).unwrap_or_else(|| p.value.clone());
                 div()
                     .debug_selector(|| "property-avatar-row".into())
                     .flex()
@@ -430,24 +457,8 @@ impl PageView {
                             .child(initials(&title)),
                     )
                     .child(
-                        div()
-                            .text_size(px(crate::theme::TAG.size))
-                            .text_color(th.link)
-                            .cursor_pointer()
-                            .child(title)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    this.follow(
-                                        LinkTarget::Page(follow.clone()),
-                                        None,
-                                        e.modifiers.shift,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            ),
+                        self.property_link(title, cx)
+                            .text_size(px(crate::theme::TAG.size)),
                     )
                     .into_any_element()
             }

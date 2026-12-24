@@ -1,6 +1,7 @@
 mod comments;
 mod demo;
 mod icon;
+mod import_bench;
 mod seed_phone;
 mod ui_probe;
 
@@ -435,6 +436,7 @@ fn bench(ui: bool) -> Result<()> {
         });
         res?;
         r.ms("Export Markdown + JSON, 100k blocks (G4)", 10_000.0, d);
+        import_bench::run(&mut r, dir.path(), &out)?;
         s.compact()?;
     }
     let size_mb = std::fs::metadata(&path)?.len() as f64 / (1 << 20) as f64;

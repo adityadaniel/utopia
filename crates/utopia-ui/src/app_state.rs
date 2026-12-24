@@ -56,6 +56,7 @@ pub struct AppState {
     pub last_error: Option<String>,
     /// A transient message (e.g. from a plugin), shown in the sidebar footer.
     pub notice: Option<String>,
+    pub(crate) importing: bool,
     /// Plugins from `<config>/plugins` (P2), offered in the slash menu.
     pub plugins: Vec<std::rc::Rc<utopia_plugin::Plugin>>,
     /// Pages that exist only because of a `#tag` (SB-2), cached from the index. Views read
@@ -102,6 +103,7 @@ impl AppState {
             refs_version: 0,
             last_error: None,
             notice: None,
+            importing: false,
             plugins: Vec::new(),
             tag_pages,
             dirty_since: None,

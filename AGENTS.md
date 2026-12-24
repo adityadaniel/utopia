@@ -138,6 +138,8 @@ Headless commands (`cargo run -p utopia-app -- <cmd>`, or the standalone `ut` fr
 there, never in one binary only): `doctor <file> [--rebuild]` checks
 the §10.4 invariants (exit 1 on problems); `export <file> <dir>` writes an Obsidian vault (one Markdown document per page,
 attachments in `attachments/`, PRD Appendix B.1, ADR 0016), `graph.json` and `graph.opml`; `import-roam <file> <roam.json>` imports a Roam export;
+`import-markdown <file> <dir> [--dry-run]` imports a folder of Markdown notes: a vault that `export` wrote, or a
+plain Obsidian vault (PRD Appendix B.2, ADR 0021). It only adds, and `--dry-run` works on a temporary copy;
 `capture <text…>` appends to today's note (when another process owns the graph and runs the
 API, it sends the text to that owner instead, see below); `encrypt` / `decrypt <file>` switch encryption at rest
 (`UTOPIA_DB_PASSPHRASE`, `UTOPIA_DB_NEW_PASSPHRASE`, keychain service `utopia-db`, or a
@@ -170,7 +172,7 @@ stdin without echo or from
 `flock` on the `<graph>.owner` sidecar (`utopia_store::OwnerLock`, `.owner` appended to the
 canonical path; the file stays on disk on purpose). The app (before `Store::open_with_key`,
 held as long as its store), `serve-api` and `sync --continuous` (their whole life), `capture`,
-`import-roam`, `doctor --rebuild`, `encrypt` and `decrypt` take it (the unlock screen holds it
+`import-roam`, `import-markdown`, `doctor --rebuild`, `encrypt` and `decrypt` take it (the unlock screen holds it
 too, so a re-key cannot run under it), trying for 2 s; if it stays held they write nothing and stop with
 "This graph is already open in Utopia" (the app shows it in the window). `capture` first
 sends the text to the owner (`POST /v1/capture` through the graph's discovery file, decision
@@ -199,7 +201,8 @@ content starts at the window's top edge: halve a Retina PNG's pixels and that is
 `drop <file>` (as
 from Finder),
 `ws open-pdf` / `ws highlight <page> <x> <y> <w> <h>` (area) / `ws select <page> <x0> <y0> <x1> <y1>`
-(text selection), `target main|last` (which window the steps after it drive and capture —
+(text selection), `ws import-folder <dir>` (what Import Markdown folder… does after its picker,
+which a script cannot drive), `target main|last` (which window the steps after it drive and capture —
 `last` is the most recently opened, which is how the Settings window is reached:
 `keys cmd-,; wait 800; target last; shot …`), `settings <tab>` (opens Settings on a tab by
 name — `appearance`, `keybindings`, `shortcuts`, `sync`, `assistants`, `help` — through the

@@ -13,6 +13,10 @@ usage:
   utopia doctor <file.utopia> [--rebuild]  check invariants (and rebuild the index)
   utopia export <file.utopia> <dir>     write Markdown files, graph.json and graph.opml to <dir>
   utopia import-roam <file.utopia> <roam.json>   import a Roam JSON export
+  utopia import-markdown <file.utopia> <dir> [--dry-run]
+                                         import a folder of Markdown notes (an Obsidian vault,
+                                         or what `utopia export` wrote): it only adds, and
+                                         --dry-run prints the summary and writes nothing
   utopia capture <text…>                 append a line to today's note (bind to any OS shortcut);
                                          when Utopia has the graph open, the open app writes it
   utopia serve-api <file.utopia> [addr] [--sync]
@@ -66,10 +70,11 @@ terminal, or --token-stdin / --passphrase-stdin) and are stored only in the macO
 changes), 2 Sync is Off for this graph, 3 another process owns the graph (the open app or
 serve-api already syncs it). `utopia sync --help` has the details.";
 
-pub const COMMANDS: [&str; 10] = [
+pub const COMMANDS: [&str; 11] = [
     "doctor",
     "export",
     "import-roam",
+    "import-markdown",
     "capture",
     "serve-api",
     "mcp",
@@ -169,14 +174,19 @@ pub fn open_store(graph: &Path) -> Result<Store> {
     if !graph.exists() {
         bail!("no graph at {}", graph.display());
     }
+    let pass = passphrase(graph)?;
+    Store::open_with_key(graph, pass.as_deref())
+        .with_context(|| format!("opening {}", graph.display()))
+}
+
+fn passphrase(graph: &Path) -> Result<Option<String>> {
     if !utopia_store::is_encrypted(graph) {
-        return Store::open(graph).with_context(|| format!("opening {}", graph.display()));
+        return Ok(None);
     }
-    let pass = match crate::paths::db_passphrase(graph) {
+    Ok(Some(match crate::paths::db_passphrase(graph) {
         Some(p) => p,
         None => prompt_secret("passphrase: ")?,
-    };
-    Store::open_with_key(graph, Some(&pass)).with_context(|| format!("opening {}", graph.display()))
+    }))
 }
 
 /// `utopia encrypt`: encrypt a plain graph, or change an encrypted graph's passphrase.
@@ -283,6 +293,76 @@ pub fn import_roam(graph: &Path, file: &Path) -> Result<()> {
     let r = store.import_roam_json(&json)?;
     println!("imported {} pages, {} blocks", r.pages, r.blocks);
     Ok(())
+}
+
+pub fn import_markdown(graph: &Path, dir: &Path, dry_run: bool) -> Result<()> {
+    if !dir.is_dir() {
+        bail!("no folder at {}", dir.display());
+    }
+    let _owner = take_owner(graph)?;
+    let report = if dry_run {
+        let copy = tempfile::tempdir()?;
+        let scratch = copy.path().join("graph.utopia");
+        let mut key = None;
+        if graph.exists() {
+            key = passphrase(graph)?;
+            std::fs::copy(graph, &scratch)
+                .with_context(|| format!("copying {}", graph.display()))?;
+            let wal = with_suffix(graph, "-wal");
+            if wal.exists() {
+                std::fs::copy(&wal, with_suffix(&scratch, "-wal"))
+                    .with_context(|| format!("copying {}", wal.display()))?;
+            }
+        }
+        let mut store = Store::open_with_key(&scratch, key.as_deref())
+            .with_context(|| format!("opening a copy of {}", graph.display()))?;
+        let vault = store.vault_reader().dry().read(dir)?;
+        store.import_vault(vault)?
+    } else {
+        let mut store = if graph.exists() {
+            open_store(graph)?
+        } else {
+            Store::open(graph).with_context(|| format!("opening {}", graph.display()))?
+        };
+        store.import_markdown(dir)?
+    };
+    print!("{}", import_summary(&report, dry_run));
+    Ok(())
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+fn import_summary(r: &utopia_store::MarkdownReport, dry_run: bool) -> String {
+    let lead = if dry_run {
+        "dry run, nothing was written; it would have "
+    } else {
+        ""
+    };
+    let mut out = format!(
+        "{lead}imported {} notes: {} pages created, {} appended to, {} blocks, {} attachments\n",
+        r.notes(),
+        r.created,
+        r.appended,
+        r.blocks,
+        r.attachments
+    );
+    for title in &r.appended_to {
+        out.push_str(&format!("added to the end of your page \"{title}\"\n"));
+    }
+    if r.linked > 0 {
+        out.push_str(&format!(
+            "created {} empty pages for links to notes that are not in the folder\n",
+            r.linked
+        ));
+    }
+    for (file, why) in &r.problems {
+        out.push_str(&format!("not fully mapped: {file}: {why}\n"));
+    }
+    out
 }
 
 /// What became of a capture sent to the graph's owner.
@@ -476,5 +556,63 @@ mod tests {
         assert!(s.doctor().unwrap().is_ok());
         assert!(out.join("World.md").exists());
         assert!(doctor(&dir.path().join("missing.utopia"), false).is_err());
+    }
+
+    #[test]
+    fn mi_9_a_dry_run_leaves_the_graph_file_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = dir.path().join("g.utopia");
+        {
+            let mut s = Store::open(&graph).unwrap();
+            s.create_page("Inbox").unwrap();
+            s.sync_index().unwrap();
+        }
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(vault.join("Inbox.md"), "one\n\ntwo ![[a.png]]\n").unwrap();
+        std::fs::write(vault.join("a.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let listing = || {
+            let mut names: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .filter(|n| !n.to_string_lossy().ends_with(".owner"))
+                .collect();
+            names.sort();
+            names
+        };
+        let (before, files) = (std::fs::read(&graph).unwrap(), listing());
+        import_markdown(&graph, &vault, true).unwrap();
+        assert_eq!(std::fs::read(&graph).unwrap(), before);
+        assert_eq!(listing(), files);
+        let fresh = dir.path().join("fresh.utopia");
+        import_markdown(&fresh, &vault, true).unwrap();
+        assert!(!fresh.exists());
+
+        import_markdown(&graph, &vault, false).unwrap();
+        assert!(doctor(&graph, false).unwrap());
+        assert!(dir.path().join("g.blobs").is_dir());
+        assert!(import_markdown(&graph, &dir.path().join("nowhere"), false).is_err());
+    }
+
+    #[test]
+    fn mi_1_the_summary_names_every_file_it_could_not_map() {
+        let report = utopia_store::MarkdownReport {
+            created: 2,
+            appended: 1,
+            appended_to: vec!["Inbox".into()],
+            linked: 1,
+            blocks: 9,
+            attachments: 1,
+            problems: vec![("a.md".into(), "why".into())],
+            pages: Vec::new(),
+        };
+        assert_eq!(
+            import_summary(&report, false),
+            "imported 3 notes: 2 pages created, 1 appended to, 9 blocks, 1 attachments\n\
+             added to the end of your page \"Inbox\"\n\
+             created 1 empty pages for links to notes that are not in the folder\n\
+             not fully mapped: a.md: why\n"
+        );
+        assert!(import_summary(&report, true).starts_with("dry run, nothing was written"));
     }
 }

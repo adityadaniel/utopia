@@ -75,6 +75,21 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+pub(crate) fn write_blob_file(dir: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
+    let dst = dir.join(hash);
+    if dst.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".{hash}.{}.tmp", std::process::id()));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, &dst)?;
+    Ok(())
+}
+
 impl Store {
     /// Where this graph's blobs live, `None` for in-memory graphs.
     pub fn blob_dir(&self) -> Option<PathBuf> {
@@ -133,17 +148,7 @@ impl Store {
                 self.mem_blobs.insert(hash.to_string(), bytes.to_vec());
             }
             Some(dir) => {
-                let dst = dir.join(hash);
-                if dst.exists() {
-                    return Ok(());
-                }
-                std::fs::create_dir_all(&dir)?;
-                let tmp = dir.join(format!(".{hash}.{}.tmp", std::process::id()));
-                let mut f = std::fs::File::create(&tmp)?;
-                f.write_all(bytes)?;
-                f.sync_all()?;
-                drop(f);
-                std::fs::rename(&tmp, &dst)?;
+                write_blob_file(&dir, hash, bytes)?;
             }
         }
         Ok(())
@@ -151,7 +156,7 @@ impl Store {
 
     /// Record bytes this device now has. `uploaded` is sticky; a restored file revives a
     /// lost row to pending, because the same bytes under the same hash are the same blob.
-    fn record(&self, a: &Attachment, state: BlobState) -> Result<()> {
+    pub(crate) fn record(&self, a: &Attachment, state: BlobState) -> Result<()> {
         self.conn.execute(
             "INSERT INTO attachment(hash, name, mime, size, created_at, state, lost_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)

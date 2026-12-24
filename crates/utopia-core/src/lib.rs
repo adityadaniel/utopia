@@ -14,6 +14,7 @@ pub mod title;
 pub mod tree;
 pub mod undo;
 pub mod vault;
+pub mod vault_import;
 pub mod vim;
 
 pub use command::{BlockKind, Command, DocDelta, PageKind, PageMeta, TextEdit};

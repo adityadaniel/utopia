@@ -11,6 +11,7 @@ mod rebuild;
 mod ref_edit;
 mod reference_items;
 mod references;
+mod vault;
 pub use references::RefContext;
 mod row;
 

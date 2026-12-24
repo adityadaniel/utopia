@@ -25,20 +25,18 @@ pub fn display_title(st: &PageState, fmt: &DateFormat) -> String {
 pub fn resolve_page_key(conn: &Connection, key: &str, fmt: &DateFormat) -> Result<Option<PageId>> {
     if let Some(d) = parse_unambiguous_date(key, fmt) {
         return Ok(conn
-            .query_row(
+            .prepare_cached(
                 "SELECT id FROM page WHERE kind='daily' AND daily_date=?1 AND deleted_at IS NULL",
-                [iso(d)],
-                |r| r.get::<_, String>(0),
-            )
+            )?
+            .query_row([iso(d)], |r| r.get::<_, String>(0))
             .optional()?
             .map(PageId));
     }
     if let Some(id) = conn
-        .query_row(
+        .prepare_cached(
             "SELECT id FROM page WHERE title_key=?1 AND kind='page' AND deleted_at IS NULL",
-            [key],
-            |r| r.get::<_, String>(0),
-        )
+        )?
+        .query_row([key], |r| r.get::<_, String>(0))
         .optional()?
     {
         return Ok(Some(PageId(id)));
@@ -46,12 +44,11 @@ pub fn resolve_page_key(conn: &Connection, key: &str, fmt: &DateFormat) -> Resul
     // Aliases may live on daily pages (a normal page merged into a date, §5.5); they are
     // explicit names, never date renderings, so they stay reachable.
     Ok(conn
-        .query_row(
+        .prepare_cached(
             "SELECT a.page_id FROM alias a JOIN page p ON p.id = a.page_id
              WHERE a.alias_key=?1 AND p.deleted_at IS NULL ORDER BY a.page_id LIMIT 1",
-            [key],
-            |r| r.get::<_, String>(0),
-        )
+        )?
+        .query_row([key], |r| r.get::<_, String>(0))
         .optional()?
         .map(PageId))
 }
@@ -60,6 +57,7 @@ pub fn resolve_page_key(conn: &Connection, key: &str, fmt: &DateFormat) -> Resul
 /// which references need re-resolution (FR-3.12).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PageKeys {
+    pub known: bool,
     pub live: bool,
     pub title_key: String,
     pub daily_date: Option<String>,
@@ -89,6 +87,7 @@ pub fn page_keys(conn: &Connection, page: &PageId) -> Result<PageKeys> {
         .query_map([page.as_str()], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(PageKeys {
+        known: true,
         live,
         title_key,
         daily_date,
@@ -202,6 +201,7 @@ pub struct Projector<'a> {
 /// What changed about page identity during a batch of projections.
 #[derive(Debug, Default)]
 pub struct ResolutionWork {
+    pub new_pages: HashSet<PageId>,
     pub keys: HashSet<String>,
     pub pages: HashSet<PageId>,
     /// Destination pages whose reference edges this write changed (SB-2). Only these need
@@ -228,6 +228,9 @@ impl Projector<'_> {
         let before = page_keys(self.conn, &st.page_id)?;
         self.project_page_row(st)?;
         let after = page_keys(self.conn, &st.page_id)?;
+        if !before.known {
+            work.new_pages.insert(st.page_id.clone());
+        }
         if before != after {
             work.pages.insert(st.page_id.clone());
             for k in [&before.title_key, &after.title_key]
@@ -374,7 +377,11 @@ impl Projector<'_> {
     }
 
     fn project_all_blocks(&self, st: &PageState, work: &mut ResolutionWork) -> Result<()> {
-        let existing = load_rows(self.conn, &st.page_id)?;
+        let existing = if work.new_pages.contains(&st.page_id) {
+            HashMap::new()
+        } else {
+            load_rows(self.conn, &st.page_id)?
+        };
         // Stale rows first, deepest first, so no delete strands a child.
         let mut stale: Vec<(&String, &Row)> = existing
             .iter()

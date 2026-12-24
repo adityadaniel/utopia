@@ -124,6 +124,11 @@ fn mc_4_import_roam_and_doctor_rebuild_stop_while_owned() {
             roam.display().to_string(),
         ],
         vec![
+            "import-markdown".to_string(),
+            fresh.display().to_string(),
+            s.root.display().to_string(),
+        ],
+        vec![
             "doctor".to_string(),
             s.graph.display().to_string(),
             "--rebuild".to_string(),

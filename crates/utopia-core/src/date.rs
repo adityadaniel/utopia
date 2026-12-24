@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use chrono::{Datelike, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +41,9 @@ const BUILTIN_FORMATS: &[&str] = &[
     "d MMM yyyy",
     "EEEE, MMMM do, yyyy",
 ];
+
+static BUILTIN_PIECES: LazyLock<Vec<Vec<Piece>>> =
+    LazyLock::new(|| BUILTIN_FORMATS.iter().map(|f| tokenize(f)).collect());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tok {
@@ -152,8 +157,8 @@ pub fn parse_unambiguous_date(s: &str, graph_format: &DateFormat) -> Option<Naiv
     if let Some(d) = parse_iso(s) {
         return Some(d);
     }
-    for f in BUILTIN_FORMATS {
-        if let Some(d) = parse_with(&tokenize(f), s) {
+    for pieces in BUILTIN_PIECES.iter() {
+        if let Some(d) = parse_with(pieces, s) {
             return Some(d);
         }
     }
