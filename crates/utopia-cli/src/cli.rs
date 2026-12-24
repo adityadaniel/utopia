@@ -350,6 +350,9 @@ fn import_summary(r: &utopia_store::MarkdownReport, dry_run: bool) -> String {
         r.blocks,
         r.attachments
     );
+    for title in &r.appended_to {
+        out.push_str(&format!("added to the end of your page \"{title}\"\n"));
+    }
     if r.linked > 0 {
         out.push_str(&format!(
             "created {} empty pages for links to notes that are not in the folder\n",
@@ -596,6 +599,7 @@ mod tests {
         let report = utopia_store::MarkdownReport {
             created: 2,
             appended: 1,
+            appended_to: vec!["Inbox".into()],
             linked: 1,
             blocks: 9,
             attachments: 1,
@@ -605,6 +609,7 @@ mod tests {
         assert_eq!(
             import_summary(&report, false),
             "imported 3 notes: 2 pages created, 1 appended to, 9 blocks, 1 attachments\n\
+             added to the end of your page \"Inbox\"\n\
              created 1 empty pages for links to notes that are not in the folder\n\
              not fully mapped: a.md: why\n"
         );

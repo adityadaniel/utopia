@@ -56,6 +56,14 @@ paragraphs and sections back into blocks.
     normal limit stays for typing, because the WAL reaches the disk for certain only at that
     moment.
 
+11. **A note's title is its name, without the folder (MI-4).** The first version used
+    `Folder/Note`. In a real vault that filled every title and link, and a new `[[Note]]` made
+    an empty page. Now the folder is in the title only when two notes have the same name.
+    Else it is kept as a `folder::` property, so it is not lost. The export does not read that
+    property: it writes one flat folder, as before (the owner's decision). The price is that a
+    note can have the name of a page that is already in the graph and is then added to it
+    (MI-6), so the summary and `--dry-run` name those pages.
+
 ## What a plain Obsidian vault keeps and loses
 
 | In the vault | In Utopia |
@@ -63,6 +71,7 @@ paragraphs and sections back into blocks.
 | Paragraphs, lists, tasks, quotes, fenced code, `#` to `###` | The same block kinds |
 | `####` to `######` | A `###` heading; it still nests by its real level; reported |
 | Callouts, tables, footnotes, HTML, `%%comments%%`, `---` | Plain text, every line kept |
+| The folder of a note | A `folder::` property, or part of the title when two notes share a name |
 | Frontmatter `tags` | A `tags:: #a #b` block at the top |
 | Other frontmatter keys | A `key:: value` block; nested YAML keeps its lines |
 | `[text](Note.md)`, `![](image.png)` | A page link, an attachment |

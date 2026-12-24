@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 use utopia_core::attach::sniff_mime;
 use utopia_core::date::{iso, parse_iso, parse_unambiguous_date};
+use utopia_core::inline::attribute;
 use utopia_core::text::nfc;
 use utopia_core::title::{clean_title, normalize_title};
 use utopia_core::vault::names_file;
@@ -33,6 +34,7 @@ pub struct VaultReader {
 pub(super) struct NoteFile {
     pub path: String,
     pub title: String,
+    title_with_folder: Option<String>,
     pub day: Option<NaiveDate>,
     pub aliases: Vec<String>,
     pub blocks: Vec<NoteBlock>,
@@ -196,7 +198,8 @@ fn read_note(path: &str, src: &str, problems: &mut Vec<(String, String)>) -> Not
             anchors.entry(id.to_lowercase()).or_insert(i);
         }
     }
-    let own = clean_title(&nfc(&real.unwrap_or(whole)));
+    let title_with_folder = (real.is_none() && stem != whole).then(|| clean_title(&whole));
+    let own = clean_title(&nfc(&real.unwrap_or(stem)));
     NoteFile {
         path: path.to_string(),
         title: if own.is_empty() {
@@ -204,11 +207,65 @@ fn read_note(path: &str, src: &str, problems: &mut Vec<(String, String)>) -> Not
         } else {
             own
         },
+        title_with_folder,
         day,
         aliases: note.aliases,
         blocks: note.blocks,
         ids: HashMap::new(),
         anchors,
+    }
+}
+
+impl NoteFile {
+    fn keep_folder(&mut self) {
+        let dir = folder(&self.path);
+        let is_folder = |b: &NoteBlock| {
+            attribute(&b.text).is_some_and(|(key, _)| key.eq_ignore_ascii_case(FOLDER_KEY))
+        };
+        if dir.is_empty() || self.day.is_some() || self.blocks.iter().any(is_folder) {
+            return;
+        }
+        let at = self
+            .blocks
+            .iter()
+            .take_while(|b| {
+                b.parent.is_none() && b.kind != BlockKind::Code && attribute(&b.text).is_some()
+            })
+            .count();
+        let at = self
+            .blocks
+            .iter()
+            .filter_map(|b| b.parent)
+            .min()
+            .map_or(at, |first_parent| at.min(first_parent));
+        let block = NoteBlock {
+            text: format!("{FOLDER_KEY}:: {}", nfc(dir)),
+            parent: None,
+            kind: BlockKind::Bullet,
+            checked: false,
+            id: None,
+        };
+        for b in &mut self.blocks {
+            b.parent = b.parent.map(|p| p + usize::from(p >= at));
+        }
+        for block in self.anchors.values_mut() {
+            *block += usize::from(*block >= at);
+        }
+        self.blocks.insert(at, block);
+    }
+}
+
+fn settle_folders(notes: &mut [NoteFile]) {
+    let mut same_title: HashMap<String, usize> = HashMap::new();
+    for note in notes.iter() {
+        *same_title.entry(normalize_title(&note.title)).or_default() += 1;
+    }
+    for note in notes {
+        let is_shared = same_title[&normalize_title(&note.title)] > 1;
+        match note.title_with_folder.take() {
+            Some(title) if is_shared && note.day.is_none() => note.title = title,
+            _ => note.keep_folder(),
+        }
     }
 }
 
@@ -254,6 +311,7 @@ impl VaultReader {
             }
             notes.push(note);
         }
+        settle_folders(&mut notes);
         let mut vault = MarkdownVault {
             note_names: Names::of(notes.iter().map(|n| without_md(&n.path).unwrap_or(&n.path))),
             file_names: Names::of(files.iter().map(|f| f.path.as_str())),
@@ -320,6 +378,8 @@ impl VaultReader {
         Ok(())
     }
 }
+
+const FOLDER_KEY: &str = "folder";
 
 const NOT_LINKED: &str = "is not linked from a note, so it was not imported";
 

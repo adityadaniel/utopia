@@ -22,6 +22,7 @@ use vault::{count, in_file, StoredFile};
 pub struct MarkdownReport {
     pub created: usize,
     pub appended: usize,
+    pub appended_to: Vec<String>,
     pub linked: usize,
     pub blocks: usize,
     pub attachments: usize,
@@ -77,6 +78,8 @@ impl MarkdownImport {
         self.report.pages = self.pages.into_values().collect();
         self.report.problems = self.vault.problems;
         self.report.problems.sort();
+        self.report.appended_to.sort();
+        self.report.appended_to.dedup();
         self.report
     }
 
@@ -195,6 +198,8 @@ impl Store {
         let page = match (known, note.day) {
             (Some(page), _) => {
                 import.report.appended += 1;
+                let title = self.page_state(&page)?.meta.title.clone();
+                import.report.appended_to.push(title);
                 page
             }
             (None, day) => {

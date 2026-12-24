@@ -48,6 +48,10 @@ without `--dry-run` does it. The folder can be what `ut export` wrote or a plain
 
 - It only adds. A page that exists gets the blocks after its own, and a repeat import adds
   every block again. There is no undo, so show the user the dry run first.
+- A note's title is its file name. Its folder becomes a `folder::` property, or part of the title
+  (`Folder/Note`) when two notes have the same name. A note with the name of a page that is
+  already in the graph goes to the end of that page: the summary names each one (`added to the
+  end of your page "Books"`). `ut export` writes one flat folder and does not use `folder::`.
 - The `.md` files are read, not `graph.json`. Ids that nothing referenced and the created
   times are not in them, so they are new.
 - It creates the graph when the file does not exist, and it stops when the app has it open.

@@ -451,6 +451,7 @@ fn mi_4_titles_come_from_the_alias_the_file_and_the_folder() {
     let report = s.import_markdown(&root).unwrap();
     healthy(&mut s);
     assert_eq!((report.created, report.appended), (4, 1));
+    assert_eq!(report.appended_to, [""; 0]);
     let qa = s.find_page("Q&A?").unwrap();
     assert!(qa.is_some() && qa == s.find_page("other").unwrap());
     assert_eq!(
@@ -462,6 +463,67 @@ fn mi_4_titles_come_from_the_alias_the_file_and_the_folder() {
         ["[[Atlas]] [[Work/Atlas]] [[Q&A?]] [[other]]"]
     );
     assert_eq!(outline(&mut s, "2026-12-01"), ["first", "second"]);
+}
+
+#[test]
+fn mi_4_a_note_in_a_folder_has_a_short_title_and_keeps_its_folder_as_a_property() {
+    let dir = tempfile::tempdir().unwrap();
+    let book =
+        "---\nauthor: \"[[Kevin Kelly]]\"\nyear: 1992\n---\n## Quotes ^q\n- one ^o\n\nend ^e\n";
+    let root = vault(
+        dir.path(),
+        &[
+            ("References/Out of Control.md", book),
+            ("People/Kevin Kelly.md", "- top\n  - child ^c\n"),
+            (
+                "Notes/deep/Log.md",
+                "[[Out of Control]] [[References/Out of Control|the book]] [[References/Out of Control|Out of Control]] [[Out of Control#^o]] [[Kevin Kelly#^c]]\n",
+            ),
+            ("Notes/Mine.md", "---\nfolder: my own\n---\ntext\n"),
+            ("Daily/2026-12-01.md", "a day\n"),
+            ("a/Same.md", "in a\n"),
+            ("b/same.md", "in b, see [[a/Same]]\n"),
+        ],
+    );
+    let mut s = graph(dir.path(), "g");
+    s.import_markdown(&root).unwrap();
+    healthy(&mut s);
+    let outlines = [
+        (
+            "Out of Control",
+            vec![
+                "author:: [[Kevin Kelly]]",
+                "year:: 1992",
+                "folder:: References",
+                "Quotes",
+                "  one",
+                "  end",
+            ],
+        ),
+        ("Kevin Kelly", vec!["folder:: People", "top", "  child"]),
+        (
+            "Log",
+            vec![
+                "folder:: Notes/deep",
+                "[[Out of Control]] the book ([[Out of Control]]) [[Out of Control]] ((o)) ((c))",
+            ],
+        ),
+        ("Mine", vec!["folder:: my own", "text"]),
+        ("2026-12-01", vec!["a day"]),
+        ("a/Same", vec!["in a"]),
+        ("b/same", vec!["in b, see [[a/Same]]"]),
+    ];
+    for (title, want) in outlines {
+        assert_eq!(outline(&mut s, title), want, "{title}");
+    }
+    for old in ["References/Out of Control", "Same"] {
+        assert!(s.find_page(old).unwrap().is_none(), "{old}");
+    }
+    let out = dir.path().join("out");
+    export(&mut s, &out);
+    assert!(out.join("Out of Control.md").is_file());
+    assert!(!out.join("References").exists());
+    round_trip(&mut s, dir.path());
 }
 
 #[test]
@@ -490,6 +552,7 @@ fn mi_6_an_existing_page_is_only_appended_to() {
     let report = s.import_markdown(&root).unwrap();
     healthy(&mut s);
     assert_eq!((report.created, report.appended, report.blocks), (0, 1, 2));
+    assert_eq!(report.appended_to, ["Inbox"]);
     assert_eq!(
         outline(&mut s, "Inbox"),
         ["Mine", "  my child", "Theirs", "  their child"]
