@@ -24,6 +24,9 @@ change, and write its id in tests and comments. A change to §4 goes through the
 | `UtopiaMobile/Keychain.swift` | The secrets (Keychain), changed in place: a failed save keeps the old value and throws. `Check/main.swift` tests it through the `SecretItems` seam. |
 | `UtopiaMobile/SettingsScreen.swift` | Settings, from the gear in the Today bar: the App Icon picker (`AppIconChoice`). |
 | `UtopiaMobile/Assets.xcassets` | The asset catalog: the app icon `AppIcon`, the alternate icons `AppIcon-Moon`, `AppIcon-U` and `AppIcon-UReflected`, and a 256 px `AppIconPreview-*` picture of each for Settings. |
+| `UtopiaMobile/Redesign/` | The screens the app shows: Today, Notes, Search, the outline editor and Settings (ADR 0022). The older Today, page and compose screens are still in `UtopiaMobile/`, but nothing opens them. |
+| `UtopiaMobile/Redesign/GraphStore.swift` | The pages the views show and every edit to them. `GraphPersistence.swift` saves, reloads and syncs; `EditorRepository.swift` maps view ids to core ids and calls the core off the main actor. |
+| `ShareExtension/` | The share sheet. It writes to the app group; the app moves the items into today's note when it becomes active. |
 | `Check/main.swift` | A Swift program that runs the bindings against the real core on macOS. |
 | `project.yml`, `Makefile`, `scripts/build-core.sh` | The XcodeGen spec, the everyday tasks, and the Rust build phase. |
 | `crates/utopia-ffi` | The core the app calls (UniFFI). New calls go here, not in Swift. |
@@ -155,9 +158,9 @@ simulator, the user's preview. When an agent runs inside Bitrig:
 1. **The core decides what is a link (C1).** No Swift code parses `[[`, `#`, `((` or titles.
    Title suggestions, stored link text and the display parts of a block come from
    `utopia-ffi`.
-2. **Every write is a core call (C2).** The phone only adds to today's note, adds children
-   to a block the reader opened (`append_children`, ios-prd §4.10), and ticks to-dos (K6,
-   K9, K12). It never edits, moves or deletes a block that is in the graph.
+2. **Every write is a core call (C2).** The outline editor sends a page before and after an
+   edit to `editor_apply`, which makes the commands (ADR 0022). A date link on a to-do is
+   its start date; a deadline is a `due:: YYYY-MM-DD` child block.
 3. **Tokens only (§4.7).** A view names a `Tokens` colour; no raw colour, no shadow.
    Sizes follow Dynamic Type (`@ScaledMetric` or text styles). Touch targets are 44 × 44 pt
    or larger (G5).
@@ -190,7 +193,12 @@ Read these before you write Swift:
 
 - The app has run on the simulator only, not on an iPhone.
 - Widgets and the Control Center and Action button control (IO-2) are not built.
-- No sync round with a real relay has run from the phone (AC-9.2 to 9.5, AC-10.2, AC-10.3).
+- Sync has run from the simulator with a local `utopia-syncd`, without encryption. The
+  encrypted path is covered by `crates/utopia-ffi/tests/verified_sync.rs`. No round has run
+  from an iPhone or with a hosted relay.
+- The outline shows Markdown such as `**bold**`, `[text](url)` and `((block))` as typed.
+- The Mac's Tasks view reads the earliest date link as the due date (TK-5), so it can call a
+  to-do overdue when the phone shows only a start date.
 - Open review findings for the first build (Send and typing at the same time, a kill during
   Send, the first Send in two commits, link ranges after edits, and others) are listed in
   the pull request that added the app.

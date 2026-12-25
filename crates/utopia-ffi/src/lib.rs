@@ -16,6 +16,8 @@ use utopia_sync::{StoreDone, StoreStep, SyncEngine, SyncError, SyncReport, SyncS
 uniffi::setup_scaffolding!();
 
 mod children;
+mod editor;
+pub use editor::{EditorDay, EditorLine, EditorPage, EditorRow, EditorTarget};
 mod refs;
 mod verified;
 pub use refs::RefView;

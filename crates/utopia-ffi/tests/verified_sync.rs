@@ -205,3 +205,212 @@ fn io_10_a_phone_with_no_token_and_no_passphrase_syncs_with_a_plaintext_relay() 
     pushed(sync(&mac, &relay, None));
     assert_eq!(today_texts(&mac), vec!["plain note from the phone"]);
 }
+
+#[test]
+fn io_9_editor_round_trip_through_encrypted_relay() {
+    let relay = Relay::start();
+    let dir = tempfile::tempdir().unwrap();
+    let open = |name: &str| {
+        Graph::open(dir.path().join(name).to_string_lossy().into_owned(), None).unwrap()
+    };
+    let a = open("a.utopia");
+    let b = open("b.utopia");
+    let make = |text: &str, depth| utopia_ffi::EditorLine {
+        id: utopia_core::BlockId::new().0,
+        text: text.into(),
+        depth,
+        kind: "bullet".into(),
+        level: 0,
+        checked: false,
+        collapsed: false,
+        deadline: None,
+    };
+    let mut task = make("Write [[Draft]] [[Dec 23rd, 2026]]", 0);
+    task.kind = "todo".into();
+    task.deadline = Some("2026-12-28".into());
+    let child = make("First", 1);
+    let photo = dir.path().join("capture.txt");
+    std::fs::write(&photo, b"example attachment").unwrap();
+    let file = make(
+        &a.editor_attachment(photo.to_string_lossy().into_owned())
+            .unwrap(),
+        0,
+    );
+    let lines = vec![task.clone(), child.clone(), file.clone()];
+    let day = utopia_ffi::EditorTarget::Day {
+        date: "2026-12-25".into(),
+    };
+    let id = a
+        .editor_apply(day.clone(), vec![], lines.clone(), true, None)
+        .unwrap();
+    a.editor_apply(day, vec![], lines.clone(), true, None)
+        .unwrap();
+    assert!(pushed(sync(&a, &relay, Some(SECRET))) > 0);
+    pushed(sync(&b, &relay, Some(SECRET)));
+    let read = |g: &Graph| {
+        g.editor_pages()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .rows
+    };
+    let rows = read(&b);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].days.len(), 1);
+    assert_eq!(rows[0].days[0].link, "Dec 23rd, 2026");
+    assert_eq!(rows[0].days[0].date, "2026-12-23");
+    assert_eq!(rows[0].line.deadline, task.deadline);
+    assert_eq!(rows[1].line.depth, 1);
+    assert_eq!(
+        std::fs::read(rows[2].attachment_path.as_ref().unwrap()).unwrap(),
+        b"example attachment"
+    );
+    let pages = b.editor_pages().unwrap();
+    let day = pages.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(day.links, ["Draft", "Dec 23rd, 2026"]);
+    assert!(b.find_page("Draft".into()).unwrap().is_some());
+    task.checked = true;
+    task.deadline = None;
+    let mut moved = child.clone();
+    moved.depth = 0;
+    moved.text = "Revised".into();
+    let next = vec![moved, task];
+    let write = |old: Vec<_>, new: Vec<_>| {
+        b.editor_apply(
+            utopia_ffi::EditorTarget::Page { id: id.clone() },
+            old,
+            new,
+            false,
+            None,
+        )
+        .unwrap()
+    };
+    write(lines.clone(), next.clone());
+    pushed(sync(&b, &relay, Some(SECRET)));
+    pushed(sync(&a, &relay, Some(SECRET)));
+    let rows = read(&a);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].line.text, "Revised");
+    assert!(rows[1].line.checked);
+    assert!(rows[1].line.deadline.is_none());
+    write(next, lines);
+    assert_eq!(read(&b)[2].line.id, file.id);
+    drop(b);
+    assert_eq!(read(&open("b.utopia"))[1].line.id, child.id);
+}
+
+fn editor_line(text: &str) -> utopia_ffi::EditorLine {
+    utopia_ffi::EditorLine {
+        id: utopia_core::BlockId::new().0,
+        text: text.into(),
+        depth: 0,
+        kind: "bullet".into(),
+        level: 0,
+        checked: false,
+        collapsed: false,
+        deadline: None,
+    }
+}
+
+fn editor_write(
+    g: &Graph,
+    before: &[utopia_ffi::EditorLine],
+    after: &[utopia_ffi::EditorLine],
+    typing_in: Option<&str>,
+) -> String {
+    g.editor_apply(
+        utopia_ffi::EditorTarget::Day {
+            date: "2026-12-25".into(),
+        },
+        before.to_vec(),
+        after.to_vec(),
+        false,
+        typing_in.map(str::to_string),
+    )
+    .unwrap()
+}
+
+fn editor_texts(g: &Graph, page: &str) -> Vec<String> {
+    let pages = g.editor_pages().unwrap();
+    let rows = &pages.iter().find(|p| p.id == page).unwrap().rows;
+    rows.iter().map(|r| r.line.text.clone()).collect()
+}
+
+#[test]
+fn s2_3_7_an_edit_made_before_the_other_devices_edit_arrives_keeps_both() {
+    let relay = Relay::start();
+    let (phone, mac) = (device(), device());
+    let start = vec![editor_line("one"), editor_line("two"), editor_line("three")];
+    let page = editor_write(&phone, &[], &start, None);
+    pushed(sync(&phone, &relay, Some(SECRET)));
+    pushed(sync(&mac, &relay, Some(SECRET)));
+
+    let mut remote = start.clone();
+    remote[0].text = "zero one".into();
+    remote.remove(1);
+    remote.push(editor_line("from the mac"));
+    editor_write(&mac, &start, &remote, None);
+    pushed(sync(&mac, &relay, Some(SECRET)));
+    pushed(sync(&phone, &relay, Some(SECRET)));
+
+    let mut stale = start.clone();
+    stale[0].text = "one!".into();
+    stale[1].text = "two, still typing".into();
+    editor_write(&phone, &start, &stale, None);
+    pushed(sync(&phone, &relay, Some(SECRET)));
+    pushed(sync(&mac, &relay, Some(SECRET)));
+    let want = ["zero one!", "two, still typing", "three", "from the mac"];
+    assert_eq!(editor_texts(&phone, &page), want);
+    assert_eq!(editor_texts(&mac, &page), want);
+}
+
+#[test]
+fn ac_3_2_a_link_makes_its_page_when_the_block_is_left_not_while_it_is_typed() {
+    let phone = device();
+    let mut line = editor_line("");
+    let page = editor_write(&phone, &[], &[line.clone()], None);
+    for text in ["See [[A]]", "See [[Al]]", "See [[Alpha]]"] {
+        let before = line.clone();
+        line.text = text.into();
+        editor_write(&phone, &[before], &[line.clone()], Some(&line.id));
+    }
+    let titles = |g: &Graph| {
+        let mut t: Vec<_> = g.editor_pages().unwrap().into_iter().collect();
+        t.retain(|p| p.day.is_none());
+        t.into_iter().map(|p| p.title).collect::<Vec<_>>()
+    };
+    assert!(titles(&phone).is_empty());
+    phone.editor_commit(page, line.id).unwrap();
+    assert_eq!(titles(&phone), ["Alpha"]);
+}
+
+#[test]
+fn fr_2_9_reordering_and_nesting_keep_every_other_block_in_place() {
+    let phone = device();
+    let l: Vec<_> = ["a", "b", "c", "d"].map(editor_line).to_vec();
+    let page = editor_write(&phone, &[], &l, None);
+    let at = |ix: &[(usize, u32)]| -> Vec<_> {
+        ix.iter()
+            .map(|(i, depth)| utopia_ffi::EditorLine {
+                depth: *depth,
+                ..l[*i].clone()
+            })
+            .collect()
+    };
+    let mut before = l.clone();
+    for order in [
+        at(&[(3, 0), (0, 0), (1, 0), (2, 0)]),
+        at(&[(0, 0), (3, 1), (2, 1), (1, 0)]),
+        at(&[(2, 0), (1, 1), (0, 2), (3, 0)]),
+        at(&[(1, 0), (3, 1), (0, 1)]),
+        at(&[(0, 0), (2, 1), (1, 0), (3, 0)]),
+    ] {
+        editor_write(&phone, &before, &order, None);
+        let pages = phone.editor_pages().unwrap();
+        let rows = &pages.iter().find(|p| p.id == page).unwrap().rows;
+        let got: Vec<_> = rows.iter().map(|r| r.line.clone()).collect();
+        assert_eq!(got, order);
+        before = order;
+    }
+}

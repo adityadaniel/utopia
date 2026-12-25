@@ -178,6 +178,34 @@ pub fn apply_edit(s: &str, edit: &TextEdit) -> Option<String> {
     Some(out)
 }
 
+pub fn merge(base: &str, mine: &str, theirs: &str) -> String {
+    if mine == theirs {
+        return mine.to_string();
+    }
+    let Some(edit) = diff(base, mine) else {
+        return theirs.to_string();
+    };
+    let Some(other) = diff(base, theirs) else {
+        return mine.to_string();
+    };
+    let end = other.range.start + other.insert.len();
+    let range = if edit.range.end <= other.range.start {
+        edit.range
+    } else if edit.range.start >= other.range.end {
+        edit.range.start - other.range.end + end..edit.range.end - other.range.end + end
+    } else {
+        end..end
+    };
+    apply_edit(
+        theirs,
+        &TextEdit {
+            range,
+            insert: edit.insert,
+        },
+    )
+    .expect("both edits are cut at character boundaries of `base`")
+}
+
 pub fn toggle_mark(text: &str, sel: Range<usize>, delim: &str) -> (String, Range<usize>) {
     let dl = delim.len();
     if sel.start == sel.end {
@@ -328,6 +356,25 @@ mod tests {
         assert_eq!(carry_caret("[[Al]]", "ab日", 0), 0);
         assert_eq!(carry_caret("日本x", "日本y", 1), 0);
         assert_eq!(carry_caret("same", "same", 2), 2);
+    }
+
+    #[test]
+    fn s2_3_7_merge_keeps_both_edits() {
+        assert_eq!(
+            merge("one two", "one two!", "zero one two"),
+            "zero one two!"
+        );
+        assert_eq!(
+            merge("one two", ">one two", "one two three"),
+            ">one two three"
+        );
+        assert_eq!(merge("one", "one", "two"), "two");
+        assert_eq!(merge("one", "two", "one"), "two");
+        assert_eq!(merge("one", "two", "two"), "two");
+        assert_eq!(merge("a", "ab", "ac"), "abc");
+        assert_eq!(merge("x cat y", "x dog y", "x 日本 y"), "x 日本dog y");
+        assert_eq!(merge("日本", "日本!", "x日本"), "x日本!");
+        assert_eq!(merge("", "a", "b"), "ab");
     }
 
     #[test]

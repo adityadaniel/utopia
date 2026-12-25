@@ -19,7 +19,7 @@ DEVICE      ?=
 XCODEBUILD  := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIG) \
                -derivedDataPath $(DERIVED)
 
-.PHONY: help open project bindings sim device install check clean
+.PHONY: help open project bindings sim device install check check-shares clean
 
 help:
 	@sed -n '3,10p' Makefile | sed 's/^# //'
@@ -45,8 +45,15 @@ install: project
 	xcrun devicectl device install app --device $(DEVICE) \
 	    "$(DERIVED)/Build/Products/$(CONFIG)-iphoneos/UtopiaMobile.app"
 
-check:
+check: check-shares
 	cd $(ROOT) && cargo run -p xtask -- mobile
+
+check-shares:
+	@set -e; scratch=$$(mktemp -d); trap 'rm -rf "$$scratch"' EXIT; \
+	xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
+	    UtopiaMobile/Redesign/RedesignModels.swift UtopiaMobile/Redesign/SharedCapture.swift \
+	    Check/ShareCaptureCheck.swift -o "$$scratch/check-shares"; \
+	"$$scratch/check-shares"
 
 clean:
 	rm -rf $(PROJECT) Generated $(ROOT)/target/xcode

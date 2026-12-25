@@ -205,12 +205,16 @@ struct SyncSettingsScreen: View {
                     SecureField("Passphrase", text: $passphrase)
                 }
                 Section {
-                    Button(model.syncState.text) {
+                    Text(model.syncState.text)
+                    if let error = model.errorMessage {
+                        Text(error).foregroundStyle(Tokens.danger)
+                    }
+                    Button("Sync Now") {
                         if model.setSync(relayURL: relayURL, graphID: graphID, token: token, passphrase: passphrase) {
                             Task { await model.syncNow() }
                         }
                     }
-                    .disabled(relayURL.isEmpty || graphID.isEmpty)
+                    .disabled(relayURL.isEmpty || graphID.isEmpty || model.syncState == .syncing)
                 }
             }
             .navigationTitle("Sync")

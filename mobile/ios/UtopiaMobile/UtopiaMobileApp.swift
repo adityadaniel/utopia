@@ -11,7 +11,7 @@ struct UtopiaMobileApp: App {
         WindowGroup {
             RootScreen()
                 .environment(model)
-                .tint(Tokens.link)
+                .tint(RedesignTheme.accent)
         }
     }
 }
@@ -32,7 +32,7 @@ struct RootScreen: View {
             case .locked:
                 LockedScreen()
             case .ready:
-                TodayScreen()
+                MainTabView().environment(model.editor)
             }
         }
         .task {

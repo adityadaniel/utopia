@@ -670,11 +670,21 @@ fn mobile(ios: bool) -> Result<()> {
         "-fmodule-map-file={}",
         gen.join("utopia_ffiFFI.modulemap").display()
     );
-    let app_sources: Vec<PathBuf> = std::fs::read_dir(root.join("mobile/ios/UtopiaMobile"))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "swift"))
-        .collect();
+    fn collect_swift(dir: &Path, sources: &mut Vec<PathBuf>) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                collect_swift(&path, sources)?;
+            } else if path.extension().is_some_and(|ext| ext == "swift") {
+                sources.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut app_sources = Vec::new();
+    collect_swift(&root.join("mobile/ios/UtopiaMobile"), &mut app_sources)?;
+    app_sources.sort();
     let ios_target = "arm64-apple-ios27.0-simulator";
     let swiftc = |sdk: &str| {
         let mut c = Command::new("xcrun");
