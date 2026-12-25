@@ -24,10 +24,10 @@ What was deliberately not done:
   `block-editor-session.md` decided. Every path that ends a session (`begin` on a vanished
   block, `end`, `detach`, `focus_lost`) assigns `Autocomplete::Closed`, so the two cannot
   drift; moving it into `Editing` is a change to the session machine.
-- **Cmd+Enter on a *visible* slash menu** still creates a page out of the slash query
-  (`/hea` + Cmd+Enter → a page "hea"). That predates this machine and issues 1 and 2 do not
-  cover it; a future pass should make `accept(create = true)` refuse a `Slash` menu, since
-  "create page from query" (FR-2.17) only means something for `[[`/`#[[`/`#`.
+- **Cmd+Enter on a *visible* slash menu** does nothing: `accept(create = true)` refuses a
+  `Slash` menu, as it refuses a `Block` one, since "create page from query" (FR-2.17) only
+  means something for `[[`/`#[[`/`#`. Before, `/27th january` + Cmd+Enter made a page with
+  that name.
 - **Selection gestures still do not re-derive the menu** (`select_left/right/up/down`,
   `select_all`, `mouse_move` only `notify`). Issue 2 froze the replaced range, so they can no
   longer corrupt an accept, and re-querying the store on every drag would churn it for a menu
