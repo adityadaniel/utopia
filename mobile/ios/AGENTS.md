@@ -26,6 +26,7 @@ change, and write its id in tests and comments. A change to §4 goes through the
 | `UtopiaMobile/Assets.xcassets` | The asset catalog: the app icon `AppIcon`, the alternate icons `AppIcon-Moon`, `AppIcon-U` and `AppIcon-UReflected`, and a 256 px `AppIconPreview-*` picture of each for Settings. |
 | `UtopiaMobile/Redesign/` | The screens the app shows: Today, Notes, Search, the outline editor and Settings (ADR 0022). The older Today, page and compose screens are still in `UtopiaMobile/`, but nothing opens them. |
 | `UtopiaMobile/Redesign/GraphStore.swift` | The pages the views show and every edit to them. `GraphPersistence.swift` saves, reloads and syncs; `EditorRepository.swift` maps view ids to core ids and calls the core off the main actor. |
+| `UtopiaMobile/Redesign/LinkPanel/` | The glass list of pages at the caret (ADR 0023): one SwiftUI view, `LinkPanel`, over our own small Metal renderer. The shader is a Swift string, compiled at run time. `LinkTyping.swift` holds its state. |
 | `ShareExtension/` | The share sheet. It writes to the app group; the app moves the items into today's note when it becomes active. |
 | `Check/main.swift` | A Swift program that runs the bindings against the real core on macOS. |
 | `project.yml`, `Makefile`, `scripts/build-core.sh` | The XcodeGen spec, the everyday tasks, and the Rust build phase. |
@@ -196,7 +197,8 @@ Read these before you write Swift:
 - Sync has run from the simulator with a local `utopia-syncd`, without encryption. The
   encrypted path is covered by `crates/utopia-ffi/tests/verified_sync.rs`. No round has run
   from an iPhone or with a hosted relay.
-- The outline shows Markdown such as `**bold**`, `[text](url)` and `((block))` as typed.
+- The link panel offers the pages of the graph. A page that is named only in an unsent
+  Braindump draft is not in the list.
 - The Mac's Tasks view reads the earliest date link as the due date (TK-5), so it can call a
   to-do overdue when the phone shows only a start date.
 - Open review findings for the first build (Send and typing at the same time, a kill during

@@ -180,18 +180,6 @@ struct DraftLineItem: Identifiable, Equatable, Codable {
     }
 }
 
-struct InlineToken: Identifiable, Equatable {
-    enum Kind: Equatable {
-        case plain
-        case page(title: String)
-        case tag(name: String)
-    }
-
-    let id: Int
-    let kind: Kind
-    let text: String
-}
-
 enum RedesignRoute: Hashable {
     case page(String, highlightBlockID: UUID? = nil)
     case focusBlock(pageID: String, blockID: UUID)

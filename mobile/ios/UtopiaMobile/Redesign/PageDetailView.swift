@@ -158,7 +158,7 @@ struct BlockFocusView: View {
                                     Image(systemName: "chevron.right")
                                         .font(.caption2)
                                         .foregroundStyle(RedesignTheme.inkTertiary)
-                                    Button(ancestor.text) {
+                                    Button(store.plainText(ancestor.text)) {
                                         onNavigate(.focusBlock(pageID: page.id, blockID: ancestor.id))
                                     }
                                     .font(.caption)

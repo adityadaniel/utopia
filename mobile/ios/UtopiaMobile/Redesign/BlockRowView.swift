@@ -5,19 +5,21 @@ struct BlockRowView: View {
     @Environment(GraphStore.self) private var store
     let item: VisibleBlockItem
     let isEditing: Bool
+    let showsEditor: Bool
+    let link: LinkTyping
+    let text: Binding<String>
     let showIndentGuides: Bool
     let isCompact: Bool
     let isDimCompleted: Bool
     let isHighlighted: Bool
 
     let onTapToEdit: () -> Void
-    let onTextChange: (String) -> Void
+    let onBeginEditing: () -> Void
     let onEditDate: (TaskDateField) -> Void
     let onToggleTodo: () -> Void
     let onToggleCollapse: () -> Void
     let onReturn: () -> Void
     let onDeleteAtStart: () -> Void
-    let onTriggerLink: () -> Void
     let onFocusBlock: () -> Void
     let onAddChild: () -> Void
     let onIndent: () -> Void
@@ -27,7 +29,6 @@ struct BlockRowView: View {
     let onSetKind: (BlockKind) -> Void
     let onDelete: () -> Void
 
-    @State private var draftText: String = ""
     @State private var feedbackToggle = false
 
     private var block: BlockNode { item.block }
@@ -84,14 +85,6 @@ struct BlockRowView: View {
                 .padding(.horizontal, 4)
         )
         .contentShape(Rectangle())
-        .onAppear {
-            draftText = block.text
-        }
-        .onChange(of: block.text) { _, newValue in
-            if draftText != newValue {
-                draftText = newValue
-            }
-        }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: feedbackToggle)
         .contextMenu {
             if block.kind == .todo {
@@ -122,9 +115,7 @@ struct BlockRowView: View {
                 }
             }
             Divider()
-            if block.webURL != nil {
-                Button("Edit Link", systemImage: "link", action: onTapToEdit)
-            }
+            Button("Edit Text", systemImage: "pencil", action: onTapToEdit)
             Button("Copy Text", systemImage: "document.on.document") {
                 UIPasteboard.general.string = block.text
             }
@@ -272,26 +263,20 @@ struct BlockRowView: View {
 
     @ViewBuilder
     private var textViewOrEditor: some View {
-        if isEditing {
+        if showsEditor {
             OutlinerTextInput(
-                text: Binding(
-                    get: { draftText },
-                    set: { newValue in
-                        draftText = newValue
-                        onTextChange(newValue)
-                    }
-                ),
-                isFocused: true,
+                text: text,
+                isFocused: isEditing,
+                keepsKeyboard: true,
                 font: uiFontForKind,
-                textColor: UIColor(textColorForKind),
-                placeholder: placeholderForKind,
+                textColor: textColorForKind,
+                link: block.kind == .code ? nil : link,
                 onReturn: onReturn,
                 onDeleteAtStart: onDeleteAtStart,
-                onTriggerLink: onTriggerLink,
-                onBeginEditing: onTapToEdit
+                onBeginEditing: onBeginEditing
             )
             .overlay(alignment: .topLeading) {
-                if draftText.isEmpty {
+                if block.text.isEmpty {
                     Text(placeholderForKind)
                         .font(swiftUIFontForKind)
                         .foregroundStyle(RedesignTheme.placeholder)
@@ -300,14 +285,6 @@ struct BlockRowView: View {
             }
         } else if let name = block.attachmentName {
             Text(verbatim: name).onTapGesture(perform: onTapToEdit)
-        } else if let url = block.webURL, block.kind == .bullet {
-            Link(destination: url) {
-                Text(verbatim: block.text)
-                    .font(swiftUIFontForKind)
-                    .foregroundStyle(RedesignTheme.accent)
-                    .multilineTextAlignment(.leading)
-            }
-            .buttonStyle(.plain)
         } else {
             Group {
                 if block.text.isEmpty {
@@ -384,18 +361,20 @@ struct BlockRowView: View {
                 BlockRowView(
                     item: item,
                     isEditing: false,
+                    showsEditor: false,
+                    link: LinkTyping(),
+                    text: .constant(item.block.text),
                     showIndentGuides: true,
                     isCompact: false,
                     isDimCompleted: true,
                     isHighlighted: false,
                     onTapToEdit: {},
-                    onTextChange: { _ in },
+                    onBeginEditing: {},
                     onEditDate: { _ in },
                     onToggleTodo: {},
                     onToggleCollapse: {},
                     onReturn: {},
                     onDeleteAtStart: {},
-                    onTriggerLink: {},
                     onFocusBlock: {},
                     onAddChild: {},
                     onIndent: {},

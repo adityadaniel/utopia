@@ -76,30 +76,54 @@ struct RichInlineText: View {
         let rawText = task ? block.text.trimmingCharacters(in: .whitespaces) : block.text
         var text = Text(verbatim: "")
         var prose = AttributedString()
-        for token in GraphStore.parseTokens(in: rawText) {
-            var run = AttributedString(token.text)
-            switch token.kind {
-            case .plain:
-                break
-            case let .page(title), let .tag(title):
-                if case .page = token.kind, let day = start,
-                   title == block.scheduleLink {
-                    text = Text("\(text)\(Text(prose))\(chip(.schedule, day))")
-                    prose = AttributedString()
-                    start = nil
-                    continue
-                }
-                run.foregroundColor = isStrikethrough ? RedesignTheme.accent.opacity(0.65) : RedesignTheme.accent
-                run.link = MockLinkURL.make(title: title)
-                run.underlineStyle = .none
+        for part in parts(of: rawText) {
+            if part.kind == .page, let day = start, part.target == block.scheduleLink {
+                text = Text("\(text)\(Text(prose))\(chip(.schedule, day))")
+                prose = AttributedString()
+                start = nil
+                continue
             }
-            prose += run
+            prose += run(part)
         }
         text = Text("\(text)\(Text(prose))")
         if task, let deadline = block.dueDate {
             text = Text("\(text) \(chip(.deadline, deadline))")
         }
         return text
+    }
+
+    private func parts(of text: String) -> [EditorPart] {
+        guard block.kind == .code else { return editorParts(text: text) }
+        return [EditorPart(
+            kind: .text, text: text, target: nil, bold: false, italic: false,
+            strike: false, highlight: false, start: nil, end: nil
+        )]
+    }
+
+    private func run(_ part: EditorPart) -> AttributedString {
+        var run = AttributedString(store.shownText(part))
+        var intent: InlinePresentationIntent = []
+        if part.bold { intent.insert(.stronglyEmphasized) }
+        if part.italic { intent.insert(.emphasized) }
+        if part.kind == .code { intent.insert(.code) }
+        if !intent.isEmpty { run.inlinePresentationIntent = intent }
+        if part.strike { run.strikethroughStyle = .single }
+        if part.highlight { run.backgroundColor = RedesignTheme.highlight }
+        switch part.kind {
+        case .text:
+            break
+        case .code:
+            run.backgroundColor = RedesignTheme.tertiaryFill
+        case .block:
+            run.underlineStyle = Text.LineStyle(pattern: .dot, color: RedesignTheme.inkTertiary)
+        case .page, .tag, .link:
+            run.foregroundColor = isStrikethrough ? RedesignTheme.accent.opacity(0.65) : RedesignTheme.accent
+            run.link = part.kind == .link
+                ? part.target.flatMap { URL(string: $0) }
+                : part.target.flatMap { MockLinkURL.make(title: $0) }
+            if !part.strike { run.underlineStyle = .none }
+        }
+        return run
     }
 
     private func chip(_ field: TaskDateField, _ date: Date) -> Text {
@@ -134,6 +158,15 @@ struct RichInlineText: View {
 }
 
 #if DEBUG
+#Preview("Markdown") {
+    VStack(alignment: .leading, spacing: 12) {
+        RichInlineText(block: BlockNode(text: "[Example Domain](https://example.com) and [[Utopia]]"))
+        RichInlineText(block: BlockNode(text: "**Bold**, _italic_, ~~struck~~, ^^marked^^ and `code`"))
+    }
+    .environment(GraphStore())
+    .padding()
+}
+
 #Preview("Inline task dates") {
     let store = GraphStore()
     VStack(alignment: .leading, spacing: 12) {

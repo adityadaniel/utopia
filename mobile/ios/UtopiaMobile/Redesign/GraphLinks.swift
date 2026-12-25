@@ -2,83 +2,26 @@ import Foundation
 
 extension GraphStore {
 
-    static func parseTokens(in text: String) -> [InlineToken] {
-        var tokens: [InlineToken] = []
-        var index = text.startIndex
-        var buffer = ""
-        var tokenID = 0
-
-        func flushPlain() {
-            if !buffer.isEmpty {
-                tokens.append(InlineToken(id: tokenID, kind: .plain, text: buffer))
-                tokenID += 1
-                buffer = ""
-            }
+    static func linkedTitles(in text: String) -> [String] {
+        editorParts(text: text).compactMap { part in
+            part.kind == .page || part.kind == .tag ? part.target?.lowercased() : nil
         }
+    }
 
-        while index < text.endIndex {
-            if text[index] == "[",
-               let next = text.index(index, offsetBy: 1, limitedBy: text.endIndex),
-               next < text.endIndex,
-               text[next] == "[",
-               let searchStart = text.index(index, offsetBy: 2, limitedBy: text.endIndex),
-               let closeRange = text.range(of: "]]", range: searchStart..<text.endIndex) {
-                let title = String(text[searchStart..<closeRange.lowerBound])
-                if !title.isEmpty && !title.contains("\n") {
-                    flushPlain()
-                    tokens.append(InlineToken(id: tokenID, kind: .page(title: title), text: title))
-                    tokenID += 1
-                    index = closeRange.upperBound
-                    continue
-                }
-            }
-            if text[index] == "#" {
-                let atBoundary: Bool = {
-                    guard index > text.startIndex else { return true }
-                    let prev = text[text.index(before: index)]
-                    return prev.isWhitespace || prev.isPunctuation
-                }()
-                if atBoundary {
-                    var cursor = text.index(after: index)
-                    while cursor < text.endIndex {
-                        let ch = text[cursor]
-                        if ch.isLetter || ch.isNumber || ch == "-" || ch == "_" {
-                            cursor = text.index(after: cursor)
-                        } else {
-                            break
-                        }
-                    }
-                    let tagStart = text.index(after: index)
-                    if cursor > tagStart {
-                        let name = String(text[tagStart..<cursor])
-                        flushPlain()
-                        tokens.append(InlineToken(id: tokenID, kind: .tag(name: name), text: "#\(name)"))
-                        tokenID += 1
-                        index = cursor
-                        continue
-                    }
-                }
-            }
-            buffer.append(text[index])
-            index = text.index(after: index)
-        }
-        flushPlain()
-        return tokens
+    func plainText(_ text: String) -> String {
+        editorParts(text: text).map(shownText).joined()
+    }
+
+    func shownText(_ part: EditorPart) -> String {
+        guard part.kind == .block else { return part.text }
+        return part.target.flatMap { quotes[$0] } ?? "Block reference"
     }
 
     func suggestions(for text: String) -> [LinkSuggestion] {
         let lower = text.lowercased()
         guard !lower.isEmpty else { return [] }
         var out: [LinkSuggestion] = []
-        let existingLinks = Set(
-            Self.parseTokens(in: text).compactMap { token -> String? in
-                switch token.kind {
-                case let .page(t): t.lowercased()
-                case let .tag(n): n.lowercased()
-                case .plain: nil
-                }
-            }
-        )
+        let existingLinks = Set(Self.linkedTitles(in: text))
 
         for page in pages.values where !page.isDailyNote && page.title.count >= 3 {
             let candidates = [page.title] + page.aliases
@@ -136,14 +79,7 @@ extension GraphStore {
         for source in pages.values where source.id != pageID {
             if let links = pageLinks[source.id], links.isDisjoint(with: targetKeys) { continue }
             for block in source.blocks {
-                let tokens = Self.parseTokens(in: block.text)
-                let matches = tokens.contains { token in
-                    switch token.kind {
-                    case let .page(t): targetKeys.contains(t.lowercased())
-                    case let .tag(n): targetKeys.contains(n.lowercased())
-                    case .plain: false
-                    }
-                }
+                let matches = !targetKeys.isDisjoint(with: Self.linkedTitles(in: block.text))
                 if matches {
                     if grouped[source.id] == nil { order.append(source.id) }
                     grouped[source.id, default: []].append(

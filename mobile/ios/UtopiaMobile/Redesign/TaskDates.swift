@@ -3,7 +3,7 @@ import SwiftUI
 extension BlockNode {
     @MainActor
     var taskTitle: String {
-        GraphStore.parseTokens(in: displayText).map(\.text).joined()
+        editorParts(text: displayText).map(\.text).joined()
     }
 
     func dateSummary(on day: Date) -> String {

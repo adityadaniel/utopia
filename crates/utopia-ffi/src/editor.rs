@@ -31,6 +31,12 @@ pub struct EditorRow {
     pub attachment_path: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct EditorQuote {
+    pub block: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct EditorPage {
     pub id: String,
@@ -39,6 +45,7 @@ pub struct EditorPage {
     pub aliases: Vec<String>,
     pub updated_ms: i64,
     pub links: Vec<String>,
+    pub quotes: Vec<EditorQuote>,
     pub rows: Vec<EditorRow>,
 }
 
@@ -77,6 +84,7 @@ fn snapshot(s: &mut Store, page: PageId, updated_ms: i64) -> Result<EditorPage> 
     let mut hidden = HashSet::new();
     let mut rows = Vec::new();
     let mut links = Vec::new();
+    let mut quotes = Vec::new();
     for (id, depth) in st.live_preorder() {
         if hidden.contains(&id) {
             continue;
@@ -93,6 +101,15 @@ fn snapshot(s: &mut Store, page: PageId, updated_ms: i64) -> Result<EditorPage> 
                 .filter(|r| r.is_page_like())
                 .map(|r| r.target.clone()),
         );
+        for r in refs.iter().filter(|r| r.kind == inline::RefKind::Block) {
+            let row = s.block_row(&BlockId(r.target.clone()))?;
+            if let Some(row) = row.filter(|row| row.deleted_at.is_none()) {
+                quotes.push(EditorQuote {
+                    block: r.target.clone(),
+                    text: inline::plain_text(&row.text),
+                });
+            }
+        }
         let days = refs
             .into_iter()
             .filter(|r| r.kind == inline::RefKind::Page)
@@ -134,6 +151,7 @@ fn snapshot(s: &mut Store, page: PageId, updated_ms: i64) -> Result<EditorPage> 
         aliases: s.aliases(&page)?,
         updated_ms,
         links,
+        quotes,
         rows,
     })
 }

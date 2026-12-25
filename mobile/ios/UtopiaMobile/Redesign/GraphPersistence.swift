@@ -122,6 +122,7 @@ extension GraphStore {
             let incoming = snapshot.pages
             linkedDays.merge(snapshot.days) { _, new in new }
             pageLinks = snapshot.links
+            quotes = snapshot.quotes
             pages = incoming.mapValues(resolvingSchedules)
             recentPageIDs = recentPageIDs.filter { incoming[$0] != nil }
             if recentPageIDs.isEmpty {

@@ -18,7 +18,9 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
     @ViewBuilder let header: () -> Header
     @ViewBuilder let footer: () -> Footer
 
-    @State private var linkPickerBlockID: UUID?
+    @State private var link = LinkTyping()
+    @State private var keyboardBlockID: UUID?
+    @State private var emptiedBlockID: UUID?
     @State private var datePickerBlockID: UUID?
     @State private var taskDateRequest: TaskDateRequest?
     @State private var swipeFeedback = false
@@ -72,6 +74,13 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                         BlockRowView(
                             item: item,
                             isEditing: editingBlockID == item.block.id,
+                            showsEditor: editingBlockID == item.block.id
+                                || editingBlockID != nil && keyboardBlockID == item.block.id,
+                            link: link,
+                            text: Binding(
+                                get: { store.blockText(pageID: pageID, blockID: item.block.id) ?? item.block.text },
+                                set: { store.updateBlockText(pageID: pageID, blockID: item.block.id, text: $0) }
+                            ),
                             showIndentGuides: showIndentGuides,
                             isCompact: compactDensity,
                             isDimCompleted: dimCompletedTodos,
@@ -79,8 +88,9 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                             onTapToEdit: {
                                 editingBlockID = item.block.id
                             },
-                            onTextChange: { newText in
-                                store.updateBlockText(pageID: pageID, blockID: item.block.id, text: newText)
+                            onBeginEditing: {
+                                keyboardBlockID = item.block.id
+                                removeEmptiedBlock()
                             },
                             onEditDate: { field in
                                 taskDateRequest = TaskDateRequest(pageID: pageID, block: item.block, field: field)
@@ -106,13 +116,13 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                                     _ = withAnimation(.spring(duration: 0.2)) {
                                         store.outdent(pageID: pageID, blockID: item.block.id)
                                     }
-                                } else if item.block.text.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    let nextFocus = store.deleteBlock(pageID: pageID, blockID: item.block.id, recordUndo: false)
-                                    editingBlockID = nextFocus
+                                } else if item.block.text.trimmingCharacters(in: .whitespaces).isEmpty, !item.hasChildren {
+                                    let items = visibleItems
+                                    let at = items.firstIndex { $0.id == item.id } ?? 0
+                                    let next = at > 0 ? items[at - 1] : items.dropFirst().first
+                                    emptiedBlockID = item.id
+                                    editingBlockID = next?.id
                                 }
-                            },
-                            onTriggerLink: {
-                                linkPickerBlockID = item.block.id
                             },
                             onFocusBlock: {
                                 editingBlockID = nil
@@ -252,6 +262,9 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                 }
                 return .systemAction
             })
+            .overlay {
+                LinkPanel(link: link)
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let active = activeBlock {
                     EditorAccessoryBar(
@@ -260,6 +273,7 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                         canMoveUp: store.canMoveUp(pageID: pageID, blockID: active.id),
                         canMoveDown: store.canMoveDown(pageID: pageID, blockID: active.id),
                         currentKind: active.kind,
+                        link: link,
                         suggestions: activeSuggestions,
                         onOutdent: {
                             swipeFeedback.toggle()
@@ -288,9 +302,7 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                                 store.setBlockKind(pageID: pageID, blockID: active.id, kind: kind)
                             }
                         },
-                        onLink: {
-                            linkPickerBlockID = active.id
-                        },
+                        onLink: link.open,
                         onDate: {
                             if active.kind == .todo {
                                 taskDateRequest = TaskDateRequest(pageID: pageID, block: active, field: .schedule)
@@ -313,12 +325,17 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                 }
             }
             .onChange(of: editingBlockID) { _, id in
-                guard let id else { return }
+                guard let id else {
+                    keyboardBlockID = nil
+                    removeEmptiedBlock()
+                    return
+                }
                 withAnimation(.spring(duration: 0.25)) {
-                    proxy.scrollTo(id, anchor: .center)
+                    proxy.scrollTo(id)
                 }
             }
             .onAppear {
+                link.store = store
                 if let highlightBlockID {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         withAnimation(.spring) {
@@ -326,20 +343,6 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
                         }
                     }
                 }
-            }
-            .sheet(isPresented: Binding(
-                get: { linkPickerBlockID != nil },
-                set: { if !$0 { linkPickerBlockID = nil } }
-            )) {
-                LinkPickerSheet { selectedTitle in
-                    if let id = linkPickerBlockID,
-                       let block = store.page(id: pageID)?.blocks.first(where: { $0.id == id }) {
-                        let sep = block.text.isEmpty || block.text.hasSuffix(" ") ? "" : " "
-                        store.updateBlockText(pageID: pageID, blockID: id, text: block.text + "\(sep)[[\(selectedTitle)]] ")
-                    }
-                    linkPickerBlockID = nil
-                }
-                .presentationDetents([.medium, .large])
             }
             .sheet(item: $taskDateRequest) { request in
                 TaskDateSheet(request: request)
@@ -361,5 +364,13 @@ struct OutlineEditorList<Header: View, Footer: View>: View {
             }
         }
         .animation(.spring(duration: 0.25, bounce: 0.12), value: editingBlockID)
+    }
+
+    private func removeEmptiedBlock() {
+        guard let id = emptiedBlockID, id != editingBlockID else { return }
+        emptiedBlockID = nil
+        withAnimation(.spring(duration: 0.2)) {
+            _ = store.deleteBlock(pageID: pageID, blockID: id, recordUndo: false)
+        }
     }
 }

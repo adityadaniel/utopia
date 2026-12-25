@@ -11,7 +11,8 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString, StyledText, Subscription, Task,
     UnderlineStyle, Window,
 };
-use utopia_core::inline::{is_tag_char, page_link_text};
+use utopia_core::complete::{open_brackets, open_tag, LinkKind};
+use utopia_core::inline::page_link_text;
 use utopia_core::title::normalize_title;
 use utopia_core::undo::Caret;
 use utopia_core::{BlockId, BlockKind, PageId};
@@ -234,20 +235,12 @@ impl Autocomplete {
 /// The reference trigger the caret is inside, if any (FR-2.17).
 pub fn detect_trigger(text: &str, cursor: usize) -> Option<(AcKind, usize, String)> {
     let before = text.get(..cursor)?;
-    let after = text.get(cursor..).unwrap_or("");
-    if let Some(i) = before.rfind("[[") {
-        let q = &before[i + 2..];
-        // `[[Title]|]`: the caret is inside the closing `]]`, not in the title, so there is
-        // no query to complete; offering `Create "Title]"` there made a page with a stray
-        // bracket (FR-2.17).
-        let in_closer = q.ends_with(']') && after.starts_with(']');
-        if !q.contains("]]") && !q.contains('\n') && !in_closer {
-            return Some(if before[..i].ends_with('#') {
-                (AcKind::BracketTag, i - 1, q.to_string())
-            } else {
-                (AcKind::Page, i, q.to_string())
-            });
-        }
+    if let Some(open) = open_brackets(text, cursor) {
+        let kind = match open.kind {
+            LinkKind::BracketTag => AcKind::BracketTag,
+            _ => AcKind::Page,
+        };
+        return Some((kind, open.start, open.query));
     }
     if let Some(i) = before.rfind("((") {
         let q = &before[i + 2..];
@@ -255,15 +248,8 @@ pub fn detect_trigger(text: &str, cursor: usize) -> Option<(AcKind, usize, Strin
             return Some((AcKind::Block, i, q.to_string()));
         }
     }
-    if let Some(i) = before.rfind('#') {
-        let q = &before[i + 1..];
-        let boundary = before[..i]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_alphanumeric() && c != '#');
-        if boundary && q.chars().all(is_tag_char) {
-            return Some((AcKind::Tag, i, q.to_string()));
-        }
+    if let Some(open) = open_tag(text, cursor) {
+        return Some((AcKind::Tag, open.start, open.query));
     }
     if let Some(i) = before.rfind('/') {
         let q = &before[i + 1..];

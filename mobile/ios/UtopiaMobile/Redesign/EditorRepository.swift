@@ -4,6 +4,7 @@ struct EditorSnapshot: Sendable {
     var pages: [String: PageDocument] = [:]
     var days: [String: Date] = [:]
     var links: [String: Set<String>] = [:]
+    var quotes: [String: String] = [:]
 }
 
 actor EditorRepository {
@@ -46,6 +47,11 @@ actor EditorRepository {
         )
         pages[page.id] = id
         localPages[id] = page.id
+    }
+
+    @concurrent
+    nonisolated func complete(_ text: String, caret: Int) async -> EditorCompletion? {
+        try? graph.editorComplete(text: text, caret: UInt32(caret), limit: 20)
     }
 
     func commit(_ block: UUID, in page: String) throws {
@@ -109,6 +115,7 @@ actor EditorRepository {
                 node.attachmentPath = row.attachmentPath
                 return node
             }
+            for quote in source.quotes { result.quotes[quote.block] = quote.text }
             result.links[key] = Set(source.links.map { $0.lowercased() })
             result.pages[key] = PageDocument(
                 id: key, title: source.title, dateISO: source.day,

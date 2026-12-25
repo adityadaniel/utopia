@@ -16,6 +16,7 @@ final class GraphStore {
     var recentPageIDs: [String] = []
     private(set) var currentDay = Calendar.current.startOfDay(for: .now)
     var linkedDays: [String: Date] = [:]
+    var quotes: [String: String] = [:]
     @ObservationIgnored var pageLinks: [String: Set<String>] = [:]
 
     @ObservationIgnored weak var model: AppModel?
@@ -318,6 +319,10 @@ final class GraphStore {
         }
     }
 
+    func blockText(pageID: String, blockID: UUID) -> String? {
+        pages[pageID]?.blocks.first { $0.id == blockID }?.text
+    }
+
     func updateBlockText(pageID: String, blockID: UUID, text: String) {
         mutatePage(pageID) { page in
             guard let idx = page.blocks.firstIndex(where: { $0.id == blockID }) else { return }
@@ -332,6 +337,12 @@ final class GraphStore {
         return title
     }
 
+    func registerDay(_ day: Date, linkedAs titles: [String]) {
+        for title in titles where !title.isEmpty {
+            linkedDays[title.lowercased()] = Calendar.current.startOfDay(for: day)
+        }
+    }
+
     func resolvingSchedules(_ page: PageDocument) -> PageDocument {
         var page = page
         resolveSchedules(in: &page)
@@ -341,8 +352,8 @@ final class GraphStore {
     private func resolveSchedules(in page: inout PageDocument) {
         for i in page.blocks.indices where page.blocks[i].kind == .todo {
             let text = page.blocks[i].text
-            let link = Self.parseTokens(in: text).lazy.compactMap { token -> (String, Date)? in
-                guard case let .page(title) = token.kind,
+            let link = editorParts(text: text).lazy.compactMap { part -> (String, Date)? in
+                guard part.kind == .page, let title = part.target,
                       let day = self.linkedDays[title.lowercased()] else { return nil }
                 return (title, day)
             }.first
@@ -597,6 +608,12 @@ final class GraphStore {
             previousDepth = d
         }
         mutatePage(pageID) { page in
+            if let last = page.blocks.last, last.depth == 0, last.kind == .bullet,
+               last.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                page.blocks[page.blocks.count - 1].text = normalized[0].text
+                page.blocks[page.blocks.count - 1].kind = normalized[0].kind
+                normalized.removeFirst()
+            }
             page.blocks.append(contentsOf: normalized)
         }
         braindumpDraft = [DraftLineItem()]

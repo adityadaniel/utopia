@@ -8,7 +8,8 @@ struct BraindumpSheet: View {
     var startAsTodo = false
 
     @State private var activeLineID: UUID?
-    @State private var linkPickerLineID: UUID?
+    @State private var link = LinkTyping()
+    @State private var emptiedLineID: UUID?
     @State private var datePickerLineID: UUID?
     @State private var targetPickerOpen = false
     @State private var hapticToggle = false
@@ -101,46 +102,17 @@ struct BraindumpSheet: View {
                     .onChange(of: store.braindumpDraft.count) { _, _ in
                         if let activeLineID {
                             withAnimation(.spring(duration: 0.2)) {
-                                proxy.scrollTo(activeLineID, anchor: .bottom)
+                                proxy.scrollTo(activeLineID)
                             }
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if !suggestions.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(suggestions) { chip in
-                                Button {
-                                    applySuggestion(chip)
-                                } label: {
-                                    Label {
-                                        Text("Link \(Text(chip.displayTitle).fontWeight(.semibold))")
-                                    } icon: {
-                                        Image(systemName: chip.isDate ? "calendar" : "link")
-                                            .foregroundStyle(RedesignTheme.accent)
-                                    }
-                                    .font(.subheadline)
-                                    .foregroundStyle(RedesignTheme.ink)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        Capsule()
-                                            .fill(RedesignTheme.secondarySurface)
-                                            .overlay(
-                                                Capsule().strokeBorder(RedesignTheme.separator, lineWidth: 0.5)
-                                            )
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                    }
-                    .scrollIndicators(.hidden)
+                .overlay {
+                    LinkPanel(link: link)
                 }
+
+                LinkSuggestionBar(link: link, suggestions: suggestions, onAccept: applySuggestion)
 
                 Divider()
 
@@ -155,7 +127,7 @@ struct BraindumpSheet: View {
                         toggleActiveTodo()
                     }
                     barButton("Link page", symbol: "link", enabled: activeIndex != nil, active: false) {
-                        linkPickerLineID = activeLineID
+                        link.open()
                     }
                     barButton("Insert date", symbol: "calendar", enabled: activeIndex != nil, active: false) {
                         datePickerLineID = activeLineID
@@ -211,21 +183,7 @@ struct BraindumpSheet: View {
                     store.braindumpDraft[0].isTodo = true
                 }
                 activeLineID = store.braindumpDraft.last?.id
-            }
-            .sheet(isPresented: Binding(
-                get: { linkPickerLineID != nil },
-                set: { if !$0 { linkPickerLineID = nil } }
-            )) {
-                LinkPickerSheet { title in
-                    if let id = linkPickerLineID,
-                       let idx = store.braindumpDraft.firstIndex(where: { $0.id == id }) {
-                        let current = store.braindumpDraft[idx].text
-                        let sep = current.isEmpty || current.hasSuffix(" ") ? "" : " "
-                        store.braindumpDraft[idx].text = current + "\(sep)[[\(title)]] "
-                    }
-                    linkPickerLineID = nil
-                }
-                .presentationDetents([.medium, .large])
+                link.store = store
             }
             .sheet(isPresented: Binding(
                 get: { datePickerLineID != nil },
@@ -244,7 +202,7 @@ struct BraindumpSheet: View {
                 .presentationDetents([.medium])
             }
             .sheet(isPresented: $targetPickerOpen) {
-                LinkPickerSheet(title: "Destination", allowCreate: false) { chosenTitle in
+                PagePickerSheet(title: "Destination") { chosenTitle in
                     if let page = store.findPage(named: chosenTitle) {
                         store.braindumpTargetPageID = page.id == store.todayID ? nil : page.id
                     }
@@ -295,13 +253,16 @@ struct BraindumpSheet: View {
                     }
                 ),
                 isFocused: activeLineID == line.id,
+                keepsKeyboard: activeLineID != nil,
                 font: UIFont.preferredFont(forTextStyle: .body),
-                textColor: UIColor(RedesignTheme.ink),
-                placeholder: placeholderText(index: index, line: line),
+                textColor: RedesignTheme.ink,
+                link: link,
                 onReturn: { insertLine(after: line.id) },
                 onDeleteAtStart: { handleDeleteAtStart(for: line.id) },
-                onTriggerLink: { linkPickerLineID = line.id },
-                onBeginEditing: { activeLineID = line.id }
+                onBeginEditing: {
+                    activeLineID = line.id
+                    removeEmptiedLine()
+                }
             )
             .padding(.top, 5)
             .overlay(alignment: .topLeading) {
@@ -356,9 +317,16 @@ struct BraindumpSheet: View {
         if store.braindumpDraft[idx].depth > 0 {
             outdent(at: idx)
         } else if store.braindumpDraft[idx].isEmpty && store.braindumpDraft.count > 1 {
-            store.braindumpDraft.remove(at: idx)
-            let focusIdx = max(0, idx - 1)
-            activeLineID = store.braindumpDraft[focusIdx].id
+            emptiedLineID = id
+            activeLineID = store.braindumpDraft[idx > 0 ? idx - 1 : 1].id
+        }
+    }
+
+    private func removeEmptiedLine() {
+        guard let id = emptiedLineID, id != activeLineID else { return }
+        emptiedLineID = nil
+        withAnimation(.spring(duration: 0.2)) {
+            store.braindumpDraft.removeAll { $0.id == id && $0.isEmpty }
         }
     }
 
@@ -405,12 +373,11 @@ struct BraindumpSheet: View {
     }
 }
 
-struct LinkPickerSheet: View {
+struct PagePickerSheet: View {
     @Environment(GraphStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    var title = "Link a Page"
-    var allowCreate = true
+    let title: String
     let onSelect: (String) -> Void
 
     @State private var query = ""
@@ -425,21 +392,9 @@ struct LinkPickerSheet: View {
         return store.searchPages(trimmed)
     }
 
-    private var offersCreate: Bool {
-        allowCreate && !trimmed.isEmpty && store.findPage(named: trimmed) == nil
-    }
-
     var body: some View {
         NavigationStack {
             List {
-                if offersCreate {
-                    Button {
-                        onSelect(trimmed)
-                    } label: {
-                        Label("Create “\(trimmed)”", systemImage: "plus.circle")
-                            .foregroundStyle(RedesignTheme.accent)
-                    }
-                }
                 Section(trimmed.isEmpty ? "Recent" : "Pages") {
                     ForEach(matches) { page in
                         Button {
@@ -459,7 +414,7 @@ struct LinkPickerSheet: View {
             }
             .navigationTitle(title)
             .toolbarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: allowCreate ? "Search or create a page" : "Choose a page")
+            .searchable(text: $query, prompt: "Choose a page")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .close) { dismiss() }

@@ -6,6 +6,7 @@ struct EditorAccessoryBar: View {
     let canMoveUp: Bool
     let canMoveDown: Bool
     let currentKind: BlockKind
+    let link: LinkTyping
     let suggestions: [LinkSuggestion]
     let onOutdent: () -> Void
     let onIndent: () -> Void
@@ -20,43 +21,9 @@ struct EditorAccessoryBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !suggestions.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(suggestions) { chip in
-                            Button {
-                                onAcceptSuggestion(chip)
-                            } label: {
-                                Label {
-                                    Text("Link \(Text(chip.displayTitle).fontWeight(.semibold))")
-                                } icon: {
-                                    Image(systemName: chip.isDate ? "calendar" : "link")
-                                        .foregroundStyle(RedesignTheme.accent)
-                                }
-                                .font(.subheadline)
-                                .foregroundStyle(RedesignTheme.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(
-                                    Capsule()
-                                        .fill(RedesignTheme.secondarySurface)
-                                        .overlay(
-                                            Capsule()
-                                                .strokeBorder(RedesignTheme.separator, lineWidth: 0.5)
-                                        )
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Link \(chip.displayTitle)")
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                }
-                .scrollIndicators(.hidden)
+            LinkSuggestionBar(link: link, suggestions: suggestions, onAccept: onAcceptSuggestion)
                 .background(.regularMaterial)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
 
             Divider()
 
@@ -127,6 +94,7 @@ struct EditorAccessoryBar: View {
             .background(.bar)
         }
         .animation(.spring(duration: 0.25, bounce: 0.15), value: suggestions)
+        .animation(.spring(duration: 0.25, bounce: 0.15), value: link.completion == nil)
     }
 
     private func toolButton(
@@ -158,6 +126,7 @@ struct EditorAccessoryBar: View {
             canMoveUp: true,
             canMoveDown: false,
             currentKind: .todo,
+            link: LinkTyping(),
             suggestions: [
                 LinkSuggestion(id: "1", displayTitle: "Dana", matchedText: "dana"),
                 LinkSuggestion(id: "2", displayTitle: "Dec 25th, 2026", matchedText: "tomorrow", date: DateHelper.addingDays(1)),

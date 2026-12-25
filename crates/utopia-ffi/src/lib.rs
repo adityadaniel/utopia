@@ -17,7 +17,9 @@ uniffi::setup_scaffolding!();
 
 mod children;
 mod editor;
-pub use editor::{EditorDay, EditorLine, EditorPage, EditorRow, EditorTarget};
+mod editor_text;
+pub use editor::{EditorDay, EditorLine, EditorPage, EditorQuote, EditorRow, EditorTarget};
+pub use editor_text::{editor_parts, EditorChoice, EditorCompletion, EditorPart, EditorPartKind};
 mod refs;
 mod verified;
 pub use refs::RefView;
