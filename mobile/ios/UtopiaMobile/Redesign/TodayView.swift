@@ -41,28 +41,12 @@ struct TodayView: View {
                     store.appendBlock(to: selectedPage.id)
                 },
                 header: {
-                    VStack(alignment: .leading, spacing: 0) {
-                        dayStrip
-                        if !isTodaySelected {
-                            HStack {
-                                Text("Viewing another day")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(RedesignTheme.inkSecondary)
-                                Spacer()
-                                Button("Back to Today") {
-                                    withAnimation(.spring) {
-                                        editingBlockID = nil
-                                        store.selectedDay = Calendar.current.startOfDay(for: .now)
-                                    }
-                                }
-                                .font(.caption.weight(.semibold))
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                        }
-                        if selectedPage.openTodoCount > 0 {
-                            summaryPill
-                        }
+                    dayStrip
+                    if !isTodaySelected {
+                        otherDayBar
+                    }
+                    if selectedPage.openTodoCount > 0 {
+                        summaryPill
                     }
                 },
                 footer: {
@@ -152,6 +136,25 @@ struct TodayView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    private var otherDayBar: some View {
+        HStack {
+            Text("Viewing another day")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(RedesignTheme.inkSecondary)
+            Spacer()
+            Button("Back to Today") {
+                withAnimation(reduceMotion ? nil : .spring) {
+                    editingBlockID = nil
+                    store.selectedDay = Calendar.current.startOfDay(for: .now)
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
     }
 
     private var summaryPill: some View {
