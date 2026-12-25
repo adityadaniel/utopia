@@ -193,16 +193,15 @@ impl Daemon {
 
     /// SIGTERM, then the process's exit status and everything it logged.
     fn stop(mut self) -> (ExitStatus, String) {
-        let mut child = self.child.take().expect("running");
+        let child = self.child.take().expect("running");
         let pid = child.id() as libc::pid_t;
         // SAFETY: the process is this test's child and still running.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
-        let status = child.wait().unwrap();
-        let mut stderr = String::new();
-        if let Some(mut err) = child.stderr.take() {
-            let _ = err.read_to_string(&mut stderr);
-        }
-        (status, stderr)
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 pub mod attach;
 pub mod command;
+pub mod complete;
 pub mod date;
 pub mod error;
 pub mod graph;

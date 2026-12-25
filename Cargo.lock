@@ -7543,6 +7543,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "ulid",
  "uniffi",
  "utopia-core",
  "utopia-store",

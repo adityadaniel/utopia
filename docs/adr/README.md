@@ -27,6 +27,8 @@ is where the "why" lives. Cite an ADR from a test name, a commit or a PR, not fr
 | [0019](0019-linked-references-edited-in-place.md) | Linked References are edited in place: Enter makes a child, the right sidebar keeps click-to-open |
 | [0020](0020-no-depth-ceiling-outside-drag-and-drop.md) | Only drag-and-drop refuses depth > 12; iOS Connect needs a URL and a graph id; the MCP outline keeps kinds, can empty a block, and caps at 5,000 blocks |
 | [0021](0021-markdown-import.md) | Markdown import reads the `.md` files, as the inverse of the export |
+| [0022](0022-block-editor-on-the-phone.md) | The phone edits blocks: whole-page edits, merged text, and `due::` deadlines |
+| [0023](0023-phone-link-panel.md) | The phone completes page links in the line, on a small Metal glass panel | `mobile/ios/UtopiaMobile/Redesign/LinkPanel`, `crates/utopia-core/src/complete.rs` |
 
 To add one: copy the shape of an existing file (Status, Context, Decision, Consequences),
 take the next number, and add a row here.
