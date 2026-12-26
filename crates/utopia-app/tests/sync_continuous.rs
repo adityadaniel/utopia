@@ -391,7 +391,9 @@ fn an_mcp_write_on_b_goes_through_the_daemon_and_reaches_a() {
     let (text, is_error) = text_of(&answer);
     assert!(!is_error, "{text}");
     mcp.finish();
-    assert_eq!(hits(&b, "zebracontinuous-mcp"), 1, "the owner wrote B");
+    wait_for("the owner's writer thread to put B on disk", || {
+        hits(&b, "zebracontinuous-mcp") == 1
+    });
 
     // The daemon nudges a round after the local write; A only has to ask.
     wait_for("A to pull the daemon's write", || {
