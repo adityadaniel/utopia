@@ -9,7 +9,7 @@ Utopia is a desktop outliner built with GPUI. This file is the visual system and
 ## 1. Principles
 
 1. **Writing first.** Body text is 16px with generous line height. Chrome (sidebar, toolbars, pinned headers) never competes with the notes: it is smaller, quieter and shorter than the content it frames.
-2. **One loud color.** Blue means "this goes somewhere" (page links, date links). Nothing else uses it, except focus rings, the active nav icon, the today marker and a control that is on (a checked checkbox, a chosen radio, a switch).
+2. **One loud color.** Blue means "this goes somewhere" (page links, date links). Nothing else uses it, except focus rings, the active nav icon, the today marker and a control that is on (a checked checkbox, a chosen radio, a switch). The sidebar's icons have their own colors (`frame` tokens, §2.1): they help to find a row, they are never text, and no icon stands next to a page title.
 3. **Quiet structure.** Nesting is shown with thin thread lines and spacing, not boxes. Dividers are 1px warm gray.
 4. **One source of truth.** Anything shown on screen is the block data itself, drawn differently. Never show the same data twice (see Properties bar).
 5. **One piece, one look.** A row, a button or a hover looks the same on every screen. A real difference is a named variant in §3, never a local tweak.
@@ -25,8 +25,14 @@ Light and dark mode define the same names. The app follows the system appearance
 | Token | Light | Dark | Use |
 |---|---|---|---|
 | `--paper` | `#FFFFFF` | `#1B1B19` | Main writing surface |
-| `--shelf` | `#F6F6F4` | `#151514` | Sidebar background |
+| `--shelf` | `#F6F6F4` | `#151514` | The rail in Settings |
 | `--well` | `#FAFAF8` | `#202020` | Reference panels, the pane scroller behind the panes |
+| `--chrome` | `#EDEDEE` | `#1E1E20` | The window frame: sidebar, top bar and the space around the cards. At 45 % over the system's sidebar material, which takes the color of the wallpaper; solid where there is no material (§3.18) |
+| `--chrome-hover` | `--ink` 4 % | same | Hover on anything that sits on `--chrome` |
+| `--chrome-selected` | `--ink` 7 % | same | Active row or button on `--chrome` |
+| `--chrome-line` | `--ink` 8 % | same | The footer's top border |
+| `--daily-icon`, `--tasks-icon` | `#D63C5E`, `#1B7FE8` | `#F27A95`, `#5AA9F8` | The icons of the two nav rows |
+| `--page-icons` | violet, teal, amber, green, blue, rose | lighter values | A page's sidebar icon. The page's id picks one of the six, so a page keeps its color on every device |
 | `--hover` | `#F1F1EE` | `#262624` | **Hover on anything that sits on `--paper` or `--well`**: rows, ghost buttons. kbd background |
 | `--selected` | `#E9E9E5` | `#2C2C29` | Active sidebar item, selected segment. Hover of a ghost button that sits inside a hoverable row (§3.4) |
 | `--nav-hover` | `#EDEDEA` | `#232322` | Hover on anything that sits on `--shelf` (sidebar rows) |
@@ -63,10 +69,11 @@ Light and dark mode define the same names. The app follows the system appearance
 | `--pdf-paper` | `#FFFFFF` | same | The sheet under a PDF page (§4.8). A document's paper does not follow the theme |
 
 Rules:
-- **Contrast.** Every pair of text and background that a component draws must reach 4.5:1 in both themes. The test `every_text_pair_reaches_contrast` in `theme.rs` holds the list; a new component adds its pairs there. `--muted` is safe on `--paper`, `--shelf`, `--well`, `--hover`, `--nav-hover` and `--code-bg` only. It fails on `--selected` (4.34:1 light, 4.26:1 dark), on `--line-soft` (4.37:1 dark) and on `--banner-bg` (4.15:1 dark), so text on an active row, a selected segment, a chip or a banner uses `--ink-3` or `--ink`, never `--muted`. For the same reason a count on a sidebar row is always `--ink-3`.
+- **Contrast.** Every pair of text and background that a component draws must reach 4.5:1 in both themes. The test `every_text_pair_reaches_contrast` in `theme.rs` holds the list; a new component adds its pairs there. `--muted` is safe on `--paper`, `--shelf`, `--well`, `--hover`, `--nav-hover` and `--code-bg` only. It fails on `--selected` (4.34:1 light, 4.26:1 dark), on `--line-soft` (4.37:1 dark) and on `--banner-bg` (4.15:1 dark), so text on an active row, a selected segment, a chip or a banner uses `--ink-3` or `--ink`, never `--muted`. For the same reason a count on a sidebar row is `--ink-3`, or `--ink-2` on the active row.
+- **On `--chrome`.** The wallpaper changes the contrast there, so `--muted` is never used on it: a quiet text is `--ink-3`, and a count on an active row is `--ink-2`.
 - **On a fill.** Text or a mark on a `--link` or `--ink` fill is `--paper` (today's cell, the check in a done checkbox, the workspace initial). Never write "white" or "black" in a rule or in the code: they do not follow the theme, and white on the dark `--link` is 2.5:1. The two tokens that are white or black on purpose are `--scrim` and `--pdf-paper`.
 - **Selected.** `--selected` is the one fill for "this is the chosen one": the active sidebar row, the selected segment, the row the keyboard is on in a menu or the palette (§3.14). Its text is `--ink`; a second text on it is `--ink-3`.
-- **Hover.** There are two hover fills: `--hover` on paper and well, `--nav-hover` on shelf. Nothing else is a hover fill. Hover is always quieter than `--selected`.
+- **Hover.** There are three hover fills: `--hover` on paper and well, `--nav-hover` on shelf, `--chrome-hover` on chrome. Nothing else is a hover fill. Hover is always quieter than `--selected`.
 - **Borders.** The three line tokens are close on purpose: each one has one role (structure, divider, control) and they are not shown side by side.
 - Page links and tags must look different in shape, not only color: links are plain blue text, tags are slate chips.
 
@@ -146,9 +153,10 @@ Two layout paddings are off the scale on purpose: the content column's 36px side
 | 6 | `RADIUS_CONTROL` | Nav items, ghost buttons, every row hover, code blocks, file chips, image previews, menus, popovers and tooltips (§3.14) |
 | 8 | `RADIUS_INPUT` | Inputs, search field, button groups, segmented controls, the palette panel (§3.15) |
 | 10 | `RADIUS_PANEL` | Panels (Linked references), the Tasks empty state, cards in Settings (§4.9) |
+| 12 | `RADIUS_CARD` | A page card (§4.3), the right panel |
 | 13 | `RADIUS_PILL` | **Round**: every pill and badge (status pill, count badge, Today pill, due label). Each is at most 26 tall, so 13 makes it fully round |
 
-No shadows anywhere. Use borders instead. The only exception is the inset focus ring on a property row being edited. A piece that floats above the page (menu, popover, tooltip, palette) separates with a fill and a 1px border, never a shadow (§3.14).
+A page card has one soft shadow (`theme::card`: black 10 % at 1px down with 3px blur, and black 7 % at 4px down with 16px blur). Nothing else has a shadow: use borders. The inset focus ring on a property row being edited is not a shadow in this sense. A piece that floats above the page (menu, popover, tooltip, palette) separates with a fill and a 1px border, never a shadow (§3.14).
 
 ### 2.5 Icons
 
@@ -227,27 +235,27 @@ From top to bottom:
 1. **Workspace row:** the sidebar's part of the window's top band (§3.18): 52 tall, level with the top bar, so the sidebar has no top padding above it. The traffic lights sit at its left end. Then the 24px `--ink` square with the initial in `--paper`, the workspace name (15/600), a chevron-down for switching workspaces, and a collapse-sidebar icon button on the right.
 2. **Search field:** a button that opens the command palette. Height 36, radius 8, `--paper` fill, `--line-strong` border, search icon, placeholder text "Search or jump to" in `--muted`, and `⌘K` kbd on the right.
 3. **Nav:** Daily Notes, Tasks (square-check icon, open to-do count on the right, §4.5). Each row is 34px tall, radius 6, 14px text.
-4. **Mini calendar:** month label (13/600) with prev/next buttons. A 7-column grid, weeks start on Sunday, weekday labels in Mono 11. Always 6 rows, so the sections below never move when the month changes. Day cells are 30px tall. Days of the next or previous month are `--muted`. Today: solid `--link` fill with `--paper` text at 500. Days with notes: a 4px `--link` dot under the number (`--paper` on today). Clicking a day opens that daily note.
+4. **Mini calendar:** month label (13/600) with prev/next buttons. A 7-column grid, weeks start on Sunday, weekday labels in Mono 11. Always 6 rows, so the sections below never move when the month changes. Day cells are 30px tall. Days of the next or previous month are `--ink-3`. Today: solid `--link` fill with `--paper` text at 500. Days with notes: a 4px `--link` dot under the number (`--paper` on today). Clicking a day opens that daily note.
 5. **Recent:** Mono label "RECENT", then up to 10 page rows, 32px tall, with an icon (person icon for people pages, page icon for others), the name, and the reference count on the right. The pages opened last on this Mac come first (local state, never synced), then the pages edited last, so a new device still shows what was worked on. Every other page is one ⌘K away. Pinned pages have their own "PINNED" group above it.
 6. **Tags:** Mono label "TAGS", then tag chips in a wrapping row. Shown only when a tag page exists. Tags are listed here, **not** in Pages.
 7. **Footer** (pinned to the bottom, 1px top border): an 8px status dot (`--disabled` when local only, `--success` in sync), the vault name in `--ink` 500, " · Local only", and a settings icon button.
 
 There is no "Recent days" list: the feed already shows the days.
 
-**Counts** on every sidebar row are Mono 12 `--ink-3` (not `--muted`, which fails on `--selected` and `--nav-hover`, §2.1).
+**Counts** on every sidebar row are Mono 12 `--ink-3`, `--ink-2` on the active row (§2.1). The sidebar has no fill and no border of its own: it is part of the frame.
 
 | State (nav row, page row) | Look |
 |---|---|
-| Hover | `--nav-hover` fill |
-| Active | `--selected` fill, `--ink` text at 500, icon in `--link` |
-| Active and hover | The same as Active: an active row keeps `--selected` under the pointer, so hover never makes it look less chosen |
+| Hover | `--chrome-hover` fill |
+| Active | `--chrome-selected` fill, `--ink` text at 500, the icon keeps its color |
+| Active and hover | The same as Active: an active row keeps `--chrome-selected` under the pointer, so hover never makes it look less chosen |
 | Focus (keyboard) | Focus ring (§5) |
 
 | State (calendar day cell) | Look |
 |---|---|
-| Rest | `--ink` number, Small 13, radius 6; a day of another month is `--muted` |
+| Rest | `--ink` number, Small 13, radius 6; a day of another month is `--ink-3` |
 | Has notes | A 4px `--link` dot under the number |
-| Hover | `--nav-hover` fill (the calendar sits on `--shelf`, §2.1) |
+| Hover | `--chrome-hover` fill (the calendar sits on `--chrome`, §2.1) |
 | Today | `--link` fill, `--paper` number at 500, `--paper` dot; no hover change |
 
 ### 3.3 Top bar
@@ -259,7 +267,7 @@ Back and forward icon buttons (forward is `--disabled` when there's nothing to g
 - **Title or trail.** In Single mode the top bar shows only the current title. The pages before it are history, not a place the page sits in (pages have no hierarchy), so they are not drawn as a "›" trail. Back's tooltip names the page it goes to ("Back to Atlas Launch"). In Panes mode the top bar shows the trail of open panes (§4.3), because those panes are on screen side by side.
 - **Mode label (Vim mode only).** In the right-hand group, left of the view mode control: `NORMAL`, `INSERT` or `VISUAL` in the Label role (Mono 12, UPPERCASE), `--ink-3`, no fill. A pending count or operator follows it, for example `2d` or `"_`.
 
-1px `--line-soft` bottom border.
+No fill and no border: it is part of the frame (`--chrome`, §3.18).
 
 ### 3.4 Buttons
 
@@ -576,9 +584,10 @@ Used by Settings (§4.9), the palette (§3.15), the reference filter (§3.7) and
 
 The system title bar is transparent: there is no separate strip with the window title. The traffic lights draw over the app's own **top band**, the 52px row that the top bar (§3.3) and the sidebar's workspace row (§3.2) share. The title is still set, so the Window menu and Mission Control name the window. The main window and Settings both work this way (`chrome::titlebar`).
 
+- **Frame:** the main window is transparent, and the system's sidebar material (`NSVisualEffectView`, `backdrop.rs`) is below GPUI's view. `--chrome` is drawn over it, and the sidebar and the top bar have no fill of their own. The material follows the window: it is gray when the window is not in front, and solid when the user turns on Reduce transparency. Settings keeps its solid rail.
 - **Where the lights are:** the close button's top left is at 20, 19 (`TRAFFIC_LIGHT_X`, `TRAFFIC_LIGHT_Y`), so the 14px buttons are centred on the band and start 2px inside the sidebar's 18px padding. They take 64 wide (`TRAFFIC_LIGHTS_WIDTH`: three buttons 23 apart, plus 4).
 - **Room for them:** whatever is under them starts its first control 12px after the zoom button, at x 92: the workspace square when the sidebar is open; Back (or the view's title in the graph and PDF views) when it is collapsed. The graph and PDF headers are then as tall as the top bar.
-- **Collapsed sidebar:** the rail's top 52px is the top bar carried to the window's edge (`--paper`, 1px `--line-soft` under it), so the lights never sit across the rail's border. "»" sits under it.
+- **Collapsed sidebar:** the rail is part of the frame, as the top bar is, so the lights sit on one surface. "»" sits under it.
 - **Full screen:** macOS hides the lights, so the room goes: the workspace square and Back go back to their own padding.
 - **Settings:** the rail's top 52px is left for the lights; the "Settings" caption starts under it.
 - **Title bar actions:** the empty parts of the band (the lights' room, the workspace name, the space in the top bar after the title, the rail's top) take a double-click as a title bar does (zoom or minimise, as the user set it in System Settings). Buttons in the band keep their own clicks.
@@ -587,7 +596,7 @@ The system title bar is transparent: there is no separate strip with the window 
 |---|---|
 | Window focused | The system's coloured lights |
 | Window not focused | The system's grey lights; nothing of ours changes |
-| Dark theme | The lights on `--shelf` (sidebar) or `--paper` (top bar); no token changes |
+| Dark theme | The lights on `--chrome`; no token changes |
 | A banner is showing (§3.17) | The banner is under the top bar, so the band does not move |
 
 ## 4. Screens
@@ -606,10 +615,11 @@ Pages open side by side in panes instead of replacing each other. Daily Notes is
 
 Layout:
 
-- The main area below the top bar is one horizontal scroller with `--well` as its background. Panes sit in a row inside it.
-- Each pane: fixed width 560px, full height, `--paper` background, 1px `--line` border on both sides. Each pane scrolls vertically by itself. A scroller narrower than 560 shrinks the pane to fit.
+- The main area below the top bar is one horizontal scroller on the frame. Panes sit in a row inside it, 8px (`CARD_GAP`) from the window's bottom and right edges.
+- **Separate cards** (default): each pane is a card, `--paper`, radius 12, with the card shadow, and 8px between cards. **One card** (Settings → Appearance → Open pages, `page_cards`): all panes share one card, `--well` behind them, with a 1px `--line` between panes. Single mode, Tasks, the graph, the PDF viewer and the right panel are always one card each.
+- Each pane: a fixed 560px place in the row, full height; a separate card is 552 wide in it. A pane that is partly covered is cut at the next one, so its card stays whole. Each pane scrolls vertically by itself. A scroller narrower than 560 shrinks the pane to fit.
 - Each pane sticks at `left: index × 40px`. As you scroll right, older panes stay stuck at the left edge, and newer panes slide over them (GPUI has no sticky positioning: `pane_stack::Geometry` places each pane, §7).
-- Spine: when a pane is almost fully covered by the next one (less than 80px of it shows), its visible 40px strip turns into a spine: `--well` fill, 1px `--line` right border, and the page title written top to bottom, 13/500 `--ink-2`, starting 18px from the top (one grapheme per line, upright, §7). Clicking the spine scrolls back so that pane is fully visible (`scrollLeft = index × (paneWidth − 40)`). When the window cannot hold every spine plus a whole pane, the oldest spines fold under one another at the left edge.
+- Spine: when a pane is almost fully covered by the next one (less than 80px of it shows), its visible 40px strip (32 and the gap with separate cards) turns into a spine: `--well` fill, and the page title written top to bottom, 13/500 `--ink-2`, starting 18px from the top (one grapheme per line, upright, §7). Clicking the spine scrolls back so that pane is fully visible (`scrollLeft = index × (paneWidth − 40)`). When the window cannot hold every spine plus a whole pane, the oldest spines fold under one another at the left edge.
 - Pane header: 44px tall. It holds a close (×) icon button on the right, on every pane except the first. Pane content: padding 0 40px 72px. Page title is 30/38 inside a pane, and day titles are 26/34.
 
 Behavior:
@@ -653,7 +663,7 @@ Every to-do in the graph, grouped by the page it is written on (PRD §9.2.2). It
 A second column at the right of the main area, for a page, a block or the references of the current page, next to what you are writing.
 
 - **Open and close:** the top bar toggle (tooltip "Toggle right sidebar", ⇧⌘\), a Shift-click on a link, "Toggle References" (⇧⌘B), or "Around {page}" from the graph. It starts closed.
-- **Column:** 380 wide by default, 240 to 640 (`right_sidebar_width` in `settings.json`), full height, `--well` fill, 1px `--line` on its left. A 4px strip on that edge resizes it: no fill at rest, `--link` on hover and while dragging (§6); the width is saved when the drag ends.
+- **Column:** 380 wide by default, 240 to 640 (`right_sidebar_width` in `settings.json`), a `--well` card (§2.4), 8px from the window's top, right and bottom edges. A 4px strip on that edge resizes it: no fill at rest, `--link` on hover and while dragging (§6); the width is saved when the drag ends.
 - **Header:** one row with a close icon button at the right.
 - **Order, top to bottom:** the local graph (§4.7, 400 tall), the page cards, then the inspector.
 - **Page card** (the newest first): a header row with a fold chevron, the title in Caption 500 `--muted` and a close icon button; under it the page as a compact page view (22px indent step, 90px property keys). An open card takes the free height, at least 140; a folded card is its header. 1px `--line` between cards.
@@ -674,7 +684,7 @@ A second column at the right of the main area, for a page, a block or the refere
 Pages as dots, links as lines. It takes the main area (⇧⌘G, or "Open in graph" in the page menu); Escape or opening a page gives the pane stack back. A smaller copy, "Around this page", sits at the top of the right panel (§4.6).
 
 - **Top bar** (§3.3): back button, the title "Graph" in `--ink` 500, then choice chips (§3.16) "All pages", "Around {page}" and "Journal pages".
-- **Canvas:** `--paper`.
+- **Canvas:** a `--paper` card (§4.3). The top bar above it has no fill; its quiet chips are `--ink-3`. In the right panel the graph has no card of its own.
 - **Node:** a circle, 6 to 18 across by how many links the page has. A page is `--bullet`, a daily page is `--tag-ink`. The page the graph is centred on has a 2px `--link` ring, 2px outside it.
 - **Label:** under the node, centred, Caption `--muted`. Shown for the node under the pointer, the centre page and its neighbours, and for as many of the rest as the zoom leaves room for.
 - **Link:** a `--line` stroke, 1, 2 or 3px by how many references it stands for, with an arrowhead at the target.
@@ -692,7 +702,7 @@ Pages as dots, links as lines. It takes the main area (⇧⌘G, or "Open in grap
 
 A PDF attached to a block opens in the main area (macOS). Escape or "Close" goes back.
 
-- **Ground:** `--well`.
+- **Ground:** a `--well` card (§4.3), with the header above it on the frame.
 - **Header:** padding 8 16, 1px `--line` under it: the file name in `--ink` 600, then "12 pages · 3 highlights · drag over a page to highlight" in Caption `--muted`, and at the right the quiet controls "Open in Preview" (when the file is on this device) and "Close".
 - **Page:** 720 wide, as tall as the page's shape gives, centred, 8px above and below, `--pdf-paper` fill, 1px `--line` border. The crosshair cursor.
 - **Highlight:** `--pdf-highlight` rectangles, one for each line of the quoted text. The pointer cursor; a click opens the highlight's block in the right panel (§4.6).
@@ -711,7 +721,7 @@ A second window (⌘,), 1100 × 760, at least 900 × 520, titled "Settings". Pre
 
 The tabs:
 
-- **Appearance:** cards Font, SF Pro variants (only with the System font: a preview sentence in H1 size with the variants in force, then a wrap of 130 px tiles, each the variant's glyph in H1 size over its name in Caption, `--link` border and `--line-soft` fill when on, then the default and a quiet "Reset" when the set differs from it), Density and Indent (radio rows, §3.16; a font's sample line is set in that font; an indent's help is "45 px per level"), Editor ("Smooth caret movement" switch, §2.6), References ("Children shown", a segmented control 0 to 3), Pinned pages (how many, and a quiet "Clear"), Right sidebar (a quiet "Reset to 380 px").
+- **Appearance:** cards Font, SF Pro variants (only with the System font: a preview sentence in H1 size with the variants in force, then a wrap of 130 px tiles, each the variant's glyph in H1 size over its name in Caption, `--link` border and `--line-soft` fill when on, then the default and a quiet "Reset" when the set differs from it), Density, Indent and Open pages (Separate cards or One card, §4.3) (radio rows, §3.16; a font's sample line is set in that font; an indent's help is "45 px per level"), Editor ("Smooth caret movement" switch, §2.6), References ("Children shown", a segmented control 0 to 3), Pinned pages (how many, and a quiet "Clear"), Right sidebar (a quiet "Reset to 380 px").
 - **Keybindings:** a "Vim mode" row above the list: the label, the help "Modal editing. Normal mode for motions and commands, Insert mode to type.", and a segmented control Standard | Vim (§3.16); then a line of help ("Click a key, then press the new one.") with a quiet "Reset All" at the right; a filter text field ("name, description or key"); then one card for each category, one row for each action with its key chip (§3.16). "No match" is one line in Caption `--muted`.
 - **Shortcuts:** the same filter and cards, to read, not to change: the keys are Mono 12 `--muted` at the right of each row.
 - **Sync:** the mode (a segmented control: Off, Relay, Nearby Mac, Shared folder); the text fields the mode needs (address, token, passphrase, folder; the two secrets are masked, and a blank one keeps the saved value); then "Apply" (it reads "Working…" while it runs), "Test connection" and "Connect another device"; then one status line in `--muted`. A notice in `--warning` names the environment variables that override the saved settings; Apply is disabled while they do. Below the Live updates card, the **Sync log** card (a card, §4.9): a first row with a line of help in Caption `--muted` and a quiet "Copy" at the right (it reads "Copied" after a click, and it is not shown when there is nothing to copy); then one row for each of the last 20 rounds of the open graph, newest first. A row's first line is the time in Mono 12 `--muted`, the outcome in Small (`--ink` for "Synced", `--danger` for a problem) and the counts in Small `--muted`; under it the raw error in the Code role `--ink-2`, wrapped; under that, for the errors it knows, a hint in Caption `--muted`. "Loading…" and "No sync rounds yet." are one row in Caption `--muted`; a log that cannot be read is one row in Caption `--danger`. The file is read when the tab opens, and a round from the app adds its row at once. (Chosen 2026-12-02, so that a sync failure such as a carrier's DNS block can be seen without a terminal.)
@@ -798,3 +808,11 @@ This spec was first written in web terms. GPUI does not have all of them. When a
 | `text-overflow: ellipsis` | `.truncate()` on a single-line element; a run of styled text adds its own "…" |
 | A transition | Only the motion tokens in §2.6 |
 | URL state | Device-local state (`local_state`), never the CRDT (architecture rule 9) |
+
+## 8. Decisions log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-26 | The window is a tinted frame with the pages on cards (radius 12, one soft shadow, 8px apart) | The owner chose the Craft direction from the design jig: the app worked well but was not pleasant to use every day |
+| 2026-12-26 | Open pages are separate cards by default, and Settings → Appearance → Open pages can join them in one card | The owner chose separate cards and asked for a setting |
+| 2026-12-26 | Color icons in the sidebar, no icon next to a page title | The owner's choice. Color helps to find a row; the title stays quiet |

@@ -246,7 +246,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
-            cx.set_global(Theme::for_window(window.appearance()));
+            utopia_ui::backdrop::follow_appearance(window, cx);
             cx.notify();
         });
         // The first state is decided before the root exists, so the placeholder
@@ -530,7 +530,9 @@ impl Render for Root {
         let density = utopia_ui::appearance::density(cx);
         let shell = div()
             .size_full()
-            .bg(th.paper)
+            .when(!matches!(self.state, RootState::Ready(_)), |d| {
+                d.bg(th.paper)
+            })
             .text_color(th.ink)
             .text_size(px(density.text_size()))
             .line_height(px(density.line_height()))
@@ -801,11 +803,12 @@ fn run_app(graph: Option<PathBuf>) -> anyhow::Result<()> {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(utopia_ui::chrome::titlebar("Utopia")),
+            window_background: utopia_ui::backdrop::window_background(),
             window_min_size: Some(size(px(960.), px(480.))),
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
-            cx.set_global(Theme::for_window(window.appearance()));
+            utopia_ui::backdrop::follow_appearance(window, cx);
             cx.new(|cx| Root::new(graph, config, mode, window, cx))
         });
         if let Err(e) = opened {

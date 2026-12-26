@@ -4,6 +4,7 @@ pub mod actions;
 pub mod app_state;
 pub mod appearance;
 pub mod assistants;
+pub mod backdrop;
 pub mod calendar;
 pub mod chrome;
 pub mod editor;

@@ -13,7 +13,7 @@ use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::pane_stack::{Entry, ViewMode};
 use utopia_ui::rich::LinkTarget;
-use utopia_ui::theme::{Theme, PANE_SPINE, PANE_WIDTH, SIDEBAR_WIDTH};
+use utopia_ui::theme::{Theme, CARD_GAP, PANE_SPINE, PANE_WIDTH, SIDEBAR_WIDTH};
 use utopia_ui::workspace::Workspace;
 
 fn today() -> NaiveDate {
@@ -379,7 +379,7 @@ fn spines_and_a_deep_stack_in_a_narrow_window(cx: &mut TestAppContext) {
     );
     assert_eq!(last.size.width, px(PANE_WIDTH));
     let spine = cx.debug_bounds("stack-spine-8").expect("pane 8 is a spine");
-    assert!(spine.size.width >= px(PANE_SPINE) - px(0.5));
+    assert!(spine.size.width >= px(PANE_SPINE - CARD_GAP) - px(0.5));
     // Nine spines and a pane need 880 px; the scroller has 960 − SIDEBAR_WIDTH, so the oldest
     // spines fold under one another at the left edge and the newest stay a full 40 px.
     assert_eq!(

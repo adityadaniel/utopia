@@ -7664,6 +7664,7 @@ dependencies = [
  "objc",
  "pathfinder_geometry",
  "png 0.17.16",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "syntect",

@@ -22,7 +22,7 @@ use crate::appearance::UiFontExt;
 use crate::editor::{BlockEditor, EditorEvent};
 use crate::graph_view::{GraphEvent, GraphView};
 use crate::icons::{icon, Icon, ICON_SIZE};
-use crate::motion::{ease_out_cubic, reduce_motion};
+use crate::motion::reduce_motion;
 use crate::page_view::{NextLink, PageView, PageViewEvent};
 use crate::pane_stack::{self, Click, Entry, Geometry, Origin, Plan, ViewMode};
 use crate::pdf_view::{PdfEvent, PdfView};
@@ -32,20 +32,20 @@ use crate::sync_runner::{
 };
 use crate::tasks_view::{TaskFilter, TasksEvent, TasksView};
 use crate::theme::{
-    ghost_icon, ghost_text, kbd, label_mono, nav_row, quiet_control, theme, BUTTON_HEIGHT, COUNT,
-    FOOTER_DOT, LABEL, PAGE_ROW_HEIGHT, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_INPUT, RADIUS_TAG,
-    SEARCH_HEIGHT, SIDEBAR_LABEL, SMALL, TAG, TAG_HEIGHT, TAG_PADDING_X, TOOLTIP_MAX_WIDTH,
-    TOP_BAR_MIN_HEIGHT, TOP_BAR_PADDING_X, TOP_BAR_PADDING_Y, UI, VAULT_NAME_MAX_WIDTH,
-    WORKSPACE_NAME, WORKSPACE_SQUARE,
+    card, chrome_icon, outline_button, CARD_GAP, PANE_SPINE, PANE_SPINE_THRESHOLD, PANE_WIDTH,
 };
 use crate::theme::{
-    outline_button, PANE_HEADER_HEIGHT, PANE_SPINE, PANE_SPINE_THRESHOLD, PANE_WIDTH, SPINE_TITLE,
-    SPINE_TITLE_TOP,
+    ghost_text, kbd, label_mono, nav_row, quiet_control, theme, BUTTON_HEIGHT, COUNT, FOOTER_DOT,
+    LABEL, PAGE_ROW_HEIGHT, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_INPUT, RADIUS_TAG, SEARCH_HEIGHT,
+    SIDEBAR_LABEL, SMALL, TAG, TAG_HEIGHT, TAG_PADDING_X, TOOLTIP_MAX_WIDTH, TOP_BAR_MIN_HEIGHT,
+    TOP_BAR_PADDING_X, TOP_BAR_PADDING_Y, UI, VAULT_NAME_MAX_WIDTH, WORKSPACE_NAME,
+    WORKSPACE_SQUARE,
 };
 
 mod block_menu;
 mod page_menu;
 mod ref_host;
+mod stack_view;
 
 use block_menu::BlockMenu;
 
@@ -3049,14 +3049,14 @@ impl Workspace {
             .line_height(px(UI.line))
             .text_color(if active { th.ink } else { th.ink_2 })
             .when(active, |d| {
-                d.bg(th.selected).font_weight(gpui::FontWeight::MEDIUM)
+                d.bg(th.frame.selected)
+                    .font_weight(gpui::FontWeight::MEDIUM)
             })
-            // An active row keeps `selected` under the pointer (DESIGN.md §3.2).
-            .when(!active, |d| d.hover(|d| d.bg(th.nav_hover)))
+            .when(!active, |d| d.hover(|d| d.bg(th.frame.hover)))
             .child(icon(
                 Icon::Page,
                 ICON_SIZE,
-                if active { th.link } else { th.ink_3 },
+                th.frame.page_icon(page.id.as_str()),
             ))
             .child(
                 div()
@@ -3075,7 +3075,7 @@ impl Workspace {
                         .px_1()
                         .rounded(px(RADIUS_CHIP))
                         .text_size(px(SMALL.size))
-                        .text_color(th.muted)
+                        .text_color(th.ink_3)
                         .cursor_pointer()
                         .hover(|s| s.bg(th.line).text_color(th.ink))
                         .child("✕")
@@ -3094,8 +3094,7 @@ impl Workspace {
                     .flex_none()
                     .font_family(label_mono())
                     .text_size(px(COUNT.size))
-                    // §3.2: `ink_3`, not `muted`, which fails on an active row (§2.1).
-                    .text_color(th.ink_3)
+                    .text_color(if active { th.ink_2 } else { th.ink_3 })
                     .child(count.to_string()),
             )
             .on_mouse_down(
@@ -3148,7 +3147,7 @@ impl Workspace {
                 .font_family(label_mono())
                 .text_size(px(SIDEBAR_LABEL.size))
                 .font_weight(SIDEBAR_LABEL.weight)
-                .text_color(th.muted)
+                .text_color(th.ink_3)
                 .child(text)
         };
 
@@ -3207,7 +3206,7 @@ impl Workspace {
                     .child(vault.clone()),
             )
             .child(
-                ghost_icon("collapse-left", Icon::SidebarLeft, &th)
+                chrome_icon("collapse-left", Icon::SidebarLeft, &th)
                     .debug_selector(|| "collapse-left".into())
                     .tooltip(tip("Collapse sidebar"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -3251,7 +3250,7 @@ impl Workspace {
         let nav = nav_row(
             "daily-notes",
             "Daily Notes",
-            Some(Icon::Calendar),
+            (Icon::Calendar, th.frame.daily_icon),
             journal,
             &th,
         )
@@ -3260,20 +3259,26 @@ impl Workspace {
         .on_click(cx.listener(|this, _, window, cx| this.open_journal(window, cx)));
         // Tasks (TK-1, DESIGN.md §3.2): the open to-do count on the right, Mono 12.
         let open_tasks = self.sidebar.open_tasks;
-        let tasks_row = nav_row("tasks", "Tasks", Some(Icon::SquareCheck), tasks_on, &th)
-            .debug_selector(|| "tasks-nav".into())
-            .mt_0p5()
-            .child(
-                div()
-                    .debug_selector(|| "tasks-nav-count".into())
-                    .flex_none()
-                    .font_family(crate::theme::label_mono())
-                    .text_size(px(crate::theme::COUNT.size))
-                    .font_weight(gpui::FontWeight::NORMAL)
-                    .text_color(th.ink_3)
-                    .child(open_tasks.to_string()),
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.go_tasks(&GoTasks, window, cx)));
+        let tasks_row = nav_row(
+            "tasks",
+            "Tasks",
+            (Icon::SquareCheck, th.frame.tasks_icon),
+            tasks_on,
+            &th,
+        )
+        .debug_selector(|| "tasks-nav".into())
+        .mt_0p5()
+        .child(
+            div()
+                .debug_selector(|| "tasks-nav-count".into())
+                .flex_none()
+                .font_family(crate::theme::label_mono())
+                .text_size(px(crate::theme::COUNT.size))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(if tasks_on { th.ink_2 } else { th.ink_3 })
+                .child(open_tasks.to_string()),
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.go_tasks(&GoTasks, window, cx)));
 
         // 4. The mini calendar, always shown (§3.2).
         let calendar = div()
@@ -3310,7 +3315,7 @@ impl Workspace {
                     .px_2()
                     .pt_1()
                     .text_size(px(SMALL.size))
-                    .text_color(th.muted)
+                    .text_color(th.ink_3)
                     .child("Type [[ or # to make a page."),
             );
         }
@@ -3370,9 +3375,6 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .bg(th.shelf)
-            .border_r_1()
-            .border_color(th.line)
             .p(px(crate::theme::SIDEBAR_PADDING))
             // The workspace row is the sidebar's part of the window's top band (§3.16).
             .pt_0()
@@ -3409,7 +3411,7 @@ impl Workspace {
             .relative()
             .pt_2()
             .border_t_1()
-            .border_color(th.line)
+            .border_color(th.frame.line)
             .child(
                 div()
                     .flex()
@@ -3427,8 +3429,7 @@ impl Workspace {
                             .py_0p5()
                             .rounded(px(RADIUS_CONTROL))
                             .cursor_pointer()
-                            // The footer sits on `shelf`: its hover is `nav_hover` (§2.1).
-                            .hover(|d| d.bg(th.nav_hover))
+                            .hover(|d| d.bg(th.frame.hover))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.sync_open = !this.sync_open;
                                 cx.notify();
@@ -3458,7 +3459,7 @@ impl Workspace {
                                         .debug_selector(|| "local-only".into())
                                         .flex_none()
                                         .text_size(px(SMALL.size))
-                                        .text_color(th.muted)
+                                        .text_color(th.ink_3)
                                         .child("· Local only"),
                                 )
                             })
@@ -3494,7 +3495,7 @@ impl Workspace {
                             }),
                     )
                     .child(
-                        ghost_icon("open-settings", Icon::Settings, &th)
+                        chrome_icon("open-settings", Icon::Settings, &th)
                             .debug_selector(|| "open-settings".into())
                             .tooltip(tip("Settings"))
                             .on_click(|_, window, cx| {
@@ -4090,102 +4091,6 @@ impl Workspace {
         }
     }
 
-    /// Panes mode (DESIGN.md §4.3): every entry side by side in one sideways scroller on
-    /// `well`, each pane sticking at `index × 40` while newer panes slide over it. gpui has
-    /// no `position: sticky`, so each pane is placed at `Geometry::left` here. A frame does
-    /// arithmetic only; the wheel handler stores an offset and asks for a frame, so a burst
-    /// of wheel events costs one frame, not one per event.
-    fn render_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let th = theme(cx).clone();
-        let g = self.geometry(window);
-        if let Some(a) = self.scroll_anim {
-            let t = a.start.elapsed().as_secs_f32() / SCROLL_ANIM.as_secs_f32();
-            if t >= 1. {
-                self.scroll_x = a.to;
-                self.scroll_anim = None;
-            } else {
-                // Ease-out cubic: quick to answer, gentle to land.
-                let e = ease_out_cubic(t);
-                self.scroll_x = a.from + (a.to - a.from) * e;
-                window.request_animation_frame();
-            }
-        }
-        // A narrower window or a closed pane can leave the offset past the end.
-        self.scroll_x = self.scroll_x.clamp(0., g.max_scroll());
-        let s = self.scroll_x;
-        let editing = self.editor.read(cx).target().map(|t| t.host);
-        let mut row = div()
-            .id("pane-scroller")
-            .debug_selector(|| "pane-scroller".into())
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .bg(th.well)
-            .on_scroll_wheel(cx.listener(Self::wheel));
-        for i in 0..self.stack.len() {
-            let view = self.stack[i].clone();
-            // AGENTS.md: the pane holding the edit is always drawn, or its keys go nowhere.
-            let hosts_edit =
-                editing == Some(view.entity_id()) || view.read(cx).holds_focus(window, cx);
-            if g.off_screen(i, s) && !hosts_edit {
-                continue;
-            }
-            let spine = g.is_spine(i, s);
-            let mut pane = div()
-                .debug_selector(move || format!("stack-pane-{i}"))
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(g.left(i, s)))
-                .w(px(g.pane))
-                .flex()
-                .flex_col()
-                .bg(th.paper)
-                .border_l_1()
-                .border_r_1()
-                .border_color(th.line)
-                // gpui sends a press to every hitbox under the pointer, not only the top
-                // one: without this, a click on a pane also reached the panes it covers
-                // (their spines, their blocks). Occluding blocks the scroller behind as
-                // well, so each pane hands the sideways wheel on itself.
-                .occlude()
-                .on_scroll_wheel(cx.listener(Self::wheel))
-                // A press anywhere in a pane focuses it (⌘W, ⌥←/⌥→ start from there). It
-                // does not scroll: the pane must not move under the pointer.
-                .capture_any_mouse_down(cx.listener(
-                    move |this, _: &MouseDownEvent, window, cx| {
-                        if this.focused != i || this.key_focus {
-                            this.set_focus(i, window, cx);
-                            this.key_focus = false;
-                        }
-                    },
-                ));
-            // A spine's body is under the next pane: drawing it would be wasted work.
-            if !spine || hosts_edit {
-                pane = pane
-                    .child(self.pane_header(i, &th, cx))
-                    .child(div().flex_1().min_h_0().child(view));
-            }
-            if spine {
-                let w = g.visible(i, s).max(PANE_SPINE);
-                pane = pane.child(self.spine(i, w, &th, cx));
-            }
-            if self.key_focus && self.focused == i {
-                // §3.4's focus ring, inset so the next pane cannot hide it.
-                pane = pane.child(
-                    div()
-                        .debug_selector(move || format!("stack-focus-{i}"))
-                        .absolute()
-                        .inset_0()
-                        .border_2()
-                        .border_color(th.link),
-                );
-            }
-            row = row.child(pane);
-        }
-        row.into_any_element()
-    }
-
     /// The sideways part of a wheel or trackpad scroll moves the pane row (§4.3); the
     /// up-and-down part stays with the pane's own list. Only an offset is stored here.
     fn wheel(&mut self, e: &gpui::ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -4200,87 +4105,6 @@ impl Workspace {
             self.scroll_x = next;
             cx.notify();
         }
-    }
-
-    /// The 44 px pane header (§4.3): a close button on the right of every pane but the first.
-    fn pane_header(
-        &self,
-        i: usize,
-        th: &crate::theme::Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .h(px(PANE_HEADER_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_end()
-            .px(px(crate::theme::SPACING[1]))
-            .when(i > 0, |d| {
-                d.child(
-                    ghost_icon(("stack-close", i), Icon::Close, th)
-                        .debug_selector(move || format!("stack-close-{i}"))
-                        .tooltip(tip("Close pane"))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.close_pane(i, window, cx)),
-                        ),
-                )
-            })
-            .into_any_element()
-    }
-
-    /// The spine of pane `i` (§4.3): its visible strip on `well`, the title written top to
-    /// bottom from 18 px down. gpui 0.2 cannot rotate text, so the title is set one
-    /// grapheme per line, upright (like `text-orientation: upright`). A button: it scrolls
-    /// the pane back into view; the tooltip carries the title as its accessible name.
-    fn spine(
-        &self,
-        i: usize,
-        w: f32,
-        th: &crate::theme::Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use unicode_segmentation::UnicodeSegmentation;
-        let title = self.entry_title(i, cx);
-        let label = title.clone();
-        let glyphs = title
-            .graphemes(true)
-            .take(SPINE_MAX_GLYPHS)
-            .map(|g| {
-                if g.trim().is_empty() {
-                    // A word space: half a line.
-                    div().h(px(SPINE_TITLE.line / 2.)).into_any_element()
-                } else {
-                    div().child(g.to_string()).into_any_element()
-                }
-            })
-            .collect::<Vec<_>>();
-        div()
-            .id(("stack-spine", i))
-            .debug_selector(move || format!("stack-spine-{i}"))
-            .absolute()
-            .top_0()
-            .left_0()
-            .bottom_0()
-            .w(px(w))
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(SPINE_TITLE_TOP))
-            .bg(th.well)
-            .border_r_1()
-            .border_color(th.line)
-            .cursor_pointer()
-            .hover(|d| d.bg(th.nav_hover))
-            .text_size(px(SPINE_TITLE.size))
-            .line_height(px(SPINE_TITLE.line))
-            .font_weight(SPINE_TITLE.weight)
-            .text_color(th.ink_2)
-            .children(glyphs)
-            .tooltip(move |_, cx| cx.new(|_| Tip::new(label.clone())).into())
-            .on_click(cx.listener(move |this, _, window, cx| this.open_spine(i, window, cx)))
-            .into_any_element()
     }
 
     /// The trail of open panes (§4.3): titles between chevron-right icons, the last in
@@ -4325,7 +4149,7 @@ impl Workspace {
                     .px_1()
                     .rounded(px(RADIUS_CONTROL))
                     .cursor_pointer()
-                    .hover(|d| d.bg(th.hover))
+                    .hover(|d| d.bg(th.frame.hover))
                     .when(last, |d| {
                         d.flex_shrink_0()
                             .font_weight(gpui::FontWeight::MEDIUM)
@@ -4428,9 +4252,6 @@ impl Workspace {
             .px(px(TOP_BAR_PADDING_X))
             .pl(px(crate::chrome::leading_padding(TOP_BAR_PADDING_X, cx)))
             .py(px(TOP_BAR_PADDING_Y))
-            .bg(th.paper)
-            .border_b_1()
-            .border_color(th.line_soft)
             .child(
                 div()
                     .id("back")
@@ -4449,7 +4270,7 @@ impl Workspace {
                     ))
                     .when(can_back, |d| {
                         d.cursor_pointer()
-                            .hover(|d| d.bg(th.hover))
+                            .hover(|d| d.bg(th.frame.hover))
                             .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
                     }),
             )
@@ -4481,10 +4302,10 @@ impl Workspace {
         }
         let open = self.right_open;
         bar.child(
-            ghost_icon("toggle-right", Icon::SidebarRight, &th)
+            chrome_icon("toggle-right", Icon::SidebarRight, &th)
                 .debug_selector(|| "toggle-right".into())
                 .tooltip(tip("Toggle right sidebar"))
-                .when(open, |d| d.bg(th.hover))
+                .when(open, |d| d.bg(th.frame.selected))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_right(&ToggleRightSidebar, window, cx)
                 })),
@@ -4604,11 +4425,8 @@ impl Workspace {
             .px(px(TOP_BAR_PADDING_X))
             .pl(px(crate::chrome::leading_padding(TOP_BAR_PADDING_X, cx)))
             .py(px(TOP_BAR_PADDING_Y))
-            .bg(th.paper)
-            .border_b_1()
-            .border_color(th.line_soft)
             .child(
-                ghost_icon("tasks-back", Icon::ArrowLeft, &th)
+                chrome_icon("tasks-back", Icon::ArrowLeft, &th)
                     .debug_selector(|| "back".into())
                     .tooltip(tip("Back"))
                     .on_click(cx.listener(|this, _, window, cx| this.close_tasks(window, cx))),
@@ -4627,10 +4445,10 @@ impl Workspace {
             )
             .child(seg_row)
             .child(
-                ghost_icon("toggle-right", Icon::SidebarRight, &th)
+                chrome_icon("toggle-right", Icon::SidebarRight, &th)
                     .debug_selector(|| "toggle-right".into())
                     .tooltip(tip("Toggle right sidebar"))
-                    .when(open, |d| d.bg(th.hover))
+                    .when(open, |d| d.bg(th.frame.selected))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_right(&ToggleRightSidebar, window, cx)
                     })),
@@ -4767,9 +4585,9 @@ impl Render for Workspace {
                 .px_1()
                 .rounded(px(crate::theme::RADIUS_CHIP))
                 .text_size(px(crate::theme::CAPTION_SIZE))
-                .text_color(th.muted)
+                .text_color(th.ink_3)
                 .cursor_pointer()
-                .hover(|s| s.bg(th.nav_hover))
+                .hover(|s| s.bg(th.frame.hover))
                 .child("»")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_left(&ToggleLeftSidebar, window, cx)
@@ -4787,9 +4605,6 @@ impl Render for Workspace {
                             .id("left-rail-top")
                             .h(px(TOP_BAR_MIN_HEIGHT))
                             .flex_none()
-                            .bg(th.paper)
-                            .border_b_1()
-                            .border_color(th.line_soft)
                             .on_click(|e, window, _| {
                                 crate::chrome::on_titlebar_double_click(e, window)
                             }),
@@ -4802,9 +4617,6 @@ impl Render for Workspace {
                         .flex_col()
                         .items_center()
                         .pt_2()
-                        .bg(th.shelf)
-                        .border_r_1()
-                        .border_color(th.line)
                         .child(expand),
                 )
                 .into_any_element()
@@ -4827,6 +4639,9 @@ impl Render for Workspace {
                     .flex()
                     .justify_center()
                     .py_1()
+                    .mr(px(CARD_GAP))
+                    .mb(px(CARD_GAP))
+                    .rounded(px(RADIUS_CONTROL))
                     .bg(th.banner_bg)
                     .text_size(px(crate::theme::BODY_SIZE))
                     .cursor_pointer()
@@ -4843,6 +4658,9 @@ impl Render for Workspace {
                         .flex()
                         .justify_center()
                         .py_1()
+                        .mr(px(CARD_GAP))
+                        .mb(px(CARD_GAP))
+                        .rounded(px(RADIUS_CONTROL))
                         .bg(th.banner_bg)
                         .text_size(px(crate::theme::BODY_SIZE))
                         .child(text),
@@ -4852,10 +4670,8 @@ impl Render for Workspace {
         let stack = match self.mode {
             ViewMode::Panes => self.render_panes(window, cx),
             // §4.4 Single: the last entry alone, its column centred at 760.
-            ViewMode::Single => div()
+            ViewMode::Single => stack_view::in_card(self.stack[self.stack.len() - 1].clone(), &th)
                 .debug_selector(|| "single-page".into())
-                .size_full()
-                .child(self.stack[self.stack.len() - 1].clone())
                 .into_any_element(),
         };
         self.close_hidden_block_menu(window, cx);
@@ -4873,7 +4689,9 @@ impl Render for Workspace {
                     .map(|d| match &self.content {
                         MainContent::Graph(graph) => d.child(graph.clone()),
                         MainContent::Pdf(pdf) => d.child(pdf.clone()),
-                        MainContent::Tasks(tasks) => d.child(tasks.clone()),
+                        MainContent::Tasks(tasks) => {
+                            d.child(stack_view::in_card(tasks.clone(), &th))
+                        }
                         MainContent::Page => d.child(stack),
                     }),
             );
@@ -4887,9 +4705,8 @@ impl Render for Workspace {
                 .flex_none()
                 .flex()
                 .flex_row()
-                .bg(th.well)
-                .border_l_1()
-                .border_color(th.line)
+                .py(px(CARD_GAP))
+                .pr(px(CARD_GAP))
                 // RS-4: a 4 px handle on the left edge. The drag is tracked from here and
                 // read by the window-level move handler below, so it survives the pointer
                 // leaving the sidebar.
@@ -4912,22 +4729,31 @@ impl Render for Workspace {
                             }),
                         ),
                 );
-            let mut panel = div().flex().flex_col().flex_1().min_w_0().h_full().child(
-                // The sidebar's own header: it collapses here (RS-4).
-                div().flex().items_center().justify_end().px_1().child(
-                    div()
-                        .id("right-close")
-                        .debug_selector(|| "right-close".into())
-                        .px_1()
-                        .rounded(px(crate::theme::RADIUS_CHIP))
-                        .text_size(px(crate::theme::CONTROL_SIZE))
-                        .text_color(th.muted)
-                        .cursor_pointer()
-                        .hover(|d| d.bg(th.hover).text_color(th.ink))
-                        .child("×")
-                        .on_click(cx.listener(|this, _, window, cx| this.hide_right(window, cx))),
-                ),
-            );
+            let mut panel = card(div(), th.well)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(
+                    // The sidebar's own header: it collapses here (RS-4).
+                    div().flex().items_center().justify_end().px_1().child(
+                        div()
+                            .id("right-close")
+                            .debug_selector(|| "right-close".into())
+                            .px_1()
+                            .rounded(px(crate::theme::RADIUS_CHIP))
+                            .text_size(px(crate::theme::CONTROL_SIZE))
+                            .text_color(th.muted)
+                            .cursor_pointer()
+                            .hover(|d| d.bg(th.hover).text_color(th.ink))
+                            .child("×")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.hide_right(window, cx)),
+                            ),
+                    ),
+                );
             // GR-5: the page's local graph sits above the reference panel, beside the page
             // that stays editable. It keeps its own focus handling (`hide_right`).
             if let Some(graph) = &self.graph_panel {
@@ -5121,7 +4947,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_row()
-            .bg(th.paper)
+            .bg(th.frame.fill(crate::backdrop::behind(cx)))
             .text_color(th.ink)
             .text_size(px(density.text_size()))
             .line_height(px(density.line_height()))
