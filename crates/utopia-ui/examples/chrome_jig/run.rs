@@ -5,14 +5,14 @@ use gpui::{
     Render, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use utopia_ui::chrome::titlebar;
-use utopia_ui::icons::Icons;
+use utopia_ui::icons::Icons as IconFiles;
 
 use crate::controls::Controls;
-use crate::look::{change, install, Backdrop, Look, Wallpaper, PRESETS, TODAY};
+use crate::look::{change, install, Backdrop, Icons, Look, Page, Split, Wallpaper, PRESETS, TODAY};
 use crate::native;
 use crate::preview::{Popover, Preview, WallpaperView};
 
-const STAGE: (f32, f32, f32, f32) = (40., 50., 1160., 800.);
+const STAGE: (f32, f32, f32, f32) = (20., 45., 1420., 880.);
 
 fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
@@ -109,7 +109,6 @@ async fn shoot(dir: String, cx: &mut AsyncApp) {
                 dark,
                 wallpaper: Wallpaper::Blue,
                 follows_focus: false,
-                popover: name == "Craft",
                 ..preset
             };
             shots.push((format!("{}-{mode}", name.to_lowercase()), look));
@@ -141,6 +140,58 @@ async fn shoot(dir: String, cx: &mut AsyncApp) {
             },
         ));
     }
+    for (name, change) in [
+        ("craft-single-light", Look { panes: 1, ..craft }),
+        (
+            "craft-single-dark",
+            Look {
+                panes: 1,
+                dark: true,
+                ..craft
+            },
+        ),
+        ("craft-three-panes", Look { panes: 3, ..craft }),
+        (
+            "craft-one-card",
+            Look {
+                split: Split::Joined,
+                ..craft
+            },
+        ),
+        (
+            "craft-icons-off",
+            Look {
+                icons: Icons::Off,
+                title_icon: false,
+                ..craft
+            },
+        ),
+        (
+            "craft-icons-gray",
+            Look {
+                icons: Icons::Gray,
+                title_icon: false,
+                ..craft
+            },
+        ),
+        (
+            "things-single-light",
+            Look {
+                panes: 1,
+                page: Page::Daily,
+                ..shots[2].1
+            },
+        ),
+        (
+            "craft-popover",
+            Look {
+                popover: true,
+                ..craft
+            },
+        ),
+    ] {
+        shots.push((name.into(), change));
+    }
     let only = std::env::var("JIG_ONLY").unwrap_or_default();
     shots.retain(|(name, _)| only.is_empty() || only.split(',').any(|o| o == name));
     for (name, look) in shots {
@@ -159,7 +210,7 @@ async fn shoot(dir: String, cx: &mut AsyncApp) {
         });
         open(
             cx,
-            at(x + 60., y + 30., 290., 740.),
+            at(x + 60., y + 30., 320., 820.),
             Some(titlebar("Jig controls")),
             WindowKind::Normal,
             false,
@@ -174,7 +225,7 @@ async fn shoot(dir: String, cx: &mut AsyncApp) {
 
 pub fn run() {
     let shots = std::env::var("JIG_SHOT").ok();
-    Application::new().with_assets(Icons).run(move |cx| {
+    Application::new().with_assets(IconFiles).run(move |cx| {
         let dark = matches!(
             cx.window_appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -196,7 +247,7 @@ pub fn run() {
         if shots.is_none() {
             open(
                 cx,
-                at(1210., 60., 290., 800.),
+                at(1150., 50., 320., 860.),
                 Some(titlebar("Jig controls")),
                 WindowKind::Normal,
                 false,
@@ -205,7 +256,11 @@ pub fn run() {
         }
         let preview = open(
             cx,
-            at(x + 60., y + 50., 1040., 700.),
+            if shots.is_some() {
+                at(x + 60., y + 50., 1300., 780.)
+            } else {
+                at(20., 50., 1120., 860.)
+            },
             Some(titlebar("Chrome jig")),
             WindowKind::Normal,
             shots.is_none(),

@@ -1,4 +1,5 @@
 use gpui::{rgb, App, BorrowAppContext, Global, Hsla, WindowBackgroundAppearance};
+use utopia_ui::appearance::{Density, Indent};
 use utopia_ui::theme::Theme;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -58,7 +59,40 @@ pub enum Wallpaper {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Icons {
+    Off,
+    Gray,
+    Color,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Split {
+    Cards,
+    Joined,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Page {
+    Daily,
+    Project,
+    Reading,
+}
+
+impl Page {
+    pub const STACK: [Page; 3] = [Page::Daily, Page::Project, Page::Reading];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Daily => "Daily Notes",
+            Self::Project => "Atlas Launch",
+            Self::Reading => "Reading",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
+    pub preset: usize,
     pub layout: Layout,
     pub backdrop: Backdrop,
     pub tint: Tint,
@@ -66,7 +100,23 @@ pub struct Look {
     pub inset: i32,
     pub radius: i32,
     pub shadow: bool,
-    pub color_icons: bool,
+    pub icons: Icons,
+    pub title_icon: bool,
+    pub calendar: bool,
+    pub panes: i32,
+    pub page: Page,
+    pub split: Split,
+    pub pane_gap: i32,
+    pub pane_min: i32,
+    pub density: Density,
+    pub indent: Indent,
+    pub text_size: i32,
+    pub title_size: i32,
+    pub page_width: i32,
+    pub sidebar_width: i32,
+    pub row_height: i32,
+    pub row_radius: i32,
+    pub states: bool,
     pub follows_focus: bool,
     pub dark: bool,
     pub wallpaper: Wallpaper,
@@ -80,6 +130,7 @@ pub const PRESETS: [(&str, Look); 4] = [
     (
         "Craft",
         Look {
+            preset: 1,
             layout: Layout::Card,
             backdrop: Backdrop::Sidebar,
             tint: Tint::Gray,
@@ -87,23 +138,27 @@ pub const PRESETS: [(&str, Look); 4] = [
             inset: 8,
             radius: 12,
             shadow: true,
-            color_icons: true,
+            icons: Icons::Color,
+            title_icon: true,
             ..TODAY
         },
     ),
     (
         "Things",
         Look {
+            preset: 2,
             backdrop: Backdrop::Sidebar,
             tint: Tint::Blue,
             strength: 45,
-            color_icons: true,
+            icons: Icons::Color,
+            title_icon: true,
             ..TODAY
         },
     ),
     (
         "Glass",
         Look {
+            preset: 3,
             layout: Layout::Card,
             backdrop: Backdrop::Glass,
             tint: Tint::Paper,
@@ -111,13 +166,15 @@ pub const PRESETS: [(&str, Look); 4] = [
             inset: 8,
             radius: 16,
             shadow: true,
-            color_icons: true,
+            icons: Icons::Color,
+            title_icon: true,
             ..TODAY
         },
     ),
 ];
 
 pub const TODAY: Look = Look {
+    preset: 0,
     layout: Layout::Flat,
     backdrop: Backdrop::Opaque,
     tint: Tint::Paper,
@@ -125,7 +182,23 @@ pub const TODAY: Look = Look {
     inset: 0,
     radius: 0,
     shadow: false,
-    color_icons: false,
+    icons: Icons::Gray,
+    title_icon: false,
+    calendar: true,
+    panes: 2,
+    page: Page::Project,
+    split: Split::Cards,
+    pane_gap: 8,
+    pane_min: 400,
+    density: Density::Normal,
+    indent: Indent::Wide,
+    text_size: 16,
+    title_size: 30,
+    page_width: 760,
+    sidebar_width: 260,
+    row_height: 32,
+    row_radius: 6,
+    states: true,
     follows_focus: true,
     dark: false,
     wallpaper: Wallpaper::Off,
@@ -139,12 +212,43 @@ impl Look {
             wallpaper: self.wallpaper,
             popover: self.popover,
             follows_focus: self.follows_focus,
+            panes: self.panes,
+            page: self.page,
+            states: self.states,
             ..preset
         }
     }
 
-    pub fn is_preset(self, preset: Look) -> bool {
-        self == self.with_preset(preset)
+    pub fn base(self) -> Look {
+        self.with_preset(PRESETS[self.preset].1)
+    }
+
+    pub fn changes(self) -> Vec<String> {
+        let (now, base) = (format!("{self:#?}"), format!("{:#?}", self.base()));
+        now.lines()
+            .zip(base.lines())
+            .filter(|(now, base)| now != base)
+            .map(|(now, base)| {
+                let old = base.split_once(": ").map_or("", |(_, v)| v);
+                format!("{}  (was {})", now.trim(), old.trim_end_matches(','))
+            })
+            .collect()
+    }
+
+    pub fn summary(self) -> String {
+        let changes = self.changes();
+        let mut lines = vec![format!(
+            "Chrome jig: {} preset, {} changed",
+            PRESETS[self.preset].0,
+            changes.len()
+        )];
+        lines.extend(changes);
+        lines.push(format!("All values:\n{self:#?}"));
+        lines.join("\n")
+    }
+
+    pub fn cards(self) -> bool {
+        self.layout == Layout::Card && self.split == Split::Cards
     }
 
     pub fn chrome(self, th: &Theme) -> Hsla {

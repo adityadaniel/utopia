@@ -1,18 +1,16 @@
 use gpui::{
-    div, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, App, BoxShadow,
-    Context, Div, FontWeight, Hsla, Render, Window,
+    div, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, AnyElement, App,
+    BoxShadow, Context, Div, ElementId, FontWeight, Hsla, Render, Stateful, Window,
 };
 use utopia_ui::icons::{icon, Icon};
-use utopia_ui::theme::{theme, Theme, BODY, PAGE_TITLE, SECTION, SMALL, UI};
+use utopia_ui::theme::{theme, Theme, UI};
 
-use crate::look::{Backdrop, Layout, Look, Wallpaper};
+use crate::blocks::Paper;
+use crate::look::{change, Backdrop, Icons, Layout, Look, Page, Wallpaper};
 use crate::native::{self, Native};
+use crate::pages::{hue, page};
 
-const SIDEBAR: f32 = 248.;
-
-fn hue(light: u32, dark: u32, look: Look) -> Hsla {
-    rgb(if look.dark { dark } else { light }).into()
-}
+const SPINE: f32 = 40.;
 
 fn push_native(window: &mut Window, cx: &mut App, native: Native) {
     window.set_background_appearance(native.backdrop.gpui());
@@ -53,22 +51,25 @@ impl Preview {
 }
 
 fn row(
-    glyph: Icon,
-    color: Hsla,
+    glyph: Option<(Icon, Hsla)>,
     label: &'static str,
     active: bool,
     count: &'static str,
+    look: Look,
     th: &Theme,
-) -> Div {
+) -> Stateful<Div> {
     div()
-        .h(px(30.))
+        .id(label)
+        .h(px(look.row_height as f32))
+        .flex_none()
         .px(px(8.))
         .flex()
         .items_center()
         .gap(px(8.))
-        .rounded(px(7.))
-        .when(active, |d| d.bg(th.ink.opacity(0.065)))
-        .child(icon(glyph, 16., color))
+        .rounded(px(look.row_radius as f32))
+        .when(active, |d| d.bg(th.ink.opacity(0.07)))
+        .when(!active, |d| d.hover(|d| d.bg(th.ink.opacity(0.04))))
+        .children(glyph.map(|(glyph, color)| icon(glyph, 16., color)))
         .child(
             div()
                 .flex_1()
@@ -82,6 +83,7 @@ fn row(
 
 fn group(label: &'static str, th: &Theme) -> Div {
     div()
+        .flex_none()
         .pt(px(16.))
         .pb(px(4.))
         .px(px(8.))
@@ -91,44 +93,149 @@ fn group(label: &'static str, th: &Theme) -> Div {
         .child(label)
 }
 
+fn calendar(th: &Theme) -> Div {
+    let cell = |text: String| {
+        div()
+            .flex_1()
+            .h(px(28.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .child(text)
+    };
+    div()
+        .flex_none()
+        .pt(px(16.))
+        .child(
+            div()
+                .px(px(8.))
+                .pb(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(th.ink)
+                        .child("December 2026"),
+                )
+                .child(icon(Icon::ChevronLeft, 14., th.ink_3))
+                .child(icon(Icon::ChevronRight, 14., th.ink_3)),
+        )
+        .child(
+            div().flex().text_color(th.ink_3).children(
+                ["S", "M", "T", "W", "T", "F", "S"]
+                    .iter()
+                    .map(|d| cell(d.to_string())),
+            ),
+        )
+        .children((0..5).map(|week| {
+            div().flex().children((0..7).map(|day| {
+                let n = week * 7 + day - 1;
+                let (label, inside) = match n {
+                    ..=0 => (n + 30, false),
+                    32.. => (n - 31, false),
+                    _ => (n, true),
+                };
+                let today = inside && n == 26;
+                let noted = inside && [1, 9, 15, 22, 23, 26].contains(&n);
+                cell(label.to_string())
+                    .rounded(px(6.))
+                    .text_color(if today {
+                        th.paper
+                    } else if inside {
+                        th.ink
+                    } else {
+                        th.ink_3
+                    })
+                    .when(today, |d| d.bg(th.link).font_weight(FontWeight::MEDIUM))
+                    .when(noted, |d| {
+                        d.child(div().size(px(3.)).rounded_full().bg(if today {
+                            th.paper
+                        } else {
+                            th.link
+                        }))
+                    })
+            }))
+        }))
+}
+
+fn go(page: Page) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) {
+    move |_, _, cx| change(cx, |l| l.page = page)
+}
+
 fn sidebar(look: Look, th: &Theme) -> Div {
-    let tone = |light, dark| {
-        if look.color_icons {
-            hue(light, dark, look)
+    let glyph = |glyph, light, dark| match look.icons {
+        Icons::Off => None,
+        Icons::Gray => Some((glyph, th.ink_3)),
+        Icons::Color => Some((glyph, hue(light, dark, look))),
+    };
+    let active = |page| {
+        if look.panes == 1 {
+            look.page == page
         } else {
-            th.ink_3
+            page == Page::STACK[look.panes as usize - 1]
         }
     };
-    let blue = tone(0x1B7FE8, 0x5AA9F8);
-    let green = tone(0x23915A, 0x55C48A);
-    let amber = tone(0xD98A00, 0xF2B63C);
-    let rose = tone(0xD63C5E, 0xF27A95);
-    let violet = tone(0x7A55D6, 0xA98BF2);
-    let teal = tone(0x0E8C99, 0x4CC3CF);
+    let blue = (0x1B7FE8, 0x5AA9F8);
+    let green = (0x23915A, 0x55C48A);
+    let amber = (0xD98A00, 0xF2B63C);
+    let rose = (0xD63C5E, 0xF27A95);
+    let violet = (0x7A55D6, 0xA98BF2);
+    let item =
+        |g, c: (u32, u32), label, on, count| row(glyph(g, c.0, c.1), label, on, count, look, th);
     div()
-        .w(px(SIDEBAR))
+        .w(px(look.sidebar_width as f32))
         .h_full()
         .flex_none()
         .flex()
         .flex_col()
+        .overflow_hidden()
         .px(px(10.))
         .child(div().h(px(52.)).flex_none())
-        .child(row(Icon::Search, th.ink_3, "Search", false, "⌘K", th))
-        .child(row(Icon::Calendar, rose, "Daily Notes", false, "", th))
-        .child(row(Icon::SquareCheck, blue, "Tasks", false, "11", th))
+        .child(row(
+            glyph(Icon::Search, 0x57574F, 0xA3A29A),
+            "Search",
+            false,
+            "⌘K",
+            look,
+            th,
+        ))
+        .child(
+            item(Icon::Calendar, rose, "Daily Notes", active(Page::Daily), "")
+                .on_click(go(Page::Daily)),
+        )
+        .child(item(Icon::SquareCheck, blue, "Tasks", false, "11"))
+        .when(look.calendar, |d| d.child(calendar(th)))
         .child(group("Pinned", th))
-        .child(row(Icon::Book, violet, "Reading", true, "2", th))
-        .child(row(Icon::Globe, teal, "Kyoto trip", false, "5", th))
-        .child(row(Icon::Flag, amber, "Atlas Launch", false, "6", th))
+        .child(
+            item(
+                Icon::Flag,
+                amber,
+                "Atlas Launch",
+                active(Page::Project),
+                "6",
+            )
+            .on_click(go(Page::Project)),
+        )
+        .child(
+            item(Icon::Book, violet, "Reading", active(Page::Reading), "2")
+                .on_click(go(Page::Reading)),
+        )
         .child(group("Recent", th))
-        .child(row(Icon::Page, green, "Dashboard", false, "", th))
-        .child(row(Icon::Users, blue, "Beta Kickoff", false, "", th))
-        .child(row(Icon::Person, rose, "Ana Lovelace", false, "7", th))
-        .child(row(Icon::Page, th.ink_3, "Import plan", false, "", th))
+        .child(item(Icon::Person, rose, "Ana Ruiz", false, "7"))
+        .child(item(Icon::Users, blue, "Design partners", false, "4"))
+        .child(item(Icon::Page, green, "Pricing", false, "2"))
         .child(div().flex_1())
         .child(
             div()
                 .h(px(44.))
+                .flex_none()
                 .px(px(8.))
                 .flex()
                 .items_center()
@@ -145,27 +252,35 @@ fn sidebar(look: Look, th: &Theme) -> Div {
         )
 }
 
-fn tab(label: &'static str, active: bool, look: Look, th: &Theme) -> Div {
+fn segment(id: &'static str, glyph: Icon, on: bool, dark: bool, th: &Theme) -> Stateful<Div> {
     div()
-        .h(px(28.))
-        .px(px(12.))
+        .id(id)
+        .w(px(32.))
+        .h(px(26.))
         .flex()
         .items_center()
-        .rounded(px(8.))
-        .text_size(px(13.))
-        .text_color(if active { th.ink } else { th.ink_3 })
-        .when(active, |d| {
-            d.font_weight(FontWeight::MEDIUM)
-                .bg(if look.layout == Layout::Card {
-                    th.paper
-                } else {
-                    th.hover
-                })
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(on, |d| {
+            d.bg(if dark { th.ink.opacity(0.16) } else { th.paper })
+                .when(!dark, |d| d.shadow_sm())
         })
-        .child(label)
+        .child(icon(glyph, 16., if on { th.ink } else { th.ink_3 }))
 }
 
-fn top_bar(look: Look, th: &Theme) -> Div {
+fn top_bar(look: Look, open: &[Page], th: &Theme) -> Div {
+    let last = open.len() - 1;
+    let trail = open.iter().enumerate().flat_map(|(i, page)| {
+        let name = div()
+            .text_size(px(UI.size))
+            .text_color(if i == last { th.ink } else { th.ink_3 })
+            .when(i == last, |d| d.font_weight(FontWeight::MEDIUM))
+            .child(page.title())
+            .into_any_element();
+        let arrow = (i < last).then(|| icon(Icon::ChevronRight, 14., th.ink_3).into_any_element());
+        [Some(name), arrow].into_iter().flatten()
+    });
     div()
         .h(px(52.))
         .flex_none()
@@ -174,119 +289,159 @@ fn top_bar(look: Look, th: &Theme) -> Div {
         .items_center()
         .gap(px(6.))
         .child(icon(Icon::ArrowLeft, 16., th.ink_3))
-        .child(div().w(px(8.)))
-        .child(tab("Reading", true, look, th))
-        .child(tab("Atlas Launch", false, look, th))
-        .child(icon(Icon::Plus, 14., th.ink_3))
+        .child(div().w(px(6.)))
+        .children(trail)
         .child(div().flex_1())
-        .child(icon(Icon::Pin, 16., th.ink_3))
+        .child(
+            div()
+                .p(px(2.))
+                .flex()
+                .rounded(px(8.))
+                .bg(th.ink.opacity(0.06))
+                .child(
+                    segment("panes", Icon::Columns, look.panes > 1, look.dark, th)
+                        .on_click(|_, _, cx| change(cx, |l| l.panes = l.panes.max(2))),
+                )
+                .child(
+                    segment("single", Icon::Page, look.panes == 1, look.dark, th)
+                        .on_click(|_, _, cx| change(cx, |l| l.panes = 1)),
+                ),
+        )
         .child(div().w(px(8.)))
+        .child(icon(Icon::Pin, 16., th.ink_3))
+        .child(div().w(px(6.)))
         .child(icon(Icon::SidebarRight, 16., th.ink_3))
 }
 
-fn block(text: &'static str, depth: f32, th: &Theme) -> Div {
+fn sheet(look: Look, th: &Theme) -> Div {
     div()
-        .pl(px(depth * 26.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(div().size(px(5.)).rounded_full().bg(th.bullet))
-        .child(
-            div()
-                .text_size(px(BODY.size))
-                .line_height(px(BODY.line))
-                .text_color(th.ink)
-                .child(text),
-        )
+        .bg(th.paper)
+        .rounded(px(look.radius as f32))
+        .when(look.shadow, |d| d.shadow(card_shadow()))
 }
 
-fn reference(day: &'static str, text: &'static str, th: &Theme) -> Div {
-    div()
-        .py(px(10.))
-        .px(px(16.))
-        .child(
-            div()
-                .text_size(px(SMALL.size))
-                .text_color(th.link)
-                .child(day),
-        )
-        .child(
-            div()
-                .text_size(px(14.))
-                .line_height(px(24.))
-                .text_color(th.ink_2)
-                .child(text),
-        )
-}
-
-fn page(look: Look, th: &Theme) -> Div {
-    let accent = if look.color_icons {
-        hue(0x7A55D6, 0xA98BF2, look)
-    } else {
-        th.ink_3
+fn pane(which: Page, index: usize, open: &[Page], look: Look, th: &Theme) -> AnyElement {
+    let stacked = open.len() > 1;
+    let paper = Paper {
+        look,
+        th,
+        next: open.get(index + 1).map(|p| p.title()),
     };
     div()
         .flex_1()
-        .min_h_0()
-        .overflow_hidden()
+        .min_w_0()
+        .h_full()
         .flex()
-        .justify_center()
+        .flex_col()
+        .when(stacked, |d| {
+            d.child(
+                div()
+                    .h(px(44.))
+                    .flex_none()
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .when(index > 0, |d| {
+                        d.child(
+                            div()
+                                .id(("close", index))
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(th.hover))
+                                .on_click(|_, _, cx| change(cx, |l| l.panes -= 1))
+                                .child(icon(Icon::Close, 16., th.ink_3)),
+                        )
+                    }),
+            )
+        })
         .child(
             div()
-                .w_full()
-                .max_w(px(680.))
-                .px(px(36.))
-                .pt(px(40.))
-                .flex()
-                .flex_col()
+                .id(ElementId::from(("pane", index)))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(icon(Icon::Book, 28., accent))
-                        .child(PAGE_TITLE.apply(div()).text_color(th.ink).child("Reading")),
-                )
-                .child(
-                    div()
-                        .pt(px(8.))
-                        .pb(px(20.))
-                        .text_size(px(14.))
-                        .text_color(th.muted)
-                        .child("First mentioned December 26th, 2026"),
-                )
-                .child(block("A list of what is worth finishing", 0., th))
-                .child(block("On conflict-free replicated data types", 0., th))
-                .child(block(
-                    "The merge is the interesting part, not the transport",
-                    1.,
-                    th,
-                ))
-                .child(block("Ana Lovelace keeps the migration notes", 0., th))
-                .child(
-                    SECTION
-                        .apply(div())
-                        .pt(px(28.))
-                        .pb(px(8.))
-                        .text_color(th.ink)
-                        .child("Linked references"),
-                )
-                .child(
-                    div()
-                        .rounded(px(10.))
-                        .bg(th.well)
-                        .child(reference(
-                            "December 26th, 2026",
-                            "Reading: finished the chapter on CRDTs",
-                            th,
-                        ))
-                        .child(reference(
-                            "December 22nd, 2026",
-                            "Reading: two chapters on merge semantics",
-                            th,
-                        )),
+                        .w_full()
+                        .max_w(px(look.page_width as f32))
+                        .mx_auto()
+                        .px(px(40.))
+                        .pt(px(if stacked { 0. } else { 40. }))
+                        .pb(px(72.))
+                        .child(page(which, &paper)),
                 ),
         )
+        .into_any_element()
+}
+
+fn spine(which: Page, look: Look, th: &Theme) -> Div {
+    div()
+        .w(px(SPINE))
+        .h_full()
+        .flex_none()
+        .pt(px(18.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_size(px(12.))
+        .line_height(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(th.ink_2)
+        .bg(th.well)
+        .when(look.cards(), |d| {
+            d.rounded(px(look.radius as f32))
+                .when(look.shadow, |d| d.shadow(card_shadow()))
+        })
+        .children(
+            which
+                .title()
+                .chars()
+                .map(|c| div().h(px(14.)).child(c.to_string())),
+        )
+}
+
+fn panes(look: Look, open: &[Page], width: f32, th: &Theme) -> Div {
+    let mut shown = open.len();
+    while shown > 1
+        && shown as f32 * look.pane_min as f32 + (open.len() - shown) as f32 * SPINE > width
+    {
+        shown -= 1;
+    }
+    let hidden = open.len() - shown;
+    let cards = look.cards();
+    let row = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .when(cards, |d| d.gap(px(look.pane_gap as f32)));
+    let row = if look.layout == Layout::Card && !cards {
+        sheet(look, th).flex_1().min_h_0().flex()
+    } else {
+        row
+    };
+    row.children(open.iter().enumerate().map(|(i, which)| {
+        let line = !cards && i + 1 < open.len();
+        let edge = |d: Div| d.when(line, |d| d.border_r_1().border_color(th.line));
+        if i < hidden {
+            let first = i == 0 && look.layout == Layout::Card && !cards;
+            return edge(spine(*which, look, th))
+                .when(first, |d| {
+                    d.rounded_tl(px(look.radius as f32))
+                        .rounded_bl(px(look.radius as f32))
+                })
+                .into_any_element();
+        }
+        let body = pane(*which, i, open, look, th);
+        let frame = if cards { sheet(look, th) } else { div() };
+        edge(frame.flex_1().min_w_0().h_full().flex())
+            .child(body)
+            .into_any_element()
+    }))
 }
 
 fn card_shadow() -> Vec<BoxShadow> {
@@ -307,11 +462,31 @@ fn card_shadow() -> Vec<BoxShadow> {
 }
 
 impl Render for Preview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let th = theme(cx);
         let look = *cx.global::<Look>();
         let chrome = look.chrome(th);
+        let single = [look.page];
+        let open = if look.panes == 1 {
+            &single[..]
+        } else {
+            &Page::STACK[..look.panes as usize]
+        };
+        let width = f32::from(window.viewport_size().width) - look.sidebar_width as f32;
         let base = div().size_full().flex().font_family(".SystemUIFont");
+        let main = div()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(match look.layout {
+                Layout::Flat => top_bar(look, open, th)
+                    .border_b_1()
+                    .border_color(th.line_soft),
+                Layout::Card => top_bar(look, open, th),
+            })
+            .child(panes(look, open, width, th));
         match look.layout {
             Layout::Flat => base
                 .child(
@@ -320,39 +495,11 @@ impl Render for Preview {
                         .border_r_1()
                         .border_color(th.ink.opacity(0.07)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .bg(th.paper)
-                        .child(top_bar(look, th))
-                        .child(page(look, th)),
-                ),
-            Layout::Card => base.bg(chrome).child(sidebar(look, th)).child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .pr(px(look.inset as f32))
-                    .pb(px(look.inset as f32))
-                    .child(top_bar(look, th))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .rounded(px(look.radius as f32))
-                            .bg(th.paper)
-                            .when(look.shadow, |d| d.shadow(card_shadow()))
-                            .child(page(look, th)),
-                    ),
-            ),
+                .child(main.bg(th.paper)),
+            Layout::Card => base
+                .bg(chrome)
+                .child(sidebar(look, th))
+                .child(main.pr(px(look.inset as f32)).pb(px(look.inset as f32))),
         }
     }
 }
@@ -379,11 +526,11 @@ impl Render for Popover {
         let th = Theme::dark();
         let item = |glyph, color: u32, label, on: bool| {
             row(
-                glyph,
-                if on { th.ink } else { rgb(color).into() },
+                Some((glyph, if on { th.ink } else { rgb(color).into() })),
                 label,
                 false,
                 "",
+                crate::look::TODAY,
                 &th,
             )
             .when(on, |d| d.bg(rgb(0x2F62D9)))

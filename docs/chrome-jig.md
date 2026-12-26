@@ -2,7 +2,17 @@
 
 A small GPUI app to choose the look of the Mac window before the real app changes. It lives in `crates/utopia-ui/examples/chrome_jig` and uses the real tokens and icons. Its notes are fixed sample text, and it opens no graph.
 
-Run it with `make jig`. One window shows the preview, the other one holds the controls. "Copy these values" puts the current choice on the clipboard. `JIG_SHOT=<folder>` takes the pictures in `docs/verification/feat-craft-jig` and quits.
+Run it with `make jig`. One window shows the preview, the other one holds the controls. "Copy these values" puts the current choice on the clipboard: first what differs from the preset, then every value. "Reset" goes back to the preset. `JIG_SHOT=<folder>` takes the pictures in `docs/verification/feat-craft-jig` and quits.
+
+## What you can change
+
+- **Icons:** sidebar icons off, gray or in color; an icon next to the page title, on or off.
+- **Panes:** one page, two panes or three panes. In the Card layout the panes are separate cards or one card with lines. "Narrowest pane" decides when an older pane becomes a spine. The two buttons in the top bar and the × of a pane do the same as in the app.
+- **Window:** flat or card, material, color, strength, card inset, corner and shadow.
+- **Sidebar:** calendar, width, row height and row corner.
+- **Page:** text size, title size, page width, density, indent, and the hover and editing states.
+
+The pages hold the block kinds of DESIGN.md §3: links, tags, to-dos, headings, numbers, a quote, code, a file, properties, a folded block, linked references and empty days. The text, the code colors and the checkbox come from the app's own code. The rest is drawn again for the jig.
 
 ## What the prototype shows (macOS 27.0.1, GPUI 0.2.2)
 
