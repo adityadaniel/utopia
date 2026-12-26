@@ -5,6 +5,8 @@ mod blocks;
 #[cfg(target_os = "macos")]
 mod controls;
 #[cfg(target_os = "macos")]
+mod deck;
+#[cfg(target_os = "macos")]
 mod look;
 #[cfg(target_os = "macos")]
 mod native;

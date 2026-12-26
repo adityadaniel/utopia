@@ -162,3 +162,38 @@ pub fn keep_in_front() {
         }
     }
 }
+
+pub fn save_window(view: usize, path: &str) -> Option<()> {
+    use core_graphics::display::{CGDisplay, CGRectNull};
+    use core_graphics::window::{
+        kCGWindowImageBoundsIgnoreFraming, kCGWindowListOptionIncludingWindow,
+    };
+    // SAFETY: called on the main thread with no GPUI window borrowed; the preview window
+    // stays open until the pictures are done.
+    let number: isize = unsafe {
+        let view = view as *mut Object;
+        let layer: *mut Object = msg_send![view, layer];
+        let _: () = msg_send![view, displayLayer: layer];
+        let window: *mut Object = msg_send![view, window];
+        msg_send![window, windowNumber]
+    };
+    let image = CGDisplay::screenshot(
+        // SAFETY: a constant rectangle that CoreGraphics exports.
+        unsafe { CGRectNull },
+        kCGWindowListOptionIncludingWindow,
+        number as u32,
+        kCGWindowImageBoundsIgnoreFraming,
+    )?;
+    let (w, h, row) = (image.width(), image.height(), image.bytes_per_row());
+    let data = image.data();
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for line in data.bytes().chunks(row).take(h) {
+        for p in line[..w * 4].chunks(4) {
+            rgb.extend([p[2], p[1], p[0]]);
+        }
+    }
+    let file = std::fs::File::create(path).ok()?;
+    let mut png = png::Encoder::new(file, w as u32, h as u32);
+    png.set_color(png::ColorType::Rgb);
+    png.write_header().ok()?.write_image_data(&rgb).ok()
+}

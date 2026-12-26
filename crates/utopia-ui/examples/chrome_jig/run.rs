@@ -8,6 +8,7 @@ use utopia_ui::chrome::titlebar;
 use utopia_ui::icons::Icons as IconFiles;
 
 use crate::controls::Controls;
+use crate::deck::Deck;
 use crate::look::{change, install, Backdrop, Icons, Look, Page, Split, Wallpaper, PRESETS, TODAY};
 use crate::native;
 use crate::preview::{Popover, Preview, WallpaperView};
@@ -98,8 +99,10 @@ fn grab(dir: &str, name: &str) {
     println!("{name}: {done:?}");
 }
 
-async fn shoot(dir: String, cx: &mut AsyncApp) {
-    let wait = |ms| cx.background_executor().timer(Duration::from_millis(ms));
+async fn shoot(dir: String, preview: AnyWindowHandle, cx: &mut AsyncApp) {
+    let own = std::env::var("JIG_OWN").is_ok();
+    let timers = cx.background_executor().clone();
+    let wait = |ms| timers.timer(Duration::from_millis(ms));
     wait(1200).await;
     let mut shots: Vec<(String, Look)> = Vec::new();
     for dark in [false, true] {
@@ -192,13 +195,47 @@ async fn shoot(dir: String, cx: &mut AsyncApp) {
     ] {
         shots.push((name.into(), change));
     }
+    for at in [0, 140, 420, 900, 1100] {
+        shots.push((format!("stack-light-at-{at}"), craft));
+        shots.push((
+            format!("stack-dark-at-{at}"),
+            Look {
+                dark: true,
+                ..craft
+            },
+        ));
+    }
+    let deep = Look { panes: 6, ..craft };
+    shots.push(("stack-six".into(), deep));
+    shots.push(("stack-six-steps".into(), Look { step: 6, ..deep }));
     let only = std::env::var("JIG_ONLY").unwrap_or_default();
     shots.retain(|(name, _)| only.is_empty() || only.split(',').any(|o| o == name));
     for (name, look) in shots {
-        let _ = cx.update(|cx| change(cx, |l| *l = look));
-        native::keep_in_front();
+        let part = name
+            .rsplit_once("-at-")
+            .and_then(|(_, n)| n.parse::<f32>().ok());
+        let _ = cx.update(|cx| {
+            cx.set_global(Deck::jump(part.unwrap_or(f32::MAX), look.panes as usize));
+            change(cx, |l| *l = look);
+        });
+        if !own {
+            native::keep_in_front();
+        }
         wait(700).await;
-        grab(&dir, &name);
+        if own {
+            let view = preview.update(cx, |_, window, _| native::view_of(window));
+            let saved = view
+                .ok()
+                .flatten()
+                .and_then(|v| native::save_window(v, &format!("{dir}/{name}.png")));
+            println!("{name}: {saved:?}");
+        } else {
+            grab(&dir, &name);
+        }
+    }
+    if own {
+        let _ = cx.update(|cx| cx.quit());
+        return;
     }
     let (x, y, _, _) = STAGE;
     let _ = cx.update(|cx| {
@@ -230,6 +267,7 @@ pub fn run() {
             cx.window_appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
+        cx.set_global(Deck::default());
         let start = PRESETS[1].1;
         install(
             Look {
@@ -277,7 +315,8 @@ pub fn run() {
         })
         .detach();
         if let Some(dir) = shots {
-            cx.spawn(async move |cx| shoot(dir, cx).await).detach();
+            cx.spawn(async move |cx| shoot(dir, preview, cx).await)
+                .detach();
         } else {
             cx.activate(true);
         }

@@ -157,6 +157,15 @@ fn slide(
         )
 }
 
+const STACK_SLIDES: [(&str, (i32, i32), i32, Field); 6] = [
+    ("Shadow on the card below %", (0, 100), 5, |l| &mut l.lift),
+    ("Shadow size", (8, 60), 2, |l| &mut l.lift_size),
+    ("Covered card gets darker %", (0, 20), 1, |l| &mut l.shade),
+    ("Covered card steps back", (0, 12), 1, |l| &mut l.step),
+    ("Edge that stays visible", (16, 72), 2, |l| &mut l.strip),
+    ("Card width", (420, 760), 10, |l| &mut l.pane_width),
+];
+
 fn heading(label: &'static str, th: &Theme) -> Div {
     div()
         .pt(px(12.))
@@ -260,7 +269,14 @@ impl Render for Controls {
             .child(heading("Panes", th))
             .child(pick(
                 "Open pages",
-                vec![("Single", 1), ("2 panes", 2), ("3 panes", 3)],
+                vec![
+                    ("Single", 1),
+                    ("2", 2),
+                    ("3", 3),
+                    ("4", 4),
+                    ("5", 5),
+                    ("6", 6),
+                ],
                 look.panes,
                 |l, v| l.panes = v,
                 th,
@@ -278,7 +294,8 @@ impl Render for Controls {
                 d.child(pick(
                     "Panes look like",
                     vec![
-                        ("Separate cards", Split::Cards),
+                        ("Stacked cards", Split::Stack),
+                        ("Cut cards", Split::Cards),
                         ("One card", Split::Joined),
                     ],
                     look.split,
@@ -286,7 +303,13 @@ impl Render for Controls {
                     th,
                 ))
             })
-            .when(stacked && look.cards(), |d| {
+            .when(look.stack(), |d| {
+                d.children(
+                    STACK_SLIDES
+                        .map(|(label, range, by, field)| slide(label, range, by, field, look, th)),
+                )
+            })
+            .when(stacked && (look.cards() || look.stack()), |d| {
                 d.child(slide(
                     "Space between panes",
                     (0, 24),
@@ -296,7 +319,7 @@ impl Render for Controls {
                     th,
                 ))
             })
-            .when(stacked, |d| {
+            .when(stacked && !look.stack(), |d| {
                 d.child(slide(
                     "Narrowest pane",
                     (320, 560),

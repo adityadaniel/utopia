@@ -2,12 +2,13 @@
 
 A small GPUI app to choose the look of the Mac window before the real app changes. It lives in `crates/utopia-ui/examples/chrome_jig` and uses the real tokens and icons. Its notes are fixed sample text, and it opens no graph.
 
-Run it with `make jig`. One window shows the preview, the other one holds the controls. "Copy these values" puts the current choice on the clipboard: first what differs from the preset, then every value. "Reset" goes back to the preset. `JIG_SHOT=<folder>` takes the pictures in `docs/verification/feat-craft-jig` and quits.
+Run it with `make jig`. One window shows the preview, the other one holds the controls. "Copy these values" puts the current choice on the clipboard: first what differs from the preset, then every value. "Reset" goes back to the preset. `JIG_SHOT=<folder>` takes the pictures in `docs/verification/feat-craft-jig` and quits. `JIG_ONLY=<name,name>` takes only those, and `JIG_OWN=1` takes the jig's own window without the rest of the screen.
 
 ## What you can change
 
 - **Icons:** sidebar icons off, gray or in color; an icon next to the page title, on or off.
-- **Panes:** one page, two panes or three panes. In the Card layout the panes are separate cards or one card with lines. "Narrowest pane" decides when an older pane becomes a spine. The two buttons in the top bar and the × of a pane do the same as in the app.
+- **Panes:** one to six open pages. In the Card layout the panes are stacked cards, cut cards (each card ends where the next one starts) or one card with lines. The two buttons in the top bar and the × of a pane do the same as in the app.
+- **Stacked cards:** scroll sideways and each card slides over the card before it. Its shadow falls on that card and grows with the overlap. A covered card keeps its size and leaves a strip with its title; a click on the strip slides it back. The sliders set the shadow and its size, how much darker a covered card gets, how far it steps back, the width of the strip and the width of a card.
 - **Window:** flat or card, material, color, strength, card inset, corner and shadow.
 - **Sidebar:** calendar, width, row height and row corner.
 - **Page:** text size, title size, page width, density, indent, and the hover and editing states.

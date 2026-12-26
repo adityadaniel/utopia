@@ -67,6 +67,7 @@ pub enum Icons {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Split {
+    Stack,
     Cards,
     Joined,
 }
@@ -76,16 +77,29 @@ pub enum Page {
     Daily,
     Project,
     Reading,
+    Person,
+    Partners,
+    Essay,
 }
 
 impl Page {
-    pub const STACK: [Page; 3] = [Page::Daily, Page::Project, Page::Reading];
+    pub const STACK: [Page; 6] = [
+        Page::Daily,
+        Page::Project,
+        Page::Reading,
+        Page::Person,
+        Page::Partners,
+        Page::Essay,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Daily => "Daily Notes",
             Self::Project => "Atlas Launch",
             Self::Reading => "Reading",
+            Self::Person => "Ana Ruiz",
+            Self::Partners => "Design partners",
+            Self::Essay => "Ink & Switch",
         }
     }
 }
@@ -108,6 +122,12 @@ pub struct Look {
     pub split: Split,
     pub pane_gap: i32,
     pub pane_min: i32,
+    pub pane_width: i32,
+    pub strip: i32,
+    pub lift: i32,
+    pub lift_size: i32,
+    pub shade: i32,
+    pub step: i32,
     pub density: Density,
     pub indent: Indent,
     pub text_size: i32,
@@ -139,7 +159,6 @@ pub const PRESETS: [(&str, Look); 4] = [
             radius: 12,
             shadow: true,
             icons: Icons::Color,
-            title_icon: true,
             ..TODAY
         },
     ),
@@ -185,11 +204,17 @@ pub const TODAY: Look = Look {
     icons: Icons::Gray,
     title_icon: false,
     calendar: true,
-    panes: 2,
+    panes: 4,
     page: Page::Project,
-    split: Split::Cards,
+    split: Split::Stack,
     pane_gap: 8,
     pane_min: 400,
+    pane_width: 560,
+    strip: 40,
+    lift: 50,
+    lift_size: 24,
+    shade: 4,
+    step: 0,
     density: Density::Normal,
     indent: Indent::Wide,
     text_size: 16,
@@ -249,6 +274,10 @@ impl Look {
 
     pub fn cards(self) -> bool {
         self.layout == Layout::Card && self.split == Split::Cards
+    }
+
+    pub fn stack(self) -> bool {
+        self.layout == Layout::Card && self.split == Split::Stack && self.panes > 1
     }
 
     pub fn chrome(self, th: &Theme) -> Hsla {

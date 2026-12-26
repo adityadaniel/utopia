@@ -6,6 +6,7 @@ use utopia_ui::icons::{icon, Icon};
 use utopia_ui::theme::{theme, Theme, UI};
 
 use crate::blocks::Paper;
+use crate::deck::deck;
 use crate::look::{change, Backdrop, Icons, Layout, Look, Page, Wallpaper};
 use crate::native::{self, Native};
 use crate::pages::{hue, page};
@@ -320,7 +321,7 @@ fn sheet(look: Look, th: &Theme) -> Div {
         .when(look.shadow, |d| d.shadow(card_shadow()))
 }
 
-fn pane(which: Page, index: usize, open: &[Page], look: Look, th: &Theme) -> AnyElement {
+pub fn pane(which: Page, index: usize, open: &[Page], look: Look, th: &Theme) -> AnyElement {
     let stacked = open.len() > 1;
     let paper = Paper {
         look,
@@ -365,6 +366,10 @@ fn pane(which: Page, index: usize, open: &[Page], look: Look, th: &Theme) -> Any
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .map(|mut d| {
+                    d.style().restrict_scroll_to_axis = Some(true);
+                    d
+                })
                 .child(
                     div()
                         .w_full()
@@ -444,7 +449,7 @@ fn panes(look: Look, open: &[Page], width: f32, th: &Theme) -> Div {
     }))
 }
 
-fn card_shadow() -> Vec<BoxShadow> {
+pub fn card_shadow() -> Vec<BoxShadow> {
     vec![
         BoxShadow {
             color: hsla(0., 0., 0., 0.10),
@@ -463,7 +468,7 @@ fn card_shadow() -> Vec<BoxShadow> {
 
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = theme(cx);
+        let th = &theme(cx).clone();
         let look = *cx.global::<Look>();
         let chrome = look.chrome(th);
         let single = [look.page];
@@ -486,7 +491,11 @@ impl Render for Preview {
                     .border_color(th.line_soft),
                 Layout::Card => top_bar(look, open, th),
             })
-            .child(panes(look, open, width, th));
+            .child(if look.stack() {
+                deck(look, open, width - look.inset as f32, th, window, cx)
+            } else {
+                panes(look, open, width, th).into_any_element()
+            });
         match look.layout {
             Layout::Flat => base
                 .child(

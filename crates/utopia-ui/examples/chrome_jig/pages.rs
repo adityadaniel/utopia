@@ -189,10 +189,70 @@ fn reading(p: &Paper) -> Div {
         ))
 }
 
+fn person(p: &Paper) -> Div {
+    use Kind::*;
+    let blocks = [
+        b(Text, "Runs onboarding for the [[Atlas Launch]] beta"),
+        b(Text, "Prefers a short written note before a call"),
+        b(
+            Todo(false),
+            "Send Ana the list of [[design partners]] #planning",
+        ),
+        b(Heading(2), "Last talked about"),
+        b(Text, "What a new user sees in the first minute").with(vec![
+            b(Text, "One page, already open, with the cursor in it"),
+            b(Text, "No tour. The sample notes explain themselves"),
+        ]),
+    ];
+    simple(p, Icon::Person, "Ana Ruiz", &blocks, "person")
+}
+
+fn partners(p: &Paper) -> Div {
+    use Kind::*;
+    let blocks = [
+        b(Text, "Ten teams that try the beta before anyone else"),
+        b(Number(1), "A studio of four that writes everything down"),
+        b(Number(2), "A teacher who plans each term in an outline"),
+        b(Number(3), "A lab that shares one graph over a slow network"),
+        b(Todo(false), "Ask [[Marco Bell]] for two more names"),
+        b(Quote, "I want to open it and just start to type."),
+    ];
+    simple(p, Icon::Star, "Design partners", &blocks, "partners")
+}
+
+fn essay(p: &Paper) -> Div {
+    use Kind::*;
+    let blocks = [
+        b(Text, "An essay on **local-first** software #reading"),
+        b(Quote, "The network is optional, the data is yours."),
+        b(Heading(2), "What to keep"),
+        b(Text, "The file on the disk is the real copy"),
+        b(Text, "A merge must never lose a line that a person wrote"),
+        b(Todo(true), "Write the short version for [[Atlas Launch]]"),
+    ];
+    simple(p, Icon::Book, "Ink & Switch", &blocks, "essay")
+}
+
+fn simple(
+    p: &Paper,
+    glyph: Icon,
+    name: &'static str,
+    blocks: &[crate::blocks::Block],
+    id: &'static str,
+) -> Div {
+    div()
+        .child(title(p, glyph, (0x2E8B57, 0x55C48A), name))
+        .child(div().h(px(16.)))
+        .child(p.outline(blocks, id).ml(px(-29.)))
+}
+
 pub fn page(which: Page, p: &Paper) -> Div {
     match which {
         Page::Daily => daily(p),
         Page::Project => project(p),
         Page::Reading => reading(p),
+        Page::Person => person(p),
+        Page::Partners => partners(p),
+        Page::Essay => essay(p),
     }
 }
