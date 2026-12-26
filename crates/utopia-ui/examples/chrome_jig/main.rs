@@ -16,6 +16,8 @@ mod pages;
 mod preview;
 #[cfg(target_os = "macos")]
 mod run;
+#[cfg(target_os = "macos")]
+mod turned;
 
 fn main() {
     #[cfg(target_os = "macos")]

@@ -6,9 +6,9 @@ Run it with `make jig`. One window shows the preview, the other one holds the co
 
 ## What you can change
 
-- **Icons:** sidebar icons off, gray or in color; an icon next to the page title, on or off.
+- **Icons:** the icons of Search, Daily Notes and Tasks off, gray or in color (page rows have no icon); an icon next to the page title, on or off.
 - **Panes:** one to six open pages. In the Card layout the panes are stacked cards, cut cards (each card ends where the next one starts) or one card with lines. The two buttons in the top bar and the × of a pane do the same as in the app.
-- **Stacked cards:** scroll sideways and each card slides over the card before it. Its shadow falls on that card and grows with the overlap. A covered card keeps its size and leaves a strip with its title; a click on the strip slides it back. The sliders set the shadow and its size, how much darker a covered card gets, how far it steps back, the width of the strip and the width of a card.
+- **Stacked cards:** the pages stand edge to edge, and each page floats above the page before it, with a soft shadow on that page. Scroll sideways and a page slides over the page before it. A covered page leaves a strip at the left edge with its title turned sideways. A page that does not fit yet waits as a strip at the right edge, above the page before it. A click on a strip slides its page into view. The sliders set the shadow and its size, how much darker a covered card gets, how far it steps back, the width of the strip and the width of a card.
 - **Window:** flat or card, material, color, strength, card inset, corner and shadow.
 - **Sidebar:** calendar, width, row height and row corner.
 - **Page:** text size, title size, page width, density, indent, and the hover and editing states.

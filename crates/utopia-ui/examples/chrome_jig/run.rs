@@ -5,13 +5,13 @@ use gpui::{
     Render, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use utopia_ui::chrome::titlebar;
-use utopia_ui::icons::Icons as IconFiles;
 
 use crate::controls::Controls;
 use crate::deck::Deck;
 use crate::look::{change, install, Backdrop, Icons, Look, Page, Split, Wallpaper, PRESETS, TODAY};
 use crate::native;
 use crate::preview::{Popover, Preview, WallpaperView};
+use crate::turned::Assets;
 
 const STAGE: (f32, f32, f32, f32) = (20., 45., 1420., 880.);
 
@@ -262,7 +262,7 @@ async fn shoot(dir: String, preview: AnyWindowHandle, cx: &mut AsyncApp) {
 
 pub fn run() {
     let shots = std::env::var("JIG_SHOT").ok();
-    Application::new().with_assets(IconFiles).run(move |cx| {
+    Application::new().with_assets(Assets).run(move |cx| {
         let dark = matches!(
             cx.window_appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark

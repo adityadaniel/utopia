@@ -184,12 +184,10 @@ fn sidebar(look: Look, th: &Theme) -> Div {
         }
     };
     let blue = (0x1B7FE8, 0x5AA9F8);
-    let green = (0x23915A, 0x55C48A);
-    let amber = (0xD98A00, 0xF2B63C);
     let rose = (0xD63C5E, 0xF27A95);
-    let violet = (0x7A55D6, 0xA98BF2);
     let item =
         |g, c: (u32, u32), label, on, count| row(glyph(g, c.0, c.1), label, on, count, look, th);
+    let plain = |label, on, count| row(None, label, on, count, look, th);
     div()
         .w(px(look.sidebar_width as f32))
         .h_full()
@@ -214,24 +212,12 @@ fn sidebar(look: Look, th: &Theme) -> Div {
         .child(item(Icon::SquareCheck, blue, "Tasks", false, "11"))
         .when(look.calendar, |d| d.child(calendar(th)))
         .child(group("Pinned", th))
-        .child(
-            item(
-                Icon::Flag,
-                amber,
-                "Atlas Launch",
-                active(Page::Project),
-                "6",
-            )
-            .on_click(go(Page::Project)),
-        )
-        .child(
-            item(Icon::Book, violet, "Reading", active(Page::Reading), "2")
-                .on_click(go(Page::Reading)),
-        )
+        .child(plain("Atlas Launch", active(Page::Project), "6").on_click(go(Page::Project)))
+        .child(plain("Reading", active(Page::Reading), "2").on_click(go(Page::Reading)))
         .child(group("Recent", th))
-        .child(item(Icon::Person, rose, "Ana Ruiz", false, "7"))
-        .child(item(Icon::Users, blue, "Design partners", false, "4"))
-        .child(item(Icon::Page, green, "Pricing", false, "2"))
+        .child(plain("Ana Ruiz", false, "7"))
+        .child(plain("Design partners", false, "4"))
+        .child(plain("Pricing", false, "2"))
         .child(div().flex_1())
         .child(
             div()
