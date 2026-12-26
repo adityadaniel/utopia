@@ -50,6 +50,8 @@ use crate::line_input::{LineInput, LineInputEvent};
 use crate::sync_runner;
 use crate::theme::{quiet_control, settings_switch, theme, Theme};
 
+mod cards;
+
 /// Every pane is set in one readable column (ST-1), like the page column does.
 pub(crate) const CONTENT_WIDTH: f32 = 720.;
 /// The tab list down the left side, as System Settings has it (ST-5).
@@ -1793,6 +1795,8 @@ impl SettingsView {
                 &th,
             ));
         }
+
+        list = list.child(self.page_cards_rows(cx));
 
         let smooth_caret = appearance::smooth_caret(cx);
         list = list.child(card_top(&th, "Editor").mt_4());

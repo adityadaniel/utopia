@@ -13,7 +13,7 @@ use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::pane_stack::{Entry, ViewMode};
 use utopia_ui::rich::LinkTarget;
-use utopia_ui::theme::{Theme, PANE_SPINE, PANE_WIDTH, SIDEBAR_WIDTH};
+use utopia_ui::theme::{Theme, CARD_GAP, PANE_SPINE, PANE_WIDTH, SIDEBAR_WIDTH};
 use utopia_ui::workspace::Workspace;
 
 fn today() -> NaiveDate {
@@ -392,8 +392,8 @@ fn spines_and_a_deep_stack_in_a_narrow_window(cx: &mut TestAppContext) {
     cx.simulate_click(s7.center(), Modifiers::default());
     cx.run_until_parked();
     let (scroll, _) = ws.update(cx, |w, _| w.pane_scroll());
-    // Pane 7 sticks at 7 × 40 less the fold (9 × 40 + 560 − the scroller's width).
-    let fold = 9. * PANE_SPINE + PANE_WIDTH - (960. - SIDEBAR_WIDTH);
+    // Pane 7 sticks at 7 × 40 less the fold (9 × 40 + 560 − the row's width).
+    let fold = 9. * PANE_SPINE + PANE_WIDTH - (960. - SIDEBAR_WIDTH - CARD_GAP);
     let stuck = 7. * PANE_SPINE - fold;
     assert_eq!(scroll, 7. * PANE_WIDTH - stuck);
     assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 7);
@@ -482,6 +482,29 @@ fn the_wheel_scrolls_the_row_and_panes_stick(cx: &mut TestAppContext) {
         px(PANE_SPINE),
         "pane 1 sticks at 1 × 40"
     );
+}
+
+#[gpui::test]
+fn a_page_that_does_not_fit_waits_at_the_right_edge_and_opens_on_a_click(cx: &mut TestAppContext) {
+    let (_app, ws, cx, c) = setup(cx, ViewMode::Panes);
+    for p in &c.pages[..4] {
+        open(&ws, p, cx);
+    }
+    ws.update_in(cx, |w, window, cx| w.focus_pane(0, window, cx));
+    cx.run_until_parked();
+    let scroller = cx.debug_bounds("pane-scroller").unwrap();
+    let edge = scroller.right() - px(CARD_GAP);
+    let last = cx
+        .debug_bounds("stack-spine-4")
+        .expect("page 4 waits as a spine");
+    assert_eq!((last.right(), last.size.width), (edge, px(PANE_SPINE)));
+    let third = cx.debug_bounds("stack-spine-3").unwrap();
+    assert_eq!(third.right(), last.left());
+    cx.simulate_click(third.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |w, _| w.focused_pane()), 3);
+    let opened = cx.debug_bounds("stack-pane-3").unwrap();
+    assert_eq!(opened.right(), edge - px(PANE_SPINE), "page 4 still waits");
 }
 
 // ---------------------------------------------------------------- Single mode
@@ -688,7 +711,10 @@ fn panes_fit_a_scroller_narrower_than_a_pane(cx: &mut TestAppContext) {
     let scroller = cx.debug_bounds("pane-scroller").unwrap();
     assert!(scroller.size.width < px(PANE_WIDTH), "{scroller:?}");
     let last = cx.debug_bounds("stack-pane-3").unwrap();
-    assert_eq!(last.size.width, scroller.size.width - px(PANE_SPINE));
+    assert_eq!(
+        last.size.width,
+        scroller.size.width - px(CARD_GAP + PANE_SPINE)
+    );
     cx.debug_bounds("stack-spine-2")
         .expect("the previous pane shows as a spine beside it");
     assert!(last.right() <= scroller.right() + px(0.5), "{last:?}");

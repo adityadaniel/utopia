@@ -560,7 +560,6 @@ impl Render for TasksView {
             .debug_selector(|| "tasks-view".into())
             .size_full()
             .overflow_y_scroll()
-            .bg(th.paper)
             .child(col)
     }
 }

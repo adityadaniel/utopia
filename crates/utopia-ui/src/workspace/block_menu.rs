@@ -126,7 +126,7 @@ impl Workspace {
             .is_some_and(|i| {
                 let g = self.geometry(window);
                 let scroll = self.scroll_x.clamp(0., g.max_scroll());
-                !g.off_screen(i, scroll) && !g.is_spine(i, scroll)
+                !g.is_spine(i, scroll)
             })
     }
 

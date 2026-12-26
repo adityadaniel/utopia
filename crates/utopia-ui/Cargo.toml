@@ -13,8 +13,6 @@ gpui.workspace = true
 image = { version = "0.25", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
-# A spine writes its title one grapheme per line (DESIGN.md §4.3).
-unicode-segmentation.workspace = true
 syntect.workspace = true
 two-face.workspace = true
 utopia-api.workspace = true
@@ -26,10 +24,16 @@ utopia-store.workspace = true
 utopia-sync.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
 core-graphics = "0.24"
+core-text = "21"
 foreign-types = "0.5"
 objc = "0.2"
 png = "0.17"
+raw-window-handle = "0.6"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -38,7 +42,6 @@ gpui = { workspace = true, features = ["test-support"] }
 # tests/glyph_bounds.rs measures glyphs through the same font-kit (patched to the fork,
 # see the workspace Cargo.toml) and CoreText calls gpui uses.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-core-text = "21"
 pathfinder_geometry = "0.5"
 zed-font-kit = "0.14.1-zed"
 

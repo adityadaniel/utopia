@@ -175,7 +175,7 @@ pub const PANE_HEADER_HEIGHT: f32 = 44.;
 /// Air below a pane's last block (§4.3: padding 0 40px 72px).
 pub const PANE_PADDING_BOTTOM: f32 = 72.;
 /// Where a spine's vertical title starts, from the top of the spine.
-pub const SPINE_TITLE_TOP: f32 = 18.;
+pub const SPINE_TITLE_TOP: f32 = 24.;
 /// The ring around a link whose page is open in the next pane: 2 px of `link_tint`.
 pub const LINK_RING_WIDTH: f32 = 2.;
 /// That ring's radius (§4.3: 3).
@@ -192,10 +192,10 @@ pub const PANE_DAY_TITLE: TypeRole = TypeRole {
     line: 34.,
     weight: SANS_SEMIBOLD,
 };
-/// A spine's title: 13 / 500 (§4.3), drawn one glyph per line.
+/// A spine's title: 13 / 500 (§4.3), turned sideways.
 pub const SPINE_TITLE: TypeRole = TypeRole {
     size: 13.,
-    line: 16.,
+    line: 18.,
     weight: SANS_MEDIUM,
 };
 
@@ -391,6 +391,9 @@ pub const EMPTY_DAY_GAP: f32 = 4.;
 /// Every row hover reaches this far past the text on each side, radius 6 (§2.1, §3.6).
 pub const ROW_HOVER_BLEED: f32 = 8.;
 
+mod frame;
+pub use frame::{card, chrome_icon, float_shadow, Float, Frame, CARD_GAP, RADIUS_CARD};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     // ---- DESIGN.md §2.1 ---------------------------------------------------------------
@@ -465,6 +468,7 @@ pub struct Theme {
     pub pdf_selection: Hsla,
     /// The sheet under a PDF page: white in both themes, as the document is.
     pub pdf_paper: Hsla,
+    pub frame: Frame,
 }
 
 impl Global for Theme {}
@@ -510,6 +514,7 @@ impl Theme {
             pdf_highlight: gpui::hsla(0.14, 0.95, 0.55, 0.35),
             pdf_selection: gpui::hsla(0.6, 0.9, 0.55, 0.25),
             pdf_paper: rgb(0xffffff).into(),
+            frame: Frame::light(),
         }
     }
 
@@ -556,6 +561,7 @@ impl Theme {
             pdf_highlight: gpui::hsla(0.14, 0.95, 0.55, 0.35),
             pdf_selection: gpui::hsla(0.6, 0.9, 0.55, 0.25),
             pdf_paper: rgb(0xffffff).into(),
+            frame: Frame::dark(),
         }
     }
 
@@ -759,12 +765,10 @@ pub fn kbd(label: impl Into<SharedString>, th: &Theme) -> Div {
         .child(label.into())
 }
 
-/// A sidebar nav row (§3.2): 34 px tall, radius 6, 14 px. Active: `selected` fill, `ink`
-/// at 500 with the icon in `link`; hover: `nav_hover`.
 pub fn nav_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    glyph: Option<Icon>,
+    (glyph, tint): (Icon, Hsla),
     active: bool,
     th: &Theme,
 ) -> Stateful<Div> {
@@ -780,18 +784,11 @@ pub fn nav_row(
         .line_height(px(UI.line))
         .text_color(if active { th.ink } else { th.ink_2 })
         .when(active, |d| {
-            d.bg(th.selected).font_weight(FontWeight::MEDIUM)
+            d.bg(th.frame.selected).font_weight(FontWeight::MEDIUM)
         })
         .cursor_pointer()
-        // An active row keeps `selected` under the pointer (DESIGN.md §3.2).
-        .when(!active, |d| d.hover(|d| d.bg(th.nav_hover)))
-        .when_some(glyph, |d, glyph| {
-            d.child(icon(
-                glyph,
-                ICON_SIZE,
-                if active { th.link } else { th.ink_3 },
-            ))
-        })
+        .when(!active, |d| d.hover(|d| d.bg(th.frame.hover)))
+        .child(icon(glyph, ICON_SIZE, tint))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
 }
 
@@ -1138,6 +1135,10 @@ mod tests {
                 ("ink", th.ink, "highlight_bg", th.highlight_bg),
                 ("ink", th.ink, "selection", th.selection),
                 // §3.17: banners and the flash of a row in Settings.
+                ("ink", th.ink, "chrome", th.frame.chrome),
+                ("ink_2", th.ink_2, "chrome", th.frame.chrome),
+                ("ink_3", th.ink_3, "chrome", th.frame.chrome),
+                ("danger", th.danger, "chrome", th.frame.chrome),
                 ("ink", th.ink, "banner_bg", th.banner_bg),
                 ("ink_3", th.ink_3, "banner_bg", th.banner_bg),
                 ("warning", th.warning, "banner_bg", th.banner_bg),
