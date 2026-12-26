@@ -25,7 +25,7 @@ DEMO ?= $(CURDIR)/target/demo
 SIGN_IDENTITY ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $$2; exit}')
 
 .DEFAULT_GOAL := help
-.PHONY: help run dev demo check build test clippy fmt fmt-check comments bench relay-check sync-fuzz app zip install install-ut doctor clean-debug
+.PHONY: help run dev demo check build test clippy fmt fmt-check comments bench relay-check sync-fuzz app jig zip install install-ut doctor clean-debug
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -83,6 +83,9 @@ sync-fuzz: ## Multi-device sync convergence, the long run (about 2 minutes)
 bench: ## Performance budgets (release build; opens a window for under a second)
 	$(CARGO) build --release -p utopia-app
 	$(CARGO) run -p xtask --release -- bench --ui
+
+jig: ## Try window materials and chrome colors in a separate app (docs/chrome-jig.md)
+	$(CARGO) run -q -p utopia-ui --example chrome_jig
 
 app: ## Release build of target/Utopia.app, signed with your Apple Development identity (else ad hoc)
 	$(CARGO) run -q -p xtask -- bundle
