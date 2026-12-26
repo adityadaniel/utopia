@@ -3401,6 +3401,60 @@ fn slash_template_and_today(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn fr_2_17_a_typed_date_offers_its_day_in_the_slash_and_link_menus(cx: &mut TestAppContext) {
+    use utopia_ui::editor::AcItem;
+    let (app, ws, cx) = setup(cx);
+    let page = today_page(&app, cx);
+    let offered = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.run_until_parked();
+        ws.update(cx, |w, cx| {
+            let editor = w.editor().read(cx);
+            let items = editor.autocomplete().menu().map(|m| m.items.clone());
+            items
+                .unwrap_or_default()
+                .into_iter()
+                .map(|item| match item {
+                    AcItem::Page { title, .. } => title,
+                    AcItem::Command { label, .. } => format!("/ {label}"),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        })
+    };
+    cx.simulate_input("Fly / 27th January");
+    assert_eq!(
+        offered(cx),
+        ["January 27th, 2027", "January 27th, 2026"],
+        "today is 2 November 2026"
+    );
+    cx.simulate_keystrokes("cmd-enter");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_input(", back /Feb 3, 2027");
+    assert_eq!(offered(cx), ["February 3rd, 2027"]);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(", or [[27 jan");
+    assert_eq!(
+        offered(cx)[..2],
+        ["January 27th, 2027", "January 27th, 2026"]
+    );
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(
+        rows(&app, &page, cx)[0].0,
+        "Fly [[January 27th, 2027]], back [[February 3rd, 2027]], or [[January 27th, 2026]]"
+    );
+    cx.simulate_keystrokes("cmd-right enter");
+    cx.simulate_input("/today");
+    assert_eq!(offered(cx), ["/ Today's date"]);
+    app.update(cx, |app, _| {
+        app.store.sync_index().unwrap();
+        assert!(app.store.find_page("27th January").unwrap().is_none());
+    });
+}
+
+#[gpui::test]
 fn slash_extract_block_to_page(cx: &mut TestAppContext) {
     let (app, ws, cx) = setup(cx);
     let page = today_page(&app, cx);

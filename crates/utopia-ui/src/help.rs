@@ -153,6 +153,9 @@ pub const TOPICS: &[HelpTopic] = &[
         body: &[
             "Type `/` in a block to pick what it should be: a to-do, a heading, a quote, a \
              code block, a numbered item, a query, a template or an attachment.",
+            "Type a date after `/`, such as `/tomorrow`, `/27th January` or `/Jan 27, 2027`, and \
+             pick the day to link to it. With no year you can choose the last one or the next \
+             one. The same works after `[[`.",
             "Cycle To-do State turns the current block into a to-do, then ticks it, then puts \
              it back to plain text, so you can keep both hands on the keyboard.",
         ],

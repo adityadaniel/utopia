@@ -197,11 +197,11 @@ impl Daemon {
         let pid = child.id() as libc::pid_t;
         // SAFETY: the process is this test's child and still running.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
-        let status = child.wait().unwrap();
         let mut stderr = String::new();
         if let Some(mut err) = child.stderr.take() {
             let _ = err.read_to_string(&mut stderr);
         }
+        let status = child.wait().unwrap();
         (status, stderr)
     }
 }

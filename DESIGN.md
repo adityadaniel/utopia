@@ -475,7 +475,7 @@ The menus:
 - **Reference date and sort menus** (§3.7) and the **search age menu** (§3.15): 160 wide (`REFS_MENU_WIDTH`).
 - **Autocomplete** (`[[`, `((`, `#`) **and the slash menu** (`/`): one menu, 340 wide, 4px under the line the caret is on.
   - Row: padding 4 8, radius 4. The label is Block text `--ink`; a second line in Caption `--muted` gives "alias: Trellis" for a page found by its alias, or the page title for a block.
-  - Rows: up to 8 pages, then a relative date ("tomorrow") when the text is one, then `Create "x"` with `⌘↵` (not for `#`). Up to 8 blocks for `((`. A slash row starts with "/ ".
+  - Rows: up to 8 pages, then a date ("tomorrow", "27 Jan") when the text is one, then `Create "x"` with `⌘↵` (not for `#`). Up to 8 blocks for `((`. A slash row starts with "/ "; the days that a typed date can mean come above the commands, as their page titles.
   - Nothing to show draws nothing, and the menu then takes no keys.
   - Keys: ↑ and ↓ move and wrap, Enter or Tab accepts, ⌘Enter creates the page. The first Escape closes the menu; the second leaves the block.
 - **Sync popover:** §3.17. **Graph hover card:** §4.7.
