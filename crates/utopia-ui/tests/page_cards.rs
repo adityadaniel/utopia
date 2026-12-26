@@ -4,7 +4,7 @@ use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::appearance::{self, PageCards, ViewMode};
 use utopia_ui::settings::{SettingsView, Tab};
-use utopia_ui::theme::{Theme, CARD_GAP};
+use utopia_ui::theme::{Theme, CARD_GAP, RADIUS_CARD};
 use utopia_ui::workspace::Workspace;
 
 #[gpui::test]
@@ -35,7 +35,11 @@ fn settings_switches_open_pages_between_separate_cards_and_one(cx: &mut TestAppC
     w.run_until_parked();
     let first = w.debug_bounds("stack-card-0").unwrap();
     let second = w.debug_bounds("stack-card-1").unwrap();
-    assert_eq!(second.left() - first.right(), px(CARD_GAP));
+    assert_eq!(
+        first.right() - second.left(),
+        px(RADIUS_CARD),
+        "the second page lies on the edge of the first"
+    );
     assert_eq!(first.bottom(), px(900. - CARD_GAP));
     assert!(w.debug_bounds("page-card").is_none());
 

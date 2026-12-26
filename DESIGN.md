@@ -9,7 +9,7 @@ Utopia is a desktop outliner built with GPUI. This file is the visual system and
 ## 1. Principles
 
 1. **Writing first.** Body text is 16px with generous line height. Chrome (sidebar, toolbars, pinned headers) never competes with the notes: it is smaller, quieter and shorter than the content it frames.
-2. **One loud color.** Blue means "this goes somewhere" (page links, date links). Nothing else uses it, except focus rings, the active nav icon, the today marker and a control that is on (a checked checkbox, a chosen radio, a switch). The sidebar's icons have their own colors (`frame` tokens, §2.1): they help to find a row, they are never text, and no icon stands next to a page title.
+2. **One loud color.** Blue means "this goes somewhere" (page links, date links). Nothing else uses it, except focus rings, the active nav icon, the today marker and a control that is on (a checked checkbox, a chosen radio, a switch). The icons of Daily Notes and Tasks in the sidebar have their own colors (`frame` tokens, §2.1). Page rows in the sidebar and page titles have no icon.
 3. **Quiet structure.** Nesting is shown with thin thread lines and spacing, not boxes. Dividers are 1px warm gray.
 4. **One source of truth.** Anything shown on screen is the block data itself, drawn differently. Never show the same data twice (see Properties bar).
 5. **One piece, one look.** A row, a button or a hover looks the same on every screen. A real difference is a named variant in §3, never a local tweak.
@@ -32,7 +32,6 @@ Light and dark mode define the same names. The app follows the system appearance
 | `--chrome-selected` | `--ink` 7 % | same | Active row or button on `--chrome` |
 | `--chrome-line` | `--ink` 8 % | same | The footer's top border |
 | `--daily-icon`, `--tasks-icon` | `#D63C5E`, `#1B7FE8` | `#F27A95`, `#5AA9F8` | The icons of the two nav rows |
-| `--page-icons` | violet, teal, amber, green, blue, rose | lighter values | A page's sidebar icon. The page's id picks one of the six, so a page keeps its color on every device |
 | `--hover` | `#F1F1EE` | `#262624` | **Hover on anything that sits on `--paper` or `--well`**: rows, ghost buttons. kbd background |
 | `--selected` | `#E9E9E5` | `#2C2C29` | Active sidebar item, selected segment. Hover of a ghost button that sits inside a hoverable row (§3.4) |
 | `--nav-hover` | `#EDEDEA` | `#232322` | Hover on anything that sits on `--shelf` (sidebar rows) |
@@ -156,7 +155,7 @@ Two layout paddings are off the scale on purpose: the content column's 36px side
 | 12 | `RADIUS_CARD` | A page card (§4.3), the right panel |
 | 13 | `RADIUS_PILL` | **Round**: every pill and badge (status pill, count badge, Today pill, due label). Each is at most 26 tall, so 13 makes it fully round |
 
-A page card has one soft shadow (`theme::card`: black 10 % at 1px down with 3px blur, and black 7 % at 4px down with 16px blur). Nothing else has a shadow: use borders. The inset focus ring on a property row being edited is not a shadow in this sense. A piece that floats above the page (menu, popover, tooltip, palette) separates with a fill and a 1px border, never a shadow (§3.14).
+A page card has one soft shadow (`theme::card`: black 10 % at 1px down with 3px blur, and black 7 % at 4px down with 16px blur). A pane also drops a shadow to its left on the pane below it (`theme::float_shadow`, §4.3), so it floats above that pane. Nothing else has a shadow: use borders. The inset focus ring on a property row being edited is not a shadow in this sense. A piece that floats above the page (menu, popover, tooltip, palette) separates with a fill and a 1px border, never a shadow (§3.14).
 
 ### 2.5 Icons
 
@@ -236,7 +235,7 @@ From top to bottom:
 2. **Search field:** a button that opens the command palette. Height 36, radius 8, `--paper` fill, `--line-strong` border, search icon, placeholder text "Search or jump to" in `--muted`, and `⌘K` kbd on the right.
 3. **Nav:** Daily Notes, Tasks (square-check icon, open to-do count on the right, §4.5). Each row is 34px tall, radius 6, 14px text.
 4. **Mini calendar:** month label (13/600) with prev/next buttons. A 7-column grid, weeks start on Sunday, weekday labels in Mono 11. Always 6 rows, so the sections below never move when the month changes. Day cells are 30px tall. Days of the next or previous month are `--ink-3`. Today: solid `--link` fill with `--paper` text at 500. Days with notes: a 4px `--link` dot under the number (`--paper` on today). Clicking a day opens that daily note.
-5. **Recent:** Mono label "RECENT", then up to 10 page rows, 32px tall, with an icon (person icon for people pages, page icon for others), the name, and the reference count on the right. The pages opened last on this Mac come first (local state, never synced), then the pages edited last, so a new device still shows what was worked on. Every other page is one ⌘K away. Pinned pages have their own "PINNED" group above it.
+5. **Recent:** Mono label "RECENT", then up to 10 page rows, 32px tall, with the name (no icon) and the reference count on the right. The pages opened last on this Mac come first (local state, never synced), then the pages edited last, so a new device still shows what was worked on. Every other page is one ⌘K away. Pinned pages have their own "PINNED" group above it.
 6. **Tags:** Mono label "TAGS", then tag chips in a wrapping row. Shown only when a tag page exists. Tags are listed here, **not** in Pages.
 7. **Footer** (pinned to the bottom, 1px top border): an 8px status dot (`--disabled` when local only, `--success` in sync), the vault name in `--ink` 500, " · Local only", and a settings icon button.
 
@@ -616,10 +615,11 @@ Pages open side by side in panes instead of replacing each other. Daily Notes is
 Layout:
 
 - The main area below the top bar is one horizontal scroller on the frame. Panes sit in a row inside it, 8px (`CARD_GAP`) from the window's bottom and right edges.
-- **Separate cards** (default): each pane is a card, `--paper`, radius 12, with the card shadow, and 8px between cards. **One card** (Settings → Appearance → Open pages, `page_cards`): all panes share one card, `--well` behind them, with a 1px `--line` between panes. Single mode, Tasks, the graph, the PDF viewer and the right panel are always one card each.
-- Each pane: a fixed 560px place in the row, full height; a separate card is 552 wide in it. A pane that is partly covered is cut at the next one, so its card stays whole. Each pane scrolls vertically by itself. A scroller narrower than 560 shrinks the pane to fit.
-- Each pane sticks at `left: index × 40px`. As you scroll right, older panes stay stuck at the left edge, and newer panes slide over them (GPUI has no sticky positioning: `pane_stack::Geometry` places each pane, §7).
-- Spine: when a pane is almost fully covered by the next one (less than 80px of it shows), its visible 40px strip (32 and the gap with separate cards) turns into a spine: `--well` fill, and the page title written top to bottom, 13/500 `--ink-2`, starting 18px from the top (one grapheme per line, upright, §7). Clicking the spine scrolls back so that pane is fully visible (`scrollLeft = index × (paneWidth − 40)`). When the window cannot hold every spine plus a whole pane, the oldest spines fold under one another at the left edge.
+- **Separate cards** (default): each pane is a card, `--paper`, radius 12, with a 1px `frame.line` border. The panes stand edge to edge, and each one floats above the pane before it. A pane continues 12px under the next one, so the round corners of the upper card always lie on paper. The upper card drops a shadow on that pane only: black 22 % at 1px left with 5px blur, and black 34 % at 6px left and 4px down with 28px blur, both multiplied by `frame.lift` (0.40 light, 0.72 dark). The shadow has 35 % of that strength when the cards only touch, and grows to all of it when the upper card covers 90px. **One card** (Settings → Appearance → Open pages, `page_cards`): all panes share one card, with a 1px `--line` between panes and no shadow. Single mode, Tasks, the graph, the PDF viewer and the right panel are always one card each.
+- Each pane: 560px wide, full height. It keeps its width when another pane covers it. Each pane scrolls vertically by itself. A scroller narrower than 560 shrinks the pane to fit.
+- **Left edge:** each pane sticks at `left: index × 40px`. As you scroll right, older panes stay at the left edge, and newer panes slide over them (GPUI has no sticky positioning: `pane_stack::Geometry` places each pane, §7).
+- **Right edge:** a pane that does not fit yet waits at the right edge, 40px of it in view, over the pane before it. As you scroll right, it slides out to its place. All open pages are always in sight.
+- Spine: when less than 80px of a pane shows, it turns into a spine: `--paper` fill, and the page title turned sideways, read from the top down, 13/500 `--ink-2`, starting 24px from the top, cut with "…" when it is too long (§7). From 120px down to 80px the content fades out and the title fades in. A click on a spine scrolls the least that shows its pane whole. When the window cannot hold every spine plus a whole pane, the outermost spines fold under one another.
 - Pane header: 44px tall. It holds a close (×) icon button on the right, on every pane except the first. Pane content: padding 0 40px 72px. Page title is 30/38 inside a pane, and day titles are 26/34.
 
 Behavior:
@@ -800,7 +800,7 @@ This spec was first written in web terms. GPUI does not have all of them. When a
 | CSS custom property (`--line-soft`) | A field on `Theme` (`th.line_soft`); sizes are `const`s in `theme.rs` |
 | `position: sticky` (panes, pinned day header) | Not available. Compute the position from the scroll offset and draw the piece absolutely, after the list (panes: `pane_stack::Geometry`; day header: `PageView::sticky_heading`) |
 | Drawing order / `z-index` | Later siblings paint above earlier ones, but text and quads of an earlier list can still land above a later fill. A piece that must cover the list (the pinned day header, menus) is drawn with `deferred(...)` |
-| `writing-mode: vertical-rl` | Not available. A spine sets one grapheme per line, upright |
+| `writing-mode: vertical-rl` | Not available. On macOS `turned` draws a spine's title as an SVG mask from the CoreText glyph outlines, turned a quarter to the right. On other systems it sets one grapheme per line, upright |
 | `letter-spacing` | Not available. Leave it out |
 | `outline` / `:focus-visible` | Not available. Draw the focus ring as a border on a wrapper, only when focus came from the keyboard |
 | `accent-color` on a checkbox | Draw the checkbox: 16px, radius 4, `--line-strong` border, `--link` fill and a `--paper` check when done (§3.1) |
@@ -815,4 +815,5 @@ This spec was first written in web terms. GPUI does not have all of them. When a
 |---|---|---|
 | 2026-12-26 | The window is a tinted frame with the pages on cards (radius 12, one soft shadow, 8px apart) | The owner chose the Craft direction from the design jig: the app worked well but was not pleasant to use every day |
 | 2026-12-26 | Open pages are separate cards by default, and Settings → Appearance → Open pages can join them in one card | The owner chose separate cards and asked for a setting |
-| 2026-12-26 | Color icons in the sidebar, no icon next to a page title | The owner's choice. Color helps to find a row; the title stays quiet |
+| 2026-12-26 | Color icons for Daily Notes and Tasks in the sidebar, no icon on page rows or next to a page title | The owner's choice. Every page had the same icon, so it did not help to find a row |
+| 2026-12-26 | A pane floats above the pane before it and drops a shadow on it; panes that do not fit wait as spines at the right edge; spine titles are turned sideways | The owner asked for the stacked notes of notes.andymatuschak.org in place of cards with gaps |

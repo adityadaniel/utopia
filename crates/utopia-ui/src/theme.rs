@@ -175,7 +175,7 @@ pub const PANE_HEADER_HEIGHT: f32 = 44.;
 /// Air below a pane's last block (§4.3: padding 0 40px 72px).
 pub const PANE_PADDING_BOTTOM: f32 = 72.;
 /// Where a spine's vertical title starts, from the top of the spine.
-pub const SPINE_TITLE_TOP: f32 = 18.;
+pub const SPINE_TITLE_TOP: f32 = 24.;
 /// The ring around a link whose page is open in the next pane: 2 px of `link_tint`.
 pub const LINK_RING_WIDTH: f32 = 2.;
 /// That ring's radius (§4.3: 3).
@@ -192,10 +192,10 @@ pub const PANE_DAY_TITLE: TypeRole = TypeRole {
     line: 34.,
     weight: SANS_SEMIBOLD,
 };
-/// A spine's title: 13 / 500 (§4.3), drawn one glyph per line.
+/// A spine's title: 13 / 500 (§4.3), turned sideways.
 pub const SPINE_TITLE: TypeRole = TypeRole {
     size: 13.,
-    line: 16.,
+    line: 18.,
     weight: SANS_MEDIUM,
 };
 
@@ -392,7 +392,7 @@ pub const EMPTY_DAY_GAP: f32 = 4.;
 pub const ROW_HOVER_BLEED: f32 = 8.;
 
 mod frame;
-pub use frame::{card, chrome_icon, Frame, CARD_GAP, RADIUS_CARD};
+pub use frame::{card, chrome_icon, float_shadow, Float, Frame, CARD_GAP, RADIUS_CARD};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {

@@ -1,15 +1,17 @@
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, MouseDownEvent, Window};
-use unicode_segmentation::UnicodeSegmentation;
 
-use super::{tip, Tip, Workspace, SCROLL_ANIM, SPINE_MAX_GLYPHS};
+use super::{tip, Tip, Workspace, SCROLL_ANIM};
 use crate::appearance::{page_cards, PageCards};
 use crate::icons::Icon;
 use crate::motion::ease_out_cubic;
 use crate::pane_stack::Geometry;
 use crate::theme::{
-    card, ghost_icon, theme, Theme, CARD_GAP, PANE_HEADER_HEIGHT, RADIUS_CARD, SPACING,
-    SPINE_TITLE, SPINE_TITLE_TOP,
+    card, float_shadow, ghost_icon, theme, Float, Theme, CARD_GAP, PANE_HEADER_HEIGHT, PANE_SPINE,
+    RADIUS_CARD, SPACING, SPINE_TITLE_TOP, TOP_BAR_MIN_HEIGHT,
 };
+use crate::turned::turned;
+
+const SPINE_FADE: f32 = 40.;
 
 pub(super) fn in_card(content: impl IntoElement, th: &Theme) -> Div {
     div().size_full().pr(px(CARD_GAP)).pb(px(CARD_GAP)).child(
@@ -46,8 +48,6 @@ impl Workspace {
         let g = self.geometry(window);
         let s = self.step_scroll(&g, window);
         let separate = page_cards(cx) == PageCards::Separate;
-        let gap = if separate { CARD_GAP } else { 0. };
-        let sheet = g.viewport - CARD_GAP;
         let editing = self.editor.read(cx).target().map(|t| t.host);
         let mut row = div()
             .id("pane-scroller")
@@ -64,20 +64,25 @@ impl Workspace {
                     .top_0()
                     .left_0()
                     .bottom(px(CARD_GAP))
-                    .w(px(sheet)),
+                    .w(px(g.viewport)),
             );
         }
         for i in 0..self.stack.len() {
             let view = self.stack[i].clone();
             let hosts_edit =
                 editing == Some(view.entity_id()) || view.read(cx).holds_focus(window, cx);
-            if g.off_screen(i, s) && !hosts_edit {
-                continue;
-            }
             let left = g.left(i, s);
-            let shown = g.visible(i, s).min(g.viewport - left);
-            let width = (shown - gap).min(sheet - left).max(0.);
+            let shown = g.visible(i, s);
+            let last = i + 1 == self.stack.len();
+            let mut width = shown;
+            let mut ends = last;
+            if separate {
+                let whole = g.pane + if last { 0. } else { RADIUS_CARD };
+                ends = last || left + whole >= g.viewport;
+                width = whole.min(g.viewport - left);
+            }
             let spine = g.is_spine(i, s);
+            let clear = ((shown - g.threshold) / SPINE_FADE).clamp(0., 1.);
             let mut face = div()
                 .debug_selector(move || format!("stack-card-{i}"))
                 .absolute()
@@ -85,36 +90,60 @@ impl Workspace {
                 .left_0()
                 .bottom(px(CARD_GAP))
                 .w(px(width))
+                .bg(th.paper)
                 .overflow_hidden();
             face = if separate {
-                card(face, if spine { th.well } else { th.paper })
+                face.rounded_l(px(RADIUS_CARD))
+                    .when(ends, |d| d.rounded_r(px(RADIUS_CARD)))
             } else {
-                let (first, last) = (left <= 0., left + width >= sheet - 0.5);
-                face.bg(if spine { th.well } else { th.paper })
-                    .when(first, |d| d.rounded_l(px(RADIUS_CARD)))
-                    .when(last, |d| d.rounded_r(px(RADIUS_CARD)))
-                    .when(!last, |d| d.border_r_1().border_color(th.line))
+                let (first, end) = (left <= 0., left + width >= g.viewport - 0.5);
+                face.when(first, |d| d.rounded_l(px(RADIUS_CARD)))
+                    .when(end, |d| d.rounded_r(px(RADIUS_CARD)))
+                    .when(!end, |d| d.border_r_1().border_color(th.line))
             };
             if !spine || hosts_edit {
                 face = face.child(
                     div()
-                        .w(px(g.pane - CARD_GAP))
+                        .w(px(g.pane))
                         .h_full()
                         .flex()
                         .flex_col()
+                        .when(!spine, |d| d.opacity(clear))
                         .child(self.pane_header(i, &th, cx))
                         .child(div().flex_1().min_h_0().child(view)),
                 );
             }
             if spine {
-                face = face.child(self.spine(i, width, &th, cx));
+                face = face.child(self.spine(i, shown, &th, window, cx));
+            } else if clear < 1. {
+                face = face.child(
+                    self.spine_title(i, &th, window, cx)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .opacity(1. - clear),
+                );
+            }
+            if separate {
+                face = face.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_l(px(RADIUS_CARD))
+                        .when(ends, |d| d.rounded_r(px(RADIUS_CARD)))
+                        .border_1()
+                        .border_color(th.frame.line),
+                );
             }
             if self.key_focus && self.focused == i {
                 face = face.child(
                     div()
                         .debug_selector(move || format!("stack-focus-{i}"))
                         .absolute()
-                        .inset_0()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(shown))
                         .when(separate, |d| d.rounded(px(RADIUS_CARD)))
                         .border_2()
                         .border_color(th.link),
@@ -138,6 +167,24 @@ impl Workspace {
                             }
                         },
                     ))
+                    .when(separate, |d| {
+                        let before = i.checked_sub(1);
+                        let float = Float {
+                            below: before.map(|b| left - g.left(b, s)),
+                            over: before.map_or(0., |b| g.pane - g.visible(b, s)),
+                            hidden: 1. - shown / g.pane,
+                            ends,
+                        };
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .bottom(px(CARD_GAP))
+                                .w(px(width))
+                                .child(float_shadow(float, &th)),
+                        )
+                    })
                     .child(face),
             );
         }
@@ -165,20 +212,29 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn spine(&self, i: usize, w: f32, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn spine_title(&self, i: usize, th: &Theme, window: &Window, cx: &Context<Self>) -> Div {
+        let room = f32::from(window.viewport_size().height)
+            - TOP_BAR_MIN_HEIGHT
+            - CARD_GAP
+            - 2. * SPINE_TITLE_TOP;
+        div()
+            .w(px(PANE_SPINE))
+            .pt(px(SPINE_TITLE_TOP))
+            .flex()
+            .justify_center()
+            .child(turned(&self.entry_title(i, cx), room, th.ink_2, window, cx))
+    }
+
+    fn spine(
+        &self,
+        i: usize,
+        w: f32,
+        th: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let title = self.entry_title(i, cx);
-        let label = title.clone();
-        let glyphs = title
-            .graphemes(true)
-            .take(SPINE_MAX_GLYPHS)
-            .map(|g| {
-                if g.trim().is_empty() {
-                    div().h(px(SPINE_TITLE.line / 2.)).into_any_element()
-                } else {
-                    div().child(g.to_string()).into_any_element()
-                }
-            })
-            .collect::<Vec<_>>();
+        let name = self.spine_title(i, th, window, cx);
         div()
             .id(("stack-spine", i))
             .debug_selector(move || format!("stack-spine-{i}"))
@@ -189,19 +245,11 @@ impl Workspace {
             .w(px(w))
             .overflow_hidden()
             .rounded(px(RADIUS_CARD))
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(SPINE_TITLE_TOP))
-            .bg(th.well)
+            .bg(th.paper)
             .cursor_pointer()
             .hover(|d| d.bg(th.hover))
-            .text_size(px(SPINE_TITLE.size))
-            .line_height(px(SPINE_TITLE.line))
-            .font_weight(SPINE_TITLE.weight)
-            .text_color(th.ink_2)
-            .children(glyphs)
-            .tooltip(move |_, cx| cx.new(|_| Tip::new(label.clone())).into())
+            .child(name)
+            .tooltip(move |_, cx| cx.new(|_| Tip::new(title.clone())).into())
             .on_click(cx.listener(move |this, _, window, cx| this.open_spine(i, window, cx)))
             .into_any_element()
     }

@@ -252,9 +252,6 @@ const STACK_KEY: &str = "pane_stack";
 /// The collapsed left sidebar's rail.
 const LEFT_RAIL_WIDTH: f32 = 32.;
 
-/// A spine shows at most this many graphemes of its title; a window is never that tall.
-const SPINE_MAX_GLYPHS: usize = 64;
-
 pub struct Workspace {
     app: Entity<AppState>,
     editor: Entity<BlockEditor>,
@@ -1220,7 +1217,7 @@ impl Workspace {
             PANE_WIDTH,
             PANE_SPINE,
             PANE_SPINE_THRESHOLD,
-            self.scroller_width(window),
+            self.scroller_width(window) - CARD_GAP,
             self.stack.len(),
         )
     }
@@ -1678,12 +1675,11 @@ impl Workspace {
         self.reveal(i, window, cx);
     }
 
-    /// A spine was clicked (§4.3): scroll so that pane is whole, `i × (width − 40)`.
+    /// A spine was clicked (§4.3): scroll the least that shows its pane whole.
     fn open_spine(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let to = self.geometry(window).spine_target(i);
         self.set_focus(i, window, cx);
         self.key_focus = false;
-        self.scroll_to(to, window, cx);
+        self.reveal(i, window, cx);
     }
 
     /// Put back the stack saved at the last quit (SP-8): Daily Notes first, then each
@@ -3053,11 +3049,6 @@ impl Workspace {
                     .font_weight(gpui::FontWeight::MEDIUM)
             })
             .when(!active, |d| d.hover(|d| d.bg(th.frame.hover)))
-            .child(icon(
-                Icon::Page,
-                ICON_SIZE,
-                th.frame.page_icon(page.id.as_str()),
-            ))
             .child(
                 div()
                     .flex_1()

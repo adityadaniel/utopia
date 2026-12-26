@@ -1,4 +1,7 @@
-use gpui::{point, prelude::*, px, rgb, BoxShadow, Div, ElementId, Hsla, Stateful, Styled};
+use gpui::{
+    point, prelude::*, px, rgb, BoxShadow, ContentMask, Corners, Div, ElementId, Hsla, Stateful,
+    Styled,
+};
 
 use super::{Theme, GHOST_BUTTON, RADIUS_CONTROL};
 use crate::icons::{icon, Icon, ICON_SIZE};
@@ -16,7 +19,7 @@ pub struct Frame {
     pub search_icon: Hsla,
     pub daily_icon: Hsla,
     pub tasks_icon: Hsla,
-    pub page_icons: [Hsla; 6],
+    pub lift: f32,
 }
 
 impl Frame {
@@ -30,8 +33,7 @@ impl Frame {
             search_icon: rgb(0x57574f).into(),
             daily_icon: rgb(0xd63c5e).into(),
             tasks_icon: rgb(0x1b7fe8).into(),
-            page_icons: [0x7a55d6, 0x0e8c99, 0xc97f00, 0x23915a, 0x1b7fe8, 0xd63c5e]
-                .map(|c| rgb(c).into()),
+            lift: 0.40,
         }
     }
 
@@ -45,8 +47,7 @@ impl Frame {
             search_icon: rgb(0xa3a29a).into(),
             daily_icon: rgb(0xf27a95).into(),
             tasks_icon: rgb(0x5aa9f8).into(),
-            page_icons: [0xa98bf2, 0x4cc3cf, 0xf2b63c, 0x55c48a, 0x5aa9f8, 0xf27a95]
-                .map(|c| rgb(c).into()),
+            lift: 0.72,
         }
     }
 
@@ -57,25 +58,66 @@ impl Frame {
             self.chrome
         }
     }
+}
 
-    pub fn page_icon(&self, page_id: &str) -> Hsla {
-        let sum = page_id
-            .bytes()
-            .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
-        self.page_icons[sum as usize % self.page_icons.len()]
-    }
+const REST: [(f32, f32, f32, f32); 2] = [(0.10, 0., 1., 3.), (0.07, 0., 4., 16.)];
+const CAST: [(f32, f32, f32, f32); 2] = [(0.22, -1., 0., 5.), (0.34, -6., 4., 28.)];
+const CAST_REACH: f32 = 72.;
+const REST_LIFT: f32 = 0.35;
+const LIFT_AFTER: f32 = 90.;
+
+fn shades(layers: [(f32, f32, f32, f32); 2], strength: f32) -> Vec<BoxShadow> {
+    layers
+        .map(|(opacity, x, y, blur)| BoxShadow {
+            color: gpui::hsla(0., 0., 0., opacity * strength),
+            offset: point(px(x), px(y)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+        })
+        .into()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Float {
+    pub below: Option<f32>,
+    pub over: f32,
+    pub hidden: f32,
+    pub ends: bool,
+}
+
+pub fn float_shadow(float: Float, th: &Theme) -> impl IntoElement {
+    let lift = th.frame.lift * (REST_LIFT + (1. - REST_LIFT) * (float.over / LIFT_AFTER).min(1.));
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let round = px(RADIUS_CARD);
+            let end = if float.ends { round } else { px(0.) };
+            let corners = Corners {
+                top_left: round,
+                bottom_left: round,
+                top_right: end,
+                bottom_right: end,
+            };
+            window.paint_layer(bounds.dilate(px(CAST_REACH)), |window| {
+                window.paint_shadows(bounds, corners, &shades(REST, 1. - 0.85 * float.hidden));
+                let Some(below) = float.below else { return };
+                let mut page = bounds;
+                page.origin.x -= px(below);
+                page.size.width = px(below) + round;
+                window.with_content_mask(Some(ContentMask { bounds: page }), |window| {
+                    window.paint_shadows(bounds, corners, &shades(CAST, lift));
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 pub fn card<E: Styled>(el: E, fill: Hsla) -> E {
-    let shade = |opacity, y, blur| BoxShadow {
-        color: gpui::hsla(0., 0., 0., opacity),
-        offset: point(px(0.), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(0.),
-    };
     el.bg(fill)
         .rounded(px(RADIUS_CARD))
-        .shadow(vec![shade(0.10, 1., 3.), shade(0.07, 4., 16.)])
+        .shadow(shades(REST, 1.))
 }
 
 pub fn chrome_icon(id: impl Into<ElementId>, glyph: Icon, th: &Theme) -> Stateful<Div> {
@@ -96,16 +138,6 @@ pub fn chrome_icon(id: impl Into<ElementId>, glyph: Icon, th: &Theme) -> Statefu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_page_keeps_its_icon_color_and_pages_differ() {
-        let frame = Frame::light();
-        assert_eq!(frame.page_icon("page-a"), frame.page_icon("page-a"));
-        let used: std::collections::HashSet<u32> = (0..40)
-            .map(|i| u32::from(gpui::Rgba::from(frame.page_icon(&format!("page-{i}")))))
-            .collect();
-        assert_eq!(used.len(), frame.page_icons.len());
-    }
 
     #[test]
     fn the_frame_is_opaque_without_a_material_behind_it() {

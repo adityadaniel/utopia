@@ -31,7 +31,7 @@ impl PageCards {
 
     pub fn help(self) -> &'static str {
         match self {
-            PageCards::Separate => "Each open page is a card of its own",
+            PageCards::Separate => "Each page is a card that floats above the page before it",
             PageCards::One => "Open pages share one card, with a line between them",
         }
     }

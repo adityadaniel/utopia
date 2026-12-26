@@ -339,17 +339,29 @@ impl Geometry {
         (i as f32 * self.spine - self.shift()).max(0.)
     }
 
-    /// Pane `i`'s left edge at `scroll`.
-    pub fn left(&self, i: usize, scroll: f32) -> f32 {
-        (i as f32 * self.pane - scroll).max(self.stuck(i))
+    /// The furthest right pane `i` stands: a pane that does not fit yet waits at the right
+    /// edge as a spine, over the pane before it. Like the left ones, these spines fold under
+    /// one another when the scroller is too narrow for all of them.
+    fn waiting(&self, i: usize) -> f32 {
+        let after = self.count.saturating_sub(i) as f32 * self.spine;
+        (self.viewport - after + self.shift()).min(self.viewport - self.spine)
     }
 
-    /// How much of pane `i` shows before the next pane covers it.
+    /// Pane `i`'s left edge at `scroll`.
+    pub fn left(&self, i: usize, scroll: f32) -> f32 {
+        (i as f32 * self.pane - scroll)
+            .min(self.waiting(i))
+            .max(self.stuck(i))
+    }
+
+    /// How much of pane `i` shows before the next pane, or the right edge, cuts it.
     pub fn visible(&self, i: usize, scroll: f32) -> f32 {
-        if i + 1 >= self.count {
-            return self.pane;
-        }
-        (self.left(i + 1, scroll) - self.left(i, scroll)).clamp(0., self.pane)
+        let end = if i + 1 < self.count {
+            self.left(i + 1, scroll)
+        } else {
+            self.viewport
+        };
+        (end - self.left(i, scroll)).clamp(0., self.pane)
     }
 
     /// Pane `i` is drawn as its spine (§4.3): less than `threshold` of it shows.
@@ -357,22 +369,16 @@ impl Geometry {
         self.visible(i, scroll) < self.threshold
     }
 
-    /// Pane `i` starts past the scroller's right edge: nothing of it is drawn.
-    pub fn off_screen(&self, i: usize, scroll: f32) -> bool {
-        self.left(i, scroll) >= self.viewport
-    }
-
-    /// The spine click (§4.3): the scroll that stands pane `i` whole at its sticky place,
-    /// `index × paneWidth − stuck(i)`. With no folded spines `stuck(i)` is `index × spine`,
-    /// so this is the spec's `index × (paneWidth − spine)` exactly.
-    pub fn spine_target(&self, i: usize) -> f32 {
-        (i as f32 * self.pane - self.stuck(i)).clamp(0., self.max_scroll())
-    }
-
     /// The nearest scroll to `scroll` at which pane `i` shows whole: not covered by the
-    /// next pane and not past the right edge (SP-9, focus moves and opens).
+    /// next pane or by a waiting one, and not past the right edge (SP-9: a click on a
+    /// spine, focus moves and opens).
     pub fn reveal(&self, i: usize, scroll: f32) -> f32 {
-        let lo = (i + 1) as f32 * self.pane - self.viewport;
+        let end = if i + 1 < self.count {
+            self.waiting(i + 1)
+        } else {
+            self.viewport
+        };
+        let lo = (i + 1) as f32 * self.pane - end;
         let hi = i as f32 * self.pane - self.stuck(i);
         scroll.clamp(lo.min(hi), hi).clamp(0., self.max_scroll())
     }
@@ -679,7 +685,7 @@ mod tests {
         let g = geo(4, 1200.);
         assert_eq!(g.left(0, 0.), 0.);
         assert_eq!(g.left(1, 0.), 560.);
-        assert_eq!(g.left(2, 0.), 1120.);
+        assert_eq!(g.left(2, 0.), 1120., "80 px is room for two spines");
         // Scrolled 600: pane 1 would be at -40, so it sticks at 40.
         assert_eq!(g.left(1, 600.), 40.);
         assert_eq!(g.left(2, 600.), 520.);
@@ -698,8 +704,9 @@ mod tests {
     #[test]
     fn the_spine_click_scrolls_to_index_times_pane_less_spine() {
         let g = geo(5, 1200.);
-        assert_eq!(g.spine_target(1), 520.);
-        assert_eq!(g.spine_target(2), 1040.);
+        let end = g.max_scroll();
+        assert_eq!(g.reveal(1, end), 520.);
+        assert_eq!(g.reveal(2, end), 1040.);
         // At that scroll the pane stands whole at its sticky place.
         assert_eq!(g.left(2, 1040.), 80.);
         assert_eq!(g.visible(2, 1040.), 560.);
@@ -710,7 +717,8 @@ mod tests {
         let g = geo(6, 1200.);
         // Already whole: no movement.
         let s = 600.;
-        assert_eq!(g.reveal(1, s), s.min(520.));
+        assert_eq!(g.reveal(1, s), 520.);
+        assert_eq!(g.reveal(1, 300.), 300.);
         // The last pane: scroll to the end.
         assert_eq!(g.reveal(5, 0.), g.max_scroll());
         let at = g.reveal(5, 0.);
@@ -731,17 +739,53 @@ mod tests {
         assert_eq!(g.stuck(0), 0.);
         assert!(g.stuck(1) >= 0.);
         // A spine click still stands its pane whole inside the scroller.
-        let at = g.spine_target(7);
+        let at = g.reveal(7, end);
         assert_eq!(g.visible(7, at), 560.);
         assert!(g.left(7, at) + 560. <= 696. + 0.01);
     }
 
     #[test]
-    fn panes_past_the_right_edge_are_off_screen() {
-        let g = geo(4, 1000.);
-        assert!(!g.off_screen(1, 0.));
-        assert!(g.off_screen(2, 0.));
-        assert!(!g.off_screen(2, 200.));
+    fn panes_that_do_not_fit_wait_as_spines_at_the_right_edge() {
+        let g = geo(5, 1000.);
+        assert_eq!(
+            (0..5).map(|i| g.left(i, 0.)).collect::<Vec<_>>(),
+            [0., 560., 880., 920., 960.]
+        );
+        for i in 2..5 {
+            assert_eq!(g.visible(i, 0.), 40.);
+            assert!(g.is_spine(i, 0.));
+        }
+        assert_eq!(g.visible(1, 0.), 320., "the spines cover pane 1");
+        let at = g.reveal(2, 0.);
+        assert_eq!(g.visible(2, at), 560.);
+        assert_eq!(
+            g.left(2, at) + 560.,
+            g.left(3, at),
+            "no further than needed"
+        );
+        assert_eq!(g.left(4, g.max_scroll()) + 560., 1000.);
+    }
+
+    #[test]
+    fn every_pane_can_be_shown_whole_and_the_panes_keep_their_order() {
+        for viewport in [316., 696., 1000., 1400., 3000.] {
+            for count in 1..12 {
+                let g = Geometry::fit(560., 40., 80., viewport, count);
+                for step in 0..=20 {
+                    let s = g.max_scroll() * step as f32 / 20.;
+                    for i in 0..count {
+                        assert!(g.left(i, s) >= 0. && g.left(i, s) < viewport);
+                        assert!(i == 0 || g.left(i - 1, s) <= g.left(i, s));
+                        let at = g.reveal(i, s);
+                        assert!(
+                            (g.visible(i, at) - g.pane).abs() < 0.01,
+                            "pane {i} of {count} in {viewport}: {}",
+                            g.visible(i, at)
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -757,7 +801,7 @@ mod tests {
         // One entry has no spine to show: the pane takes the whole scroller.
         assert_eq!(Geometry::fit(560., 40., 80., 316., 1).pane, 316.);
         for i in 0..4 {
-            let at = g.spine_target(i);
+            let at = g.reveal(i, end);
             assert!(g.left(i, at) >= 0.);
             assert!(g.left(i, at) + g.pane <= 316. + 0.01, "pane {i}");
         }
