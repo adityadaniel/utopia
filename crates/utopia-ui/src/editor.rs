@@ -22,6 +22,8 @@ use crate::field::{Blink, FieldElement, FieldHost, Goal, TextField, BLINK_INTERV
 use crate::rich::source_highlights;
 use crate::theme::theme;
 
+mod markers;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditTarget {
     /// The view whose row hosts the editor (the same block can be visible twice).
@@ -907,6 +909,9 @@ impl BlockEditor {
         }
         if self.target().is_none() || self.field.composing() || range != self.field.sel {
             return false;
+        }
+        if text == " " && range.is_empty() && self.type_block_marker(range.start, window, cx) {
+            return true;
         }
         if range.is_empty() {
             let Some((paired, caret)) =
@@ -2267,7 +2272,10 @@ impl BlockEditor {
             return;
         };
         let text = text.replace("\r\n", "\n");
-        if text.trim_end_matches('\n').contains('\n') {
+        let line = text.trim_end_matches('\n');
+        let marked =
+            self.field.text.is_empty() && utopia_core::markdown::marked_line(line).is_some();
+        if line.contains('\n') || marked {
             return self.emit_after_commit(EditorEvent::PasteOutline(text), cx);
         }
         let sel = self.field.sel.clone();
