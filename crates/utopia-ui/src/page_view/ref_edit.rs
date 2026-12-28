@@ -455,6 +455,10 @@ impl PageView {
                 let caret = *caret;
                 self.run_in_reference(edit.clone(), window, cx, move |st| {
                     if edit.on_child() {
+                        let empty = st.block(&edit.block).is_some_and(|b| b.text.is_empty());
+                        if empty {
+                            return outline::insert_below(st, &edit.block);
+                        }
                         return outline::split_block(st, &edit.block, caret, true);
                     }
                     split_into_first_child(st, &edit.hit, caret)

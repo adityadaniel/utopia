@@ -45,9 +45,16 @@ pub fn split_block(
     collapsed: bool,
 ) -> Result<Plan, DomainError> {
     let n = node(st, id)?;
+    if n.text.is_empty() {
+        return if n.parent.is_some() {
+            Ok(outdent(st, id)?.focus(id, 0))
+        } else {
+            insert_below(st, id)
+        };
+    }
     let caret = floor_char_boundary(&n.text, caret);
     let new_id = BlockId::new();
-    if caret == 0 && !n.text.is_empty() {
+    if caret == 0 {
         let plan = Plan {
             cmds: vec![Command::InsertBlock {
                 id: new_id,
@@ -84,6 +91,22 @@ pub fn split_block(
         kind: n.kind,
     });
     Ok(Plan { cmds, focus: None }.focus(&new_id, 0))
+}
+
+pub fn insert_below(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
+    let n = node(st, id)?;
+    let new_id = BlockId::new();
+    Ok(Plan {
+        cmds: vec![Command::InsertBlock {
+            id: new_id.clone(),
+            parent: n.parent.clone(),
+            after: Some(id.clone()),
+            text: String::new(),
+            kind: n.kind,
+        }],
+        focus: None,
+    }
+    .focus(&new_id, 0))
 }
 
 pub fn insert_above(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
@@ -799,6 +822,83 @@ mod tests {
         assert_eq!(plan.focus.as_ref().unwrap().block, ids[0]);
         apply(&mut st, &plan);
         assert_eq!(rows(&st)[0], ("".into(), 0));
+    }
+
+    #[test]
+    fn enter_on_an_empty_nested_block_outdents_until_root() {
+        let (mut st, ids) = page_with(&[("a", 0), ("b", 1), ("c", 2)]);
+        let plan = split_block(&st, &ids[2], 1, false).unwrap();
+        apply(&mut st, &plan);
+        let empty = plan.focus.unwrap().block;
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 2)
+            ]
+        );
+        let plan = split_block(&st, &empty, 0, false).unwrap();
+        assert_eq!(plan.focus.as_ref().unwrap().block, empty);
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 1)
+            ]
+        );
+        let plan = split_block(&st, &empty, 0, false).unwrap();
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 0)
+            ]
+        );
+        let plan = split_block(&st, &empty, 0, false).unwrap();
+        let fresh = plan.focus.as_ref().unwrap().block.clone();
+        assert_ne!(fresh, empty);
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 0),
+                ("".into(), 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn enter_on_an_empty_nested_block_outdents_with_its_children() {
+        let (mut st, ids) = page_with(&[("a", 0), ("b", 1), ("kid", 2)]);
+        st.apply(
+            &Command::SetBlockText {
+                id: ids[1].clone(),
+                edit: crate::command::TextEdit {
+                    range: 0..1,
+                    insert: String::new(),
+                },
+            },
+            0,
+        )
+        .unwrap();
+        let plan = split_block(&st, &ids[1], 0, false).unwrap();
+        assert_eq!(plan.focus.as_ref().unwrap().block, ids[1]);
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![("a".into(), 0), ("".into(), 0), ("kid".into(), 1)]
+        );
     }
 
     #[test]
