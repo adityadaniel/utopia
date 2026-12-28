@@ -458,7 +458,7 @@ pub(super) fn push_page_rows(
             embed: 0,
             kind: b.kind,
             checked: b.checked,
-            number: st.index_in_parent(&id, true).map_or(1, |i| i + 1),
+            number: st.list_number(&id),
         };
         push_with_embeds(
             app,
@@ -604,7 +604,7 @@ pub(super) fn push_with_embeds(
                 embed: embed + 1,
                 kind: b.kind,
                 checked: b.checked,
-                number: st.index_in_parent(&id, true).map_or(1, |i| i + 1),
+                number: st.list_number(&id),
             };
             chain.push(target.clone());
             push_with_embeds(app, child, open, collapsed, chain, out);
