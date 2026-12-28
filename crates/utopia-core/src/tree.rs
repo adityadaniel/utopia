@@ -94,6 +94,25 @@ impl PageState {
             .position(|c| c == id)
     }
 
+    pub fn list_number(&self, id: &BlockId) -> usize {
+        let Some(parent) = self.blocks.get(id).map(|b| b.parent.clone()) else {
+            return 1;
+        };
+        let siblings = self.siblings_filtered(parent.as_ref(), true);
+        let Some(ix) = siblings.iter().position(|c| c == id) else {
+            return 1;
+        };
+        1 + siblings[..ix]
+            .iter()
+            .rev()
+            .take_while(|s| {
+                self.blocks
+                    .get(*s)
+                    .is_some_and(|b| b.kind == BlockKind::Numbered)
+            })
+            .count()
+    }
+
     pub fn prev_sibling(&self, id: &BlockId, live_only: bool) -> Option<BlockId> {
         let parent = self.blocks.get(id)?.parent.clone();
         let sibs = self.siblings_filtered(parent.as_ref(), live_only);
@@ -534,6 +553,47 @@ mod tests {
 
     fn page() -> PageState {
         PageState::new("p".into(), PageMeta::default())
+    }
+
+    #[test]
+    fn fr_2_13_a_numbered_list_counts_from_its_first_item() {
+        let mut st = page();
+        let rows = [
+            ("h", None, "Plan"),
+            ("a", Some("h"), "first"),
+            ("b", Some("a"), "second"),
+            ("x", Some("b"), "a break"),
+            ("c", Some("x"), "again"),
+            ("d", Some("c"), "gone"),
+            ("e", Some("d"), "after the gone one"),
+        ];
+        for (id, after, text) in rows {
+            ins(&mut st, id, None, after, text);
+        }
+        for id in ["a", "b", "c", "d", "e"] {
+            st.apply(
+                &Command::SetBlockKind {
+                    id: id.into(),
+                    kind: BlockKind::Numbered,
+                    checked: false,
+                },
+                1,
+            )
+            .unwrap();
+        }
+        st.apply(
+            &Command::SetDeleted {
+                ids: vec!["d".into()],
+                deleted_at: Some(2),
+            },
+            2,
+        )
+        .unwrap();
+        let numbers: Vec<usize> = ["a", "b", "c", "e"]
+            .iter()
+            .map(|id| st.list_number(&BlockId::from(*id)))
+            .collect();
+        assert_eq!(numbers, vec![1, 2, 1, 2]);
     }
 
     #[test]

@@ -158,6 +158,11 @@ pub const TOPICS: &[HelpTopic] = &[
              one. The same works after `[[`.",
             "Cycle To-do State turns the current block into a to-do, then ticks it, then puts \
              it back to plain text, so you can keep both hands on the keyboard.",
+            "Markdown works too. At the start of a plain block, type `# `, `## ` or `### ` for a \
+             heading, `[ ] ` for a to-do, `> ` for a quote or `1. ` for a numbered item. Undo \
+             once to keep the characters you typed. Pasted Markdown keeps its headings, to-dos, \
+             quotes, numbered items and code blocks. A block that shows `### Summary` as text \
+             becomes a heading without the marker when you choose Heading 3 for it.",
         ],
         actions: &["ToggleTodo", "Bold", "Italic", "Code"],
         shot: None,

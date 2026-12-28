@@ -1,12 +1,15 @@
 use crate::command::{BlockKind, Command};
 use crate::error::DomainError;
 use crate::ids::BlockId;
-use crate::markdown::parse_outline;
 use crate::text::{diff, floor_char_boundary};
 use crate::tree::PageState;
 
 mod drop;
+mod kind;
+mod paste;
 pub use drop::{drop_lands_too_deep, drop_to, MAX_DROP_DEPTH};
+pub use kind::{set_kind, typed_marker_plan};
+pub use paste::paste;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Focus {
@@ -320,68 +323,6 @@ pub fn move_to(
         }],
         focus: None,
     })
-}
-
-pub fn paste(
-    st: &PageState,
-    id: &BlockId,
-    selection: std::ops::Range<usize>,
-    pasted: &str,
-) -> Result<Plan, DomainError> {
-    let n = node(st, id)?;
-    let start = floor_char_boundary(&n.text, selection.start);
-    let end = floor_char_boundary(&n.text, selection.end.max(start));
-    let pasted = pasted.replace("\r\n", "\n").replace('\r', "\n");
-    let trimmed = pasted.trim_end_matches('\n');
-    if !trimmed.contains('\n') {
-        let line = trimmed.to_string();
-        if line.is_empty() && start == end {
-            return Err(DomainError::NoOp);
-        }
-        let len = line.len();
-        return Ok(Plan {
-            cmds: vec![Command::SetBlockText {
-                id: id.clone(),
-                edit: crate::command::TextEdit {
-                    range: start..end,
-                    insert: line,
-                },
-            }],
-            focus: None,
-        }
-        .focus(id, start + len));
-    }
-    let items: Vec<(usize, String, BlockKind)> = parse_outline(trimmed)
-        .into_iter()
-        .map(|(depth, text)| (depth, text, BlockKind::Bullet))
-        .collect();
-    if items.is_empty() {
-        return Err(DomainError::NoOp);
-    }
-    let mut cmds = Vec::new();
-    let mut rest = &items[..];
-    let reuse_current = n.text.is_empty() && n.children.is_empty();
-    if reuse_current {
-        cmds.push(Command::SetBlockText {
-            id: id.clone(),
-            edit: crate::command::TextEdit {
-                range: 0..0,
-                insert: items[0].1.clone(),
-            },
-        });
-        rest = &items[1..];
-    }
-    let (tail, inserted) = insert_after(st, id, n.parent.clone(), rest);
-    cmds.extend(tail);
-    let focus = inserted.unwrap_or(Focus {
-        block: id.clone(),
-        offset: if reuse_current {
-            items[0].1.len()
-        } else {
-            n.text.len()
-        },
-    });
-    Ok(Plan { cmds, focus: None }.focus(&focus.block, focus.offset))
 }
 
 pub fn append_outline(
@@ -801,6 +742,7 @@ pub fn restore_after(
 mod tests {
     use super::*;
     use crate::command::PageMeta;
+    use crate::markdown::parse_outline;
 
     fn apply(st: &mut PageState, plan: &Plan) {
         for c in &plan.cmds {
