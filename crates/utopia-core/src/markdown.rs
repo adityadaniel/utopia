@@ -2,6 +2,11 @@ use crate::command::BlockKind;
 use crate::ids::BlockId;
 use crate::tree::PageState;
 
+mod markers;
+pub use markers::{
+    literal_marker, marked_line, parse_markdown_paste, same_kind_family, stale_marker, typed_marker,
+};
+
 const INDENT: &str = "  ";
 
 pub const CODE_LANGUAGES: &[&str] = &[
