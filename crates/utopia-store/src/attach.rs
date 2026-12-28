@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 use utopia_core::attach::{blob_refs, highlight_markup, highlights, is_hash, sniff_mime};
-use utopia_core::{outline, BlockId, BlockKind, PageId};
+use utopia_core::{outline, BlockId, BlockKind, Command, PageId};
 
-use crate::{Result, Store, StoreError};
+use crate::{EditOpts, Result, Store, StoreError};
 
 /// Largest attachment accepted (sync payloads and memory use stay bounded).
 pub const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
@@ -520,7 +520,17 @@ impl Store {
             .ok_or_else(|| StoreError::Invalid("could not add the highlight".into()))?
             .block;
         self.set_block_text(&page, &block, &text, None, None)?;
-        self.set_block_kind(&page, &block, BlockKind::Quote, false)?;
+        self.seal_undo();
+        self.execute(
+            &page,
+            vec![Command::SetBlockKind {
+                id: block.clone(),
+                kind: BlockKind::Quote,
+                checked: false,
+            }],
+            EditOpts::default(),
+        )?;
+        self.seal_undo();
         self.commit_block(&page, &block)?;
         Ok((page, block))
     }

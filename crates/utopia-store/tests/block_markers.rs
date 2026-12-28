@@ -109,3 +109,42 @@ fn fr_2_13_a_tick_and_a_marker_of_another_kind_leave_the_text() {
         ("> kept".into(), BlockKind::Heading(1), false)
     );
 }
+
+#[test]
+fn fr_2_13_a_pdf_highlight_keeps_a_leading_quote_marker_and_its_undo_steps() {
+    let (mut s, _d) = store();
+    let a = s.add_blob("paper.pdf", b"%PDF-1.4 fake").unwrap();
+    let page = s.create_page("Reading").unwrap();
+    write(
+        &mut s,
+        &page,
+        &utopia_core::attach::markup(&a.name, &a.hash, &a.mime),
+    );
+    let depth = s.undo_depth();
+    let (_, hb) = s
+        .add_pdf_highlight(&a.hash, None, 0, &[[0.1, 0.2, 0.3, 0.04]], "> quoted words")
+        .unwrap();
+    let st = s.page_state(&page).unwrap().clone();
+    let b = st.block(&hb).unwrap();
+    assert_eq!(b.kind, BlockKind::Quote);
+    assert!(
+        b.text.starts_with("> quoted words {{highlight: "),
+        "the quote keeps every character: {:?}",
+        b.text
+    );
+    assert_eq!(s.pdf_highlights(&a.hash).unwrap()[0].text, "> quoted words");
+    let full = b.text.clone();
+    assert_eq!(
+        s.undo_depth(),
+        depth + 3,
+        "insert, text and kind: three steps"
+    );
+    s.undo().unwrap();
+    let b = s.page_state(&page).unwrap().block(&hb).unwrap().clone();
+    assert_eq!((b.kind, b.text), (BlockKind::Bullet, full));
+    s.undo().unwrap();
+    assert_eq!(s.page_state(&page).unwrap().block(&hb).unwrap().text, "");
+    s.undo().unwrap();
+    assert!(!s.page_state(&page).unwrap().is_live(&hb));
+    doctor_ok(&mut s);
+}
