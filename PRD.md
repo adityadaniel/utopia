@@ -250,7 +250,7 @@ A **block** is `{ id, page_id, parent_id, position, depth, text, type, checked, 
 | ID | Requirement |
 |---|---|
 | FR-2.1 | Every block is created with a globally unique ULID and is immediately referenceable. |
-| FR-2.2 | Enter creates a sibling directly below, inheriting nothing but block type; inside a collapsed parent, Enter creates a sibling of the parent. |
+| FR-2.2 | Enter creates a sibling directly below, inheriting nothing but block type; inside a collapsed parent, Enter creates a sibling of the parent. On an empty block, Enter outdents it (carrying its subtree) one level when it is nested, so repeated Enter climbs to the root; at the root it makes a new empty sibling. |
 | FR-2.3 | Shift+Enter inserts a soft line break within the block. |
 | FR-2.4 | Tab indents the block under its previous sibling (carrying its subtree); Shift+Tab outdents to become the next sibling of its parent. Tab on a first child is a no-op with a subtle shake. |
 | FR-2.5 | Backspace at offset 0 merges the block into the previous visible block: text appended, children re-parented, block tombstoned. Whole operation is one undo step. At offset 0 of the first block, it outdents instead. |
@@ -475,7 +475,7 @@ Roam's most quietly important behavior: **renaming a page onto another page's ti
 
 | Action | Binding | Notes |
 |---|---|---|
-| New block below | `Enter` | Splits at caret if mid-block |
+| New block below | `Enter` | Splits at caret if mid-block; on an empty nested block, outdents it one level |
 | Soft line break | `Shift+Enter` | |
 | New block above | `Cmd+Enter` | |
 | Indent / outdent | `Tab` / `Shift+Tab` | |
