@@ -90,6 +90,7 @@ final class AppModel {
     /// The drawn pieces of each draft line: plain runs and accepted links (C1, AC-4.1).
     private(set) var lineParts: [UUID: [TextPart]] = [:]
 
+    let editor = GraphStore(seed: false)
     private var core: CoreClient?
     private var settings = SyncSettings.load()
     private var syncTask: Task<Void, Never>?
@@ -183,6 +184,10 @@ final class AppModel {
     private func openGraph(passphrase: String?) async throws {
         let client = try await CoreClient.open(path: Paths.graph.path, passphrase: passphrase)
         core = client
+        editor.model = self
+        editor.repository = EditorRepository(client: client)
+        editor.restoreDraft()
+        await editor.reload()
         phase = .ready
         await refresh()
         await syncNow()
@@ -671,6 +676,11 @@ final class AppModel {
         }
     }
 
+    func finishSyncing() async {
+        await syncNow()
+        await syncTask?.value
+    }
+
     private func apply(_ outcome: SyncOutcome, from core: CoreClient) async {
         switch outcome {
         case .synced:
@@ -704,6 +714,7 @@ final class AppModel {
         }
         pageRevision += 1
         await refreshRecents()
+        await editor.reload()
     }
 
     @discardableResult
@@ -796,7 +807,7 @@ final class AppModel {
         return blocked > 0 ? .blocked(pages: blocked) : .synced
     }
 
-    static func describe(_ error: any Error) -> String {
+    nonisolated static func describe(_ error: any Error) -> String {
         if let ffi = error as? FfiError {
             switch ffi {
             case .Locked: return "This graph is encrypted. Its passphrase is missing or wrong."

@@ -16,6 +16,7 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
 chrono.workspace = true
+ulid.workspace = true
 thiserror.workspace = true
 utopia-core.workspace = true
 utopia-store.workspace = true
