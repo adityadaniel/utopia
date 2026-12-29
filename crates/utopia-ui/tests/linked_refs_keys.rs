@@ -375,6 +375,26 @@ fn ac_le_8_backspace_in_an_empty_child_tombstones_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn enter_on_an_empty_inline_child_makes_a_sibling_child(cx: &mut TestAppContext) {
+    let mut env = setup(cx, "[[Ana]]");
+    env.open_ana();
+    let (plan, pack) = (env.plan(), env.seeded.pack.clone());
+    env.edit_child_end(&plan, 1);
+    env.keys("enter");
+    let empty = env.editing_block().unwrap();
+    assert_ne!(empty, pack);
+    assert_eq!(env.parent(&empty), Some(plan.clone()));
+    env.keys("enter");
+    let next = env.editing_block().unwrap();
+    assert_ne!(next, empty);
+    assert_eq!(env.parent(&next), Some(plan.clone()));
+    assert_eq!(env.text(&next), "");
+    let kids = env.live_children(&plan);
+    let at = kids.iter().position(|k| k == &empty).unwrap();
+    assert_eq!(kids[at + 1], next);
+}
+
+#[gpui::test]
 fn ac_le_7_backspace_at_the_start_of_a_child_merges_it_into_the_line_above(
     cx: &mut TestAppContext,
 ) {

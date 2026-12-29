@@ -23,6 +23,8 @@ use crate::field::{Blink, FieldElement, FieldHost, Goal, TextField, BLINK_INTERV
 use crate::rich::source_highlights;
 use crate::theme::theme;
 
+mod markers;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditTarget {
     /// The view whose row hosts the editor (the same block can be visible twice).
@@ -259,7 +261,8 @@ pub fn detect_trigger(text: &str, cursor: usize) -> Option<(AcKind, usize, Strin
             .is_none_or(char::is_whitespace);
         if boundary
             && q.len() <= 24
-            && q.chars().all(|c| c.is_alphanumeric() || c == ' ')
+            && q.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | ',' | '-'))
             && !q.ends_with("  ")
         {
             return Some((AcKind::Slash, i, q.to_string()));
@@ -893,6 +896,9 @@ impl BlockEditor {
         if self.target().is_none() || self.field.composing() || range != self.field.sel {
             return false;
         }
+        if text == " " && range.is_empty() && self.type_block_marker(range.start, window, cx) {
+            return true;
+        }
         if range.is_empty() {
             let Some((paired, caret)) =
                 utopia_core::text::auto_pair(&self.field.text, range.start, text)
@@ -1286,9 +1292,20 @@ impl BlockEditor {
                             ));
                         }
                     }
-                    all.into_iter()
-                        .filter(|(_, l)| q.is_empty() || l.to_lowercase().contains(&q))
-                        .map(|(cmd, label)| AcItem::Command { cmd, label })
+                    all.retain(|(_, l)| q.is_empty() || l.to_lowercase().contains(&q));
+                    let today = app.store.today();
+                    let has_today = all.iter().any(|(cmd, _)| *cmd == SlashCmd::Today);
+                    utopia_core::date::date_choices(&query, today)
+                        .into_iter()
+                        .filter(|d| *d != today || !has_today)
+                        .map(|d| AcItem::Page {
+                            title: app.store.date_format().format(d),
+                            alias: None,
+                        })
+                        .chain(
+                            all.into_iter()
+                                .map(|(cmd, label)| AcItem::Command { cmd, label }),
+                        )
                         .collect()
                 }
                 AcKind::Block => app
@@ -1319,7 +1336,13 @@ impl BlockEditor {
                         .collect();
                     // `[[tomorrow` offers tomorrow's page first (after an exact title
                     // match, so a page really called "Today" still wins).
-                    if let Some(d) = utopia_core::date::relative_date(&query, app.store.today()) {
+                    let today = app.store.today();
+                    let days = if kind == AcKind::Tag {
+                        Vec::from_iter(utopia_core::date::relative_date(&query, today))
+                    } else {
+                        utopia_core::date::date_choices(&query, today)
+                    };
+                    for d in days.into_iter().rev() {
                         let title = app.store.date_format().format(d);
                         items
                             .retain(|i| !matches!(i, AcItem::Page { title: t, .. } if *t == title));
@@ -1369,7 +1392,7 @@ impl BlockEditor {
             return;
         };
         let item = if create {
-            if menu.kind == AcKind::Block || menu.query.trim().is_empty() {
+            if matches!(menu.kind, AcKind::Block | AcKind::Slash) || menu.query.trim().is_empty() {
                 self.ac = Autocomplete::Open(menu);
                 return;
             }
@@ -2235,7 +2258,10 @@ impl BlockEditor {
             return;
         };
         let text = text.replace("\r\n", "\n");
-        if text.trim_end_matches('\n').contains('\n') {
+        let line = text.trim_end_matches('\n');
+        let marked =
+            self.field.text.is_empty() && utopia_core::markdown::marked_line(line).is_some();
+        if line.contains('\n') || marked {
             return self.emit_after_commit(EditorEvent::PasteOutline(text), cx);
         }
         let sel = self.field.sel.clone();

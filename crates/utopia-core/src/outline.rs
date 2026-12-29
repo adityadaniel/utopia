@@ -1,12 +1,15 @@
 use crate::command::{BlockKind, Command};
 use crate::error::DomainError;
 use crate::ids::BlockId;
-use crate::markdown::parse_outline;
 use crate::text::{diff, floor_char_boundary};
 use crate::tree::PageState;
 
 mod drop;
+mod kind;
+mod paste;
 pub use drop::{drop_lands_too_deep, drop_to, MAX_DROP_DEPTH};
+pub use kind::{set_kind, typed_marker_plan};
+pub use paste::paste;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Focus {
@@ -42,9 +45,16 @@ pub fn split_block(
     collapsed: bool,
 ) -> Result<Plan, DomainError> {
     let n = node(st, id)?;
+    if n.text.is_empty() {
+        return if n.parent.is_some() {
+            Ok(outdent(st, id)?.focus(id, 0))
+        } else {
+            insert_below(st, id)
+        };
+    }
     let caret = floor_char_boundary(&n.text, caret);
     let new_id = BlockId::new();
-    if caret == 0 && !n.text.is_empty() {
+    if caret == 0 {
         let plan = Plan {
             cmds: vec![Command::InsertBlock {
                 id: new_id,
@@ -81,6 +91,22 @@ pub fn split_block(
         kind: n.kind,
     });
     Ok(Plan { cmds, focus: None }.focus(&new_id, 0))
+}
+
+pub fn insert_below(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
+    let n = node(st, id)?;
+    let new_id = BlockId::new();
+    Ok(Plan {
+        cmds: vec![Command::InsertBlock {
+            id: new_id.clone(),
+            parent: n.parent.clone(),
+            after: Some(id.clone()),
+            text: String::new(),
+            kind: n.kind,
+        }],
+        focus: None,
+    }
+    .focus(&new_id, 0))
 }
 
 pub fn insert_above(st: &PageState, id: &BlockId) -> Result<Plan, DomainError> {
@@ -320,68 +346,6 @@ pub fn move_to(
         }],
         focus: None,
     })
-}
-
-pub fn paste(
-    st: &PageState,
-    id: &BlockId,
-    selection: std::ops::Range<usize>,
-    pasted: &str,
-) -> Result<Plan, DomainError> {
-    let n = node(st, id)?;
-    let start = floor_char_boundary(&n.text, selection.start);
-    let end = floor_char_boundary(&n.text, selection.end.max(start));
-    let pasted = pasted.replace("\r\n", "\n").replace('\r', "\n");
-    let trimmed = pasted.trim_end_matches('\n');
-    if !trimmed.contains('\n') {
-        let line = trimmed.to_string();
-        if line.is_empty() && start == end {
-            return Err(DomainError::NoOp);
-        }
-        let len = line.len();
-        return Ok(Plan {
-            cmds: vec![Command::SetBlockText {
-                id: id.clone(),
-                edit: crate::command::TextEdit {
-                    range: start..end,
-                    insert: line,
-                },
-            }],
-            focus: None,
-        }
-        .focus(id, start + len));
-    }
-    let items: Vec<(usize, String, BlockKind)> = parse_outline(trimmed)
-        .into_iter()
-        .map(|(depth, text)| (depth, text, BlockKind::Bullet))
-        .collect();
-    if items.is_empty() {
-        return Err(DomainError::NoOp);
-    }
-    let mut cmds = Vec::new();
-    let mut rest = &items[..];
-    let reuse_current = n.text.is_empty() && n.children.is_empty();
-    if reuse_current {
-        cmds.push(Command::SetBlockText {
-            id: id.clone(),
-            edit: crate::command::TextEdit {
-                range: 0..0,
-                insert: items[0].1.clone(),
-            },
-        });
-        rest = &items[1..];
-    }
-    let (tail, inserted) = insert_after(st, id, n.parent.clone(), rest);
-    cmds.extend(tail);
-    let focus = inserted.unwrap_or(Focus {
-        block: id.clone(),
-        offset: if reuse_current {
-            items[0].1.len()
-        } else {
-            n.text.len()
-        },
-    });
-    Ok(Plan { cmds, focus: None }.focus(&focus.block, focus.offset))
 }
 
 pub fn append_outline(
@@ -801,6 +765,7 @@ pub fn restore_after(
 mod tests {
     use super::*;
     use crate::command::PageMeta;
+    use crate::markdown::parse_outline;
 
     fn apply(st: &mut PageState, plan: &Plan) {
         for c in &plan.cmds {
@@ -857,6 +822,83 @@ mod tests {
         assert_eq!(plan.focus.as_ref().unwrap().block, ids[0]);
         apply(&mut st, &plan);
         assert_eq!(rows(&st)[0], ("".into(), 0));
+    }
+
+    #[test]
+    fn enter_on_an_empty_nested_block_outdents_until_root() {
+        let (mut st, ids) = page_with(&[("a", 0), ("b", 1), ("c", 2)]);
+        let plan = split_block(&st, &ids[2], 1, false).unwrap();
+        apply(&mut st, &plan);
+        let empty = plan.focus.unwrap().block;
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 2)
+            ]
+        );
+        let plan = split_block(&st, &empty, 0, false).unwrap();
+        assert_eq!(plan.focus.as_ref().unwrap().block, empty);
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 1)
+            ]
+        );
+        let plan = split_block(&st, &empty, 0, false).unwrap();
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 0)
+            ]
+        );
+        let plan = split_block(&st, &empty, 0, false).unwrap();
+        let fresh = plan.focus.as_ref().unwrap().block.clone();
+        assert_ne!(fresh, empty);
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![
+                ("a".into(), 0),
+                ("b".into(), 1),
+                ("c".into(), 2),
+                ("".into(), 0),
+                ("".into(), 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn enter_on_an_empty_nested_block_outdents_with_its_children() {
+        let (mut st, ids) = page_with(&[("a", 0), ("b", 1), ("kid", 2)]);
+        st.apply(
+            &Command::SetBlockText {
+                id: ids[1].clone(),
+                edit: crate::command::TextEdit {
+                    range: 0..1,
+                    insert: String::new(),
+                },
+            },
+            0,
+        )
+        .unwrap();
+        let plan = split_block(&st, &ids[1], 0, false).unwrap();
+        assert_eq!(plan.focus.as_ref().unwrap().block, ids[1]);
+        apply(&mut st, &plan);
+        assert_eq!(
+            rows(&st),
+            vec![("a".into(), 0), ("".into(), 0), ("kid".into(), 1)]
+        );
     }
 
     #[test]

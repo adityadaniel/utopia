@@ -363,6 +363,29 @@ fn absolute_date(phrase: &str, today: NaiveDate) -> Option<NaiveDate> {
     }
 }
 
+const LEAP_DAY_YEARS: i32 = 8;
+
+pub fn date_choices(phrase: &str, today: NaiveDate) -> Vec<NaiveDate> {
+    let phrase = phrase.trim();
+    if let Some(d) = relative_date(phrase, today) {
+        return vec![d];
+    }
+    let has_no_year = absolute_tokens(phrase).is_some_and(|tokens| tokens.len() == 2);
+    if !has_no_year {
+        return absolute_date(phrase, today).into_iter().collect();
+    }
+    let in_year = |offset: i32| {
+        let year = today.year() + offset;
+        absolute_date(&format!("{phrase} {year}"), today)
+    };
+    let next = (0..=LEAP_DAY_YEARS).find_map(|n| in_year(n).filter(|d| *d >= today));
+    let last = (0..=LEAP_DAY_YEARS).find_map(|n| in_year(-n).filter(|d| *d <= today));
+    let mut choices: Vec<NaiveDate> = next.into_iter().chain(last).collect();
+    choices.dedup();
+    choices.sort_by_key(|d| (*d - today).num_days().abs());
+    choices
+}
+
 pub fn date_phrase(phrase: &str, today: NaiveDate) -> Option<NaiveDate> {
     let phrase = phrase.trim();
     if phrase.is_empty() {
@@ -696,6 +719,33 @@ mod tests {
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn a_date_with_no_year_offers_the_nearest_day_and_the_one_on_the_other_side() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        for (phrase, want) in [
+            ("27th January", vec!["2027-01-27", "2026-01-27"]),
+            (" january 27 ", vec!["2027-01-27", "2026-01-27"]),
+            ("27 jan", vec!["2027-01-27", "2026-01-27"]),
+            ("20 dec", vec!["2026-12-20", "2027-12-20"]),
+            ("26 December", vec!["2026-12-26"]),
+            ("29 feb", vec!["2028-02-29", "2024-02-29"]),
+            ("27th January 2025", vec!["2025-01-27"]),
+            ("January 27th, 2025", vec!["2025-01-27"]),
+            ("2025-01-27", vec!["2025-01-27"]),
+            ("tomorrow", vec!["2026-12-27"]),
+            ("31 feb", vec![]),
+            ("27st January", vec![]),
+            ("27", vec![]),
+            ("january", vec![]),
+            ("1/2", vec![]),
+            ("to-do", vec![]),
+            ("", vec![]),
+        ] {
+            let got: Vec<String> = date_choices(phrase, today).into_iter().map(iso).collect();
+            assert_eq!(got, want, "{phrase:?}");
+        }
     }
 
     #[test]
