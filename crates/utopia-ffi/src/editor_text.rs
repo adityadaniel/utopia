@@ -155,7 +155,7 @@ impl Graph {
             let mut choices = Vec::new();
             for hit in hits {
                 let day = s.page_row(&hit.page)?.and_then(|row| row.daily_date);
-                choices.push(day.map_or_else(|| page_choice(&hit.title), &day_choice));
+                choices.push(day.map_or_else(|| page_choice(&hit.title), day_choice));
             }
             if let Some(date) = utopia_core::date::relative_date(query, s.today()) {
                 let day = day_choice(date);
