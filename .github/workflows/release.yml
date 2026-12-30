@@ -16,6 +16,10 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      # Both triggers publish: a `v*` tag push, or a dispatch that names an existing tag.
+      RELEASE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,7 +35,64 @@ jobs:
         with:
           shared-key: macos-15
 
-      # `make zip` runs `make app` (xtask bundle + ad-hoc codesign) and dittos it up.
+      # The appcast names an update by CFBundleVersion, which is the workspace version
+      # (`xtask bundle`), so a tag that does not match it would publish a feed nobody
+      # can update from.
+      - name: The tag matches the workspace version
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG is not v$version (Cargo.toml)"
+            exit 1
+          fi
+
+      - name: The Sparkle signing key is present
+        if: env.RELEASE == 'true'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -eu
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "::error::SPARKLE_PRIVATE_KEY is not set: no release can be signed"
+            exit 1
+          fi
+
+      # Optional: with MACOS_CERT_P12_BASE64 and MACOS_CERT_PASSWORD the bundle is signed
+      # with a real identity. Without them `make app` falls back to ad hoc.
+      - name: Import the signing certificate
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "$MACOS_CERT_P12_BASE64" ]; then
+            echo "no MACOS_CERT_P12_BASE64: the bundle is signed ad hoc"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/utopia-signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" \
+            -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$password" "$keychain"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/Developer ID Application|Apple Development/ {print $2; exit}')
+          if [ -z "$identity" ]; then
+            echo "::error::the imported certificate has no codesigning identity"
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      # `make zip` runs `make app`: `xtask bundle` embeds Sparkle.framework, the nested
+      # helpers are signed from the inside out, then the app, and dittos it up.
       - name: Build the bundle
         run: make zip
         env:
@@ -41,21 +102,53 @@ jobs:
         id: zip
         run: echo "path=$(ls target/Utopia-*.zip | head -1)" >> "$GITHUB_OUTPUT"
 
+      # The feed for every release lives at the same URL
+      # (releases/latest/download/appcast.xml), so the app in the bundle never changes
+      # its SUFeedURL. Each release just attaches its own appcast.xml.
+      - name: Build the appcast
+        if: env.RELEASE == 'true'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p target/appcast
+          cp target/Utopia-*.zip target/appcast/
+          sparkle=$(cargo run -q -p xtask -- sparkle)
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$sparkle/bin/generate_appcast" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/adityadaniel/u-topia/releases/download/${TAG}/" \
+            --link "https://github.com/adityadaniel/u-topia" \
+            -o target/appcast/appcast.xml \
+            target/appcast
+          test -s target/appcast/appcast.xml
+          # Sparkle signs the archive only when the app's SUPublicEDKey is the public half
+          # of SPARKLE_PRIVATE_KEY, and stays silent when it is not: without this check a
+          # placeholder key would publish a feed every installed app refuses.
+          if ! grep -q "sparkle:edSignature" target/appcast/appcast.xml; then
+            echo "::error::appcast.xml has no edSignature: SPARKLE_PRIVATE_KEY does not match PUBLIC_ED_KEY in xtask/src/sparkle.rs"
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: Utopia-macos
           path: ${{ steps.zip.outputs.path }}
           if-no-files-found: error
 
-      # The bundle is ad-hoc signed, not notarized: Gatekeeper will refuse it on another
-      # Mac until someone signs it with a Developer ID. Said out loud on the release.
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      # One command creates the release with its feed, so a release never exists without
+      # one; a rerun finds it and replaces both assets.
+      - name: Publish the release and its feed
+        if: env.RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "${GITHUB_REF_NAME}" \
-            --notes "Ad-hoc signed, not notarized: macOS will refuse it on another machine until it is signed with a Developer ID." \
-            --verify-tag || true
-          gh release upload "${GITHUB_REF_NAME}" "${{ steps.zip.outputs.path }}" --clobber
+          set -eu
+          notes="Signed with the release certificate when one is configured, otherwise ad-hoc: macOS will refuse it on another machine until it is signed with a Developer ID. The app checks for updates through appcast.xml below."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              target/appcast/Utopia-*.zip target/appcast/appcast.xml --clobber
+          else
+            gh release create "$TAG" \
+              target/appcast/Utopia-*.zip target/appcast/appcast.xml \
+              --title "$TAG" --notes "$notes" --verify-tag
+          fi

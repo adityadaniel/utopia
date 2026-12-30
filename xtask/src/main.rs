@@ -1,8 +1,10 @@
+mod bundle;
 mod comments;
 mod demo;
 mod icon;
 mod import_bench;
 mod seed_phone;
+mod sparkle;
 mod ui_probe;
 
 use std::path::{Path, PathBuf};
@@ -544,68 +546,6 @@ fn bench(ui: bool) -> Result<()> {
         bail!("some budgets were missed");
     }
     println!("\nall budgets met");
-    Ok(())
-}
-
-fn info_plist(version: &str) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>Utopia</string>
-  <key>CFBundleDisplayName</key><string>Utopia</string>
-  <key>CFBundleIdentifier</key><string>app.utopia.Utopia</string>
-  <key>CFBundleExecutable</key><string>utopia</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>{version}</string>
-  <key>CFBundleShortVersionString</key><string>{version}</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>CFBundleURLTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleURLName</key><string>app.utopia.link</string>
-      <key>CFBundleURLSchemes</key><array><string>utopia</string></array>
-    </dict>
-  </array>
-</dict>
-</plist>
-"#
-    )
-}
-
-fn bundle(debug: bool) -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut build = std::process::Command::new(env!("CARGO"));
-    build.current_dir(&root).args(["build", "-p", "utopia-app"]);
-    if !debug {
-        build.arg("--release");
-    }
-    anyhow::ensure!(build.status()?.success(), "cargo build failed");
-    let profile = if debug { "debug" } else { "release" };
-    let app = root.join("target/Utopia.app");
-    let contents = app.join("Contents");
-    if app.exists() {
-        std::fs::remove_dir_all(&app)?;
-    }
-    std::fs::create_dir_all(contents.join("MacOS"))?;
-    std::fs::create_dir_all(contents.join("Resources"))?;
-    std::fs::copy(
-        root.join("target").join(profile).join("utopia"),
-        contents.join("MacOS/utopia"),
-    )?;
-    std::fs::write(
-        contents.join("Info.plist"),
-        info_plist(env!("CARGO_PKG_VERSION")),
-    )?;
-    std::fs::write(contents.join("PkgInfo"), "APPL????")?;
-    icon::icns(
-        &root.join("crates/utopia-app/assets/icon.png"),
-        &contents.join("Resources/AppIcon.icns"),
-    )?;
-    println!("{}", app.canonicalize()?.display());
     Ok(())
 }
 
@@ -1804,7 +1744,15 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("rss-probe") => rss_probe(Path::new(args.get(1).context("db path")?)),
-        Some("bundle") => bundle(args.iter().any(|a| a == "--debug")),
+        Some("bundle") => bundle::bundle(
+            args.iter().any(|a| a == "--debug"),
+            !args.iter().any(|a| a == "--no-sparkle"),
+        ),
+        Some("sparkle") => {
+            let dir = sparkle::ensure(&sparkle::workspace_root())?.canonicalize()?;
+            println!("{}", dir.display());
+            Ok(())
+        }
         Some("mobile") => mobile(args.iter().any(|a| a == "--ios")),
         Some("help-shots") => help_shots(),
         Some("readme-shots") => readme_shots(),
@@ -1829,7 +1777,8 @@ fn main() -> Result<()> {
         ),
         _ => {
             println!(
-                "usage: cargo run -p xtask --release -- bench [--ui]\n       cargo run -p xtask -- comments [--update|--list|--strip <path…>|--total]   (comment ratchet, ADR 0001)\n       cargo run -p xtask -- bundle [--debug]   (target/Utopia.app, registers utopia://)\n       cargo run -p xtask -- mobile [--ios]     (Swift bindings, checks, iOS shell)\n       cargo run -p xtask -- help-shots         (regenerate Settings -> Help screenshots)\n       cargo run -p xtask -- readme-shots       (regenerate docs/images for the README)\n       cargo run -p xtask -- seed-refs <graph>  (demo graph for the reference screenshots)\n       cargo run -p xtask -- seed-daily <graph>  (a scratch graph for the Daily Notes shots)\n       cargo run -p xtask -- seed-tasks <graph>  (the help graph plus dated to-dos, Tasks shots)
+                "usage: cargo run -p xtask --release -- bench [--ui]\n       cargo run -p xtask -- comments [--update|--list|--strip <path…>|--total]   (comment ratchet, ADR 0001)\n       cargo run -p xtask -- bundle [--debug] [--no-sparkle]   (target/Utopia.app, registers utopia://)
+       cargo run -p xtask -- sparkle            (fetch Sparkle.framework and print its folder)\n       cargo run -p xtask -- mobile [--ios]     (Swift bindings, checks, iOS shell)\n       cargo run -p xtask -- help-shots         (regenerate Settings -> Help screenshots)\n       cargo run -p xtask -- readme-shots       (regenerate docs/images for the README)\n       cargo run -p xtask -- seed-refs <graph>  (demo graph for the reference screenshots)\n       cargo run -p xtask -- seed-daily <graph>  (a scratch graph for the Daily Notes shots)\n       cargo run -p xtask -- seed-tasks <graph>  (the help graph plus dated to-dos, Tasks shots)
        cargo run -p xtask -- seed-demo <graph>  (a new graph to show friends: tasks, templates, icons, queries)
        cargo run -p xtask -- seed-export <graph>  (every case the Markdown export maps)
        cargo run -p xtask -- seed-phone <graph>  (the scratch graph for the iPhone app)\n       cargo run -p xtask -- seed-page-view <file.utopia>   (scratch graph for page-view shots)\n       cargo run -p xtask -- seed-panes <graph> [depth]  (stacked panes shots, SP-8)\n       cargo run -p xtask --release -- profile-merge   (loop for sampling with `sample`)"
