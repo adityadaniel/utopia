@@ -41,7 +41,8 @@ fn mc_10_update_block_with_an_empty_text_empties_the_block() {
         &graph,
         Level::Write,
         "update_block",
-        json!({"id": graph.root, "text": ""}),
+        json!({"id": graph.root, "text": "",
+               "if_rev": utopia_api::block_rev("Plan the launch")}),
     );
     assert!(!is_error, "{text}");
     assert_eq!(root_text(&graph), "");
@@ -50,7 +51,8 @@ fn mc_10_update_block_with_an_empty_text_empties_the_block() {
         &graph,
         Level::Write,
         "update_block",
-        json!({"id": graph.root, "text": "- {id:01J8Z3K9V2}"}),
+        json!({"id": graph.root, "text": "- {id:01J8Z3K9V2}",
+               "if_rev": utopia_api::block_rev("")}),
     );
     assert!(
         !is_error,

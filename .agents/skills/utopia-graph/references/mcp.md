@@ -137,7 +137,8 @@ it); delete only once they confirm. The answer says whether an undo exists.
 
 ## Limits
 
-- `if_rev` covers the text only; `move_block` and `delete_block` take none.
+- `update_block` requires `if_rev`; a call without it writes nothing. `if_rev` covers the
+  text only; `move_block` and `delete_block` take none.
 - An outline over 2,000 blocks or deeper than 12 levels is refused whole.
 - Codex 0.169.0 with approval policy `never` refused `update_block` and `delete_block`,
   which are marked destructive; such a client needs a policy that can ask.

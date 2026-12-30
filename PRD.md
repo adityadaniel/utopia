@@ -1208,7 +1208,7 @@ behave as they do for the editor. Utopia contains no model and makes no call to 
 | MC-7 | The read tools are `search`, `list_pages`, `read_page`, `read_block`, `get_backlinks` and `run_query`. A read never makes a page (FR-1.2): a day without a page gives an empty outline. A result stays in the size budget and tells the agent how to read the remainder. |
 | MC-8 | The write tools are `append_blocks`, `update_block`, `move_block` and `delete_block`. `append_blocks` commits one transaction. `delete_block` makes a tombstone (rule 5). |
 | MC-9 | A write from an agent is one step on the undo stack of the app (FR-2.12). |
-| MC-10 | `update_block` with an `if_rev` that does not agree with the block fails and writes nothing (§2.3.7). |
+| MC-10 | `update_block` requires an `if_rev`; one that does not agree with the block fails and writes nothing (§2.3.7). |
 | MC-11 | Page text goes only into tool results. It never goes into a tool description or into the `instructions` text. |
 | MC-12 | Settings → Assistants shows the level, the `when_closed` switch and one copy control for each client. It says that text an assistant reads goes to that assistant and to its provider. The settings are local and never sync (rule 9). |
 | MC-13 | `utopia mcp` needs `--graph`. It never selects a graph by the start-up order of the app, so an agent cannot write to a graph that the owner did not name. |
