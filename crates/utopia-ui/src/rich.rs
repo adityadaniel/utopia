@@ -15,6 +15,7 @@ use utopia_core::inline::{extract_refs, parse, Inline, Mark, RefKind};
 use crate::theme::{
     Theme, LINK_RING_WIDTH, RADIUS_LINK_RING, RADIUS_TAG, TAG_HEIGHT, TAG_PADDING_X,
 };
+use crate::wrap_start::run_start;
 
 /// Drawn after the text of a link that leaves the app (a thin space, then ↗).
 pub const EXTERNAL_ARROW: &str = "\u{2009}↗";
@@ -577,7 +578,7 @@ impl Element for LinkText {
         let layout = self.text.layout().clone();
         let line_height = layout.line_height();
         for (range, bg) in &self.chips {
-            let Some(start) = layout.position_for_index(range.start) else {
+            let Some(start) = run_start(&layout, range.start, bounds.left()) else {
                 continue;
             };
             let Some(end) = layout.position_for_index(range.end) else {
@@ -590,7 +591,7 @@ impl Element for LinkText {
         }
         for range in &self.rings {
             let (Some(start), Some(end)) = (
-                layout.position_for_index(range.start),
+                run_start(&layout, range.start, bounds.left()),
                 layout.position_for_index(range.end),
             ) else {
                 continue;
@@ -765,7 +766,7 @@ fn link_boxes(
     bounds: Bounds<Pixels>,
 ) -> Vec<Bounds<Pixels>> {
     let (Some(a), Some(b)) = (
-        layout.position_for_index(r.start),
+        run_start(layout, r.start, bounds.left()),
         layout.position_for_index(r.end),
     ) else {
         return Vec::new();
