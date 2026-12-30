@@ -27,6 +27,7 @@ actions!(
         Undo,
         Redo,
         OpenSettings,
+        CheckForUpdates,
         ShowShortcuts,
         UtopiaHelp,
     ]
@@ -911,6 +912,14 @@ pub const CATALOG: &[ActionDoc] = &[
         help: "",
     },
     ActionDoc {
+        action: "CheckForUpdates",
+        label: "Check for Updates",
+        category: Category::Application,
+        keys: "",
+        context: None,
+        help: "Ask Sparkle to look for a newer version of Utopia now.",
+    },
+    ActionDoc {
         action: "ShowShortcuts",
         label: "Keyboard Shortcuts",
         category: Category::Application,
@@ -1043,6 +1052,7 @@ pub fn action_for(name: &str) -> Option<Box<dyn gpui::Action>> {
         "GoTasks" => Box::new(GoTasks),
         "QuickCapture" => Box::new(QuickCapture),
         "OpenSettings" => Box::new(OpenSettings),
+        "CheckForUpdates" => Box::new(CheckForUpdates),
         "ShowShortcuts" => Box::new(ShowShortcuts),
         "UtopiaHelp" => Box::new(UtopiaHelp),
         "Quit" => Box::new(Quit),
@@ -1214,6 +1224,7 @@ pub fn binding(name: &str, keys: &str, context: Option<&str>) -> Option<KeyBindi
             Undo,
             Redo,
             OpenSettings,
+            CheckForUpdates,
             ShowShortcuts,
             UtopiaHelp,
             FullSearch,

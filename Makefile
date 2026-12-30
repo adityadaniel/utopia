@@ -89,7 +89,19 @@ jig: ## Try window materials and chrome colors in a separate app (docs/chrome-ji
 
 app: ## Release build of target/Utopia.app, signed with your Apple Development identity (else ad hoc)
 	$(CARGO) run -q -p xtask -- bundle
-	codesign --force --deep --sign "$(or $(SIGN_IDENTITY),-)" "$(APP)"
+	@set -e; \
+	ID="$(or $(SIGN_IDENTITY),-)"; \
+	S="$(APP)/Contents/Frameworks/Sparkle.framework"; \
+	if [ -d "$$S" ]; then \
+	  V="$$S/Versions/B"; \
+	  codesign --force --sign "$$ID" --preserve-metadata=entitlements "$$V/XPCServices/Installer.xpc"; \
+	  codesign --force --sign "$$ID" --preserve-metadata=entitlements "$$V/XPCServices/Downloader.xpc"; \
+	  codesign --force --sign "$$ID" "$$V/Autoupdate"; \
+	  codesign --force --sign "$$ID" "$$V/Updater.app"; \
+	  codesign --force --sign "$$ID" "$$S"; \
+	fi; \
+	codesign --force --sign "$$ID" "$(APP)"; \
+	codesign --verify --deep --strict "$(APP)"
 	@codesign -d -r- "$(APP)" 2>&1 | sed -n 's/^designated => /Signed: /p'
 
 zip: app ## target/Utopia-<version>-<arch>.zip, to copy to another Mac

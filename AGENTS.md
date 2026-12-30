@@ -257,6 +257,20 @@ from one square picture, `crates/utopia-app/assets/icon.png` (full-bleed, at lea
 iPhone app's icon is a link to the same file (`mobile/ios/AGENTS.md`), and iOS needs it at
 1024 × 1024 px with no alpha channel. An
 app run with `cargo run` has no bundle, so it shows the generic icon in the Dock.
+`bundle --no-sparkle` skips the updater and writes no `SU*` keys.
+
+Updates (ADR 0024): `xtask bundle` fetches Sparkle 2.11.2 (pinned by SHA-256 in
+`xtask/src/sparkle.rs`, cached in `target/sparkle/<version>`, or `UTOPIA_SPARKLE_DIR`), embeds
+`Sparkle.framework` in `Contents/Frameworks` and writes the `SU*` keys into Info.plist —
+`SUFeedURL` is the stable `releases/latest/download/appcast.xml`, so a release never changes
+it. `UTOPIA_UPDATE_FEED` replaces the feed at bundle time (an `http://` one also writes
+`NSAllowsLocalNetworking`). Nothing links Sparkle: `crates/utopia-app/src/updater.rs` loads the
+framework at run time with `NSBundle`, so `cargo build`, the tests and Linux are unaffected, and
+`updater::start()` runs only in an interactive launch. `make app` signs inside out (the nested
+XPC services, `Autoupdate`, `Updater.app`, the framework, then the app — no `--deep`) and
+`make zip` produces `target/Utopia-<version>-<arch>.zip`. `docs/releasing.md` has the release
+steps; `.github/workflows/release.yml` refuses a tag that is not `v` plus the workspace version,
+builds `appcast.xml` with the EdDSA key and attaches it with the zip in one `gh release create`.
 
 Plugins (P2): directories under `<config>/plugins/<name>/` with `plugin.json` + a `.wasm`/`.wat`
 module; commands appear in the slash menu. See `crates/utopia-plugin/src/lib.rs` for the ABI and

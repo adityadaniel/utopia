@@ -4,9 +4,11 @@
 mod api_launch;
 mod assistants;
 mod hotkey;
+mod menus;
 mod probe;
 mod shot;
 mod sync_setup;
+mod updater;
 
 use utopia_cli::{cli, mcp, paths, sync_target};
 
@@ -15,8 +17,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, size, App, Application, Bounds, Context, Entity, Global, Menu, MenuItem,
-    Subscription, Window, WindowBounds, WindowHandle, WindowOptions,
+    div, prelude::*, px, size, App, Application, Bounds, Context, Entity, Global, Subscription,
+    Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use utopia_store::{OwnerLock, Store};
 use utopia_ui::actions::*;
@@ -691,54 +693,6 @@ fn open_settings_now(tab: SettingsTab, cx: &mut App) {
     }
 }
 
-fn menus() -> Vec<Menu> {
-    vec![
-        Menu {
-            name: "Utopia".into(),
-            items: vec![
-                MenuItem::action("Quick Jump", QuickJump),
-                MenuItem::separator(),
-                MenuItem::action("Settings…", OpenSettings),
-                MenuItem::separator(),
-                MenuItem::action("Quit Utopia", Quit),
-            ],
-        },
-        Menu {
-            name: "Edit".into(),
-            items: vec![
-                MenuItem::action("Undo", Undo),
-                MenuItem::action("Redo", Redo),
-                MenuItem::separator(),
-                MenuItem::action("Cut", Cut),
-                MenuItem::action("Copy", Copy),
-                MenuItem::action("Paste", Paste),
-                MenuItem::action("Copy Block Reference", CopyBlockRef),
-            ],
-        },
-        Menu {
-            name: "Go".into(),
-            items: vec![
-                MenuItem::action("Daily Note", GoDailyNotes),
-                MenuItem::action("Today", GoToday),
-                MenuItem::action("Yesterday", GoYesterday),
-                MenuItem::action("Previous Day", PrevDay),
-                MenuItem::action("Next Day", NextDay),
-                MenuItem::separator(),
-                MenuItem::action("Toggle Left Sidebar", ToggleLeftSidebar),
-                MenuItem::action("Toggle Right Sidebar", ToggleRightSidebar),
-                MenuItem::action("Toggle References", ToggleReferences),
-            ],
-        },
-        Menu {
-            name: "Help".into(),
-            items: vec![
-                MenuItem::action("Keyboard Shortcuts", ShowShortcuts),
-                MenuItem::action("Utopia Help", UtopiaHelp),
-            ],
-        },
-    ]
-}
-
 /// The one way out of the app (issue 2). Cmd+Q in any window, the Quit menu item and the
 /// last window closing all end here: finish the block being edited, make every pending edit
 /// durable, then quit. `AppState::flush_for_quit` reports a writer failure instead of
@@ -772,6 +726,7 @@ fn run_app(graph: Option<PathBuf>) -> anyhow::Result<()> {
     // Decided once, before a window exists: a malformed `UTOPIA_SHOT_SCRIPT` is reported
     // and the run exits, so a scripted run can never look like a normal launch (issue 1).
     let mode = RunMode::from_env().map_err(|e| anyhow::anyhow!("UTOPIA_SHOT_SCRIPT: {e}"))?;
+    let interactive = mode == RunMode::Interactive;
     let config = paths::config_dir();
     let keymap = std::fs::read_to_string(config.join("keymap.json")).ok();
     let application = application();
@@ -784,7 +739,7 @@ fn run_app(graph: Option<PathBuf>) -> anyhow::Result<()> {
         // Code block grammars load on a worker thread, before any block is drawn (§3.11).
         utopia_ui::syntax::warm_up();
         install_keymap(cx, keymap.as_deref());
-        cx.set_menus(menus());
+        cx.set_menus(menus::menus());
         cx.on_action(|_: &Quit, cx| quit_app(cx));
         // The backstop for a quit the app is never asked about (a logout, the system
         // terminating it): the store is still reachable through `Running` (issue 2). On
@@ -800,6 +755,7 @@ fn run_app(graph: Option<PathBuf>) -> anyhow::Result<()> {
         })
         .detach();
         cx.on_action(|_: &OpenSettings, cx| open_settings(SettingsTab::Keybindings, cx));
+        cx.on_action(|_: &CheckForUpdates, _| updater::check_now());
         cx.on_action(|_: &ShowShortcuts, cx| open_settings(SettingsTab::Shortcuts, cx));
         cx.on_action(|_: &UtopiaHelp, cx| open_settings(SettingsTab::Help, cx));
         cx.set_global(SettingsWindow::default());
@@ -833,6 +789,9 @@ fn run_app(graph: Option<PathBuf>) -> anyhow::Result<()> {
         })
         .detach();
         cx.activate(true);
+        if interactive {
+            updater::start();
+        }
     });
     Ok(())
 }
