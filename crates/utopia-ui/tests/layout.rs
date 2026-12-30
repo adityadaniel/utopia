@@ -207,8 +207,9 @@ fn outline_rows_indent_and_stack(cx: &mut TestAppContext) {
     // List items shrink to their content unless wrapped; the header's rule and count
     // must span the column inside its side padding (DESIGN.md §2.3). The column is a
     // readable width, centred in the pane.
-    let column = f32::from(main.size.width).min(760.);
-    let left = (f32::from(main.size.width) - column) / 2.;
+    let card = bounds(cx, "page-card");
+    let column = f32::from(card.size.width).min(760.);
+    let left = (f32::from(card.size.width) - column) / 2.;
     assert!(
         approx(refs.origin.x - main.origin.x, left + CONTENT_PADDING_X)
             && approx(refs.size.width, column - 2. * CONTENT_PADDING_X),
@@ -1296,9 +1297,11 @@ fn first_hit(cx: &mut VisualTestContext) -> Bounds<Pixels> {
         .expect("a linked reference was rendered")
 }
 
-/// The readable column (760 px, centred) inside the main pane.
 fn column(cx: &mut VisualTestContext) -> (f32, f32) {
-    let main = bounds(cx, "main-pane");
+    cx.run_until_parked();
+    let main = cx
+        .debug_bounds("page-card")
+        .unwrap_or_else(|| bounds(cx, "main-pane"));
     let width = f32::from(main.size.width).min(760.);
     let left = f32::from(main.origin.x) + (f32::from(main.size.width) - width) / 2.;
     (left, left + width)

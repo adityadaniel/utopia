@@ -402,7 +402,9 @@ impl GraphView {
         quiet_control(id, label, &th)
             .debug_selector(move || id.into())
             .when(on, |d| d.bg(th.line_soft).text_color(th.link))
-            .when(!on, |d| d.text_color(th.muted))
+            .when(!on, |d| {
+                d.text_color(if self.panel { th.muted } else { th.ink_3 })
+            })
     }
 
     fn legend(&self, th: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -601,8 +603,6 @@ impl Render for GraphView {
                 .min_h(px(crate::theme::TOP_BAR_MIN_HEIGHT))
                 .pl(px(crate::chrome::leading_padding(16., cx)))
                 .py_2()
-                .border_b_1()
-                .border_color(th.line)
                 .child(div().font_weight(gpui::FontWeight::BOLD).child("Graph"))
                 .child(
                     self.chip("graph-all", "All pages", !self.local, cx)
@@ -861,7 +861,10 @@ impl Render for GraphView {
         } else {
             // GR-3: in the full-screen graph the legend and controls float over the canvas,
             // so they never take space from the picture.
-            body.child(self.legend(&th).absolute().left_3().bottom_3())
+            crate::theme::card(body, th.paper)
+                .mr(px(crate::theme::CARD_GAP))
+                .mb(px(crate::theme::CARD_GAP))
+                .child(self.legend(&th).absolute().left_3().bottom_3())
                 .child(self.zoom_controls(&th, cx).absolute().right_3().bottom_3())
         };
         div()
@@ -876,7 +879,7 @@ impl Render for GraphView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(th.paper)
+            .when(self.panel, |d| d.bg(th.paper))
             .child(header)
             .child(body)
             .when(self.panel, |d| {

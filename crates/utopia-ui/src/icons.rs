@@ -251,7 +251,7 @@ impl AssetSource for Icons {
             .strip_prefix("icons/")
             .and_then(|p| p.strip_suffix(".svg"))
         else {
-            return Ok(None);
+            return Ok(crate::turned::asset(path));
         };
         Ok(Icon::ALL
             .iter()

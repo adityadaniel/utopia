@@ -780,7 +780,6 @@ impl Render for PageView {
         let sticky = self.sticky_heading().cloned();
         div()
             .size_full()
-            .bg(th.paper)
             .relative()
             .on_scroll_wheel(cx.listener(|_, _: &gpui::ScrollWheelEvent, _, cx| cx.notify()))
             .child(self.render_selection_keys(cx))
@@ -818,6 +817,7 @@ impl Render for PageView {
                                 .flex()
                                 .items_center()
                                 .bg(th.paper)
+                                .rounded_t(px(crate::theme::RADIUS_CARD))
                                 .border_b_1()
                                 .border_color(th.line)
                                 .child(

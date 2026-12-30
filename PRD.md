@@ -577,7 +577,7 @@ function (`utopia_ui::pane_stack::open`).
 | SP-1 | There is one stack per window. Entry 0 is always the Daily Notes feed; an entry is a page, optionally zoomed into a block. The stack is local UI state (§11, rule 9): never in a shard, never synced. |
 | SP-2 | Panes mode: a plain click on a page link, date link or tag in pane *i* keeps panes 0…*i*, drops the rest and adds the target as pane *i* + 1. A target already open anywhere is not added again; the row scrolls to it. |
 | SP-3 | Panes mode: ⌘-click (Ctrl-click off macOS, ⌘⇧ included) in pane *i* > 0 replaces pane *i*. In pane 0 it acts as a plain click. ⌘⇧-click no longer opens a split pane: the stack replaces split panes (P1). |
-| SP-4 | Each pane but the first has a close button; ⌘W closes the focused pane; "Close other panes" keeps Daily Notes and the focused pane. Daily Notes never closes. |
+| SP-4 | ⌘W and "Close pane" in the page menu close the focused pane; "Close other panes" keeps Daily Notes and the focused pane. Daily Notes never closes. |
 | SP-5 | Back removes the last entry. The top bar's trail lists every entry: in Panes mode a title scrolls to its pane, in Single mode it cuts the stack back to it. Single mode: a plain click adds the target at the end, or cuts back to it if it is already open. |
 | SP-6 | Panes \| Single is an app setting (`settings.json` `view_mode`, default `single`). Switching keeps the stack. ⌘-click in Single switches the window to Panes and adds the target at the end, without changing the setting. |
 | SP-7 | Sidebar pages, tags, calendar days, Quick jump and `utopia://` links open their target at the end of the stack (or scroll to it when open). "Daily Notes" resets the stack to the feed alone. |
