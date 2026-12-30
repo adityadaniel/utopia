@@ -15,14 +15,10 @@ use utopia_core::property::{
     normalize_property_key, PropertyIcon, PropertyIconChoices, PROPERTY_CONFIG_PAGE,
 };
 use utopia_core::title::{clean_title, normalize_title};
-use utopia_core::{outline, BlockId, BlockKind, Command, PageId, PageState};
+use utopia_core::{outline, BlockId, BlockKind, Command, PageId};
 
 use crate::project::{display_title, resolve_page_key};
 use crate::{EditOpts, Result, Store, StoreError};
-
-/// Prefix of template pages: `templates/journal` is applied to new daily pages; any
-/// `templates/<name>` can be inserted from the slash menu.
-pub const TEMPLATE_PREFIX: &str = "templates/";
 
 /// An unlinked mention of a page's title in another page's block (FR-3.9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -263,7 +259,6 @@ impl Store {
 
     // ---------------------------------------------------------------- block types
 
-    /// Switch a block's type (FR-2.13): bullet, numbered, todo, quote, code, heading.
     pub fn set_block_kind(
         &mut self,
         page: &PageId,
@@ -271,125 +266,11 @@ impl Store {
         kind: BlockKind,
         checked: bool,
     ) -> Result<()> {
+        let plan = outline::set_kind(self.page_state(page)?, block, kind, checked)?;
         self.seal_undo();
-        self.execute(
-            page,
-            vec![Command::SetBlockKind {
-                id: block.clone(),
-                kind,
-                checked,
-            }],
-            EditOpts::default(),
-        )?;
+        self.execute(page, plan.cmds, EditOpts::default())?;
         self.seal_undo();
         Ok(())
-    }
-
-    // ---------------------------------------------------------------- templates
-
-    /// Template pages: `(page, name)` for every live `templates/<name>` page.
-    pub fn template_pages(&mut self) -> Result<Vec<(PageId, String)>> {
-        Ok(self
-            .list_pages(false)?
-            .into_iter()
-            .filter_map(|p| {
-                p.title_key
-                    .strip_prefix(TEMPLATE_PREFIX)
-                    .filter(|n| !n.is_empty())
-                    .map(|n| (p.id.clone(), n.to_string()))
-            })
-            .collect())
-    }
-
-    /// Commands copying `template`'s live blocks (fresh ids) under `parent` after `after`.
-    pub(crate) fn template_cmds(
-        &mut self,
-        template: &PageId,
-        parent: Option<&BlockId>,
-        after: Option<&BlockId>,
-    ) -> Result<Vec<Command>> {
-        let t = self.page_state(template)?.clone();
-        let mut cmds = Vec::new();
-        let mut last_root = after.cloned();
-        fn copy(
-            t: &PageState,
-            id: &BlockId,
-            parent: Option<BlockId>,
-            after: Option<BlockId>,
-            cmds: &mut Vec<Command>,
-        ) -> BlockId {
-            let b = t.block(id).expect("live child exists");
-            let new = BlockId::new();
-            cmds.push(Command::InsertBlock {
-                id: new.clone(),
-                parent,
-                after,
-                text: b.text.clone(),
-                kind: b.kind,
-            });
-            if b.checked {
-                cmds.push(Command::SetBlockKind {
-                    id: new.clone(),
-                    kind: b.kind,
-                    checked: true,
-                });
-            }
-            let mut prev = None;
-            for c in t.live_children(Some(id)) {
-                prev = Some(copy(t, &c, Some(new.clone()), prev, cmds));
-            }
-            new
-        }
-        for r in t.live_roots() {
-            last_root = Some(copy(&t, &r, parent.cloned(), last_root, &mut cmds));
-        }
-        Ok(cmds)
-    }
-
-    /// Insert a page template after `after` (slash menu). One undo step; returns the first
-    /// inserted block.
-    pub fn apply_template(
-        &mut self,
-        page: &PageId,
-        parent: Option<&BlockId>,
-        after: Option<&BlockId>,
-        template: &PageId,
-    ) -> Result<Option<BlockId>> {
-        let cmds = self.template_cmds(template, parent, after)?;
-        let first = cmds.iter().find_map(|c| c.block_id().cloned());
-        if cmds.is_empty() {
-            return Ok(None);
-        }
-        self.seal_undo();
-        self.execute(page, cmds, EditOpts::default())?;
-        self.seal_undo();
-        Ok(first)
-    }
-
-    /// Opening a date fills a brand-new daily page from `templates/journal` when it
-    /// exists (P1 journal template); otherwise one empty block (§9.3).
-    pub(crate) fn fill_new_daily(&mut self, page: &PageId) -> Result<Option<BlockId>> {
-        if !self.page_state(page)?.live_roots().is_empty() {
-            return Ok(None);
-        }
-        let template = self.find_page(&format!("{TEMPLATE_PREFIX}journal"))?;
-        let Some(template) = template.filter(|t| t != page) else {
-            return Ok(None);
-        };
-        let cmds = self.template_cmds(&template, None, None)?;
-        if cmds.is_empty() {
-            return Ok(None);
-        }
-        let first = cmds.iter().find_map(|c| c.block_id().cloned());
-        self.execute(
-            page,
-            cmds,
-            EditOpts {
-                no_undo: true,
-                ..Default::default()
-            },
-        )?;
-        Ok(first)
     }
 
     pub fn property_config_page(&self) -> Result<Option<PageId>> {

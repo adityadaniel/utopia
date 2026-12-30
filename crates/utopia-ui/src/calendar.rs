@@ -8,7 +8,7 @@ use gpui::{div, prelude::*, px, Context, Div, MouseButton, MouseDownEvent, Windo
 
 use crate::icons::Icon;
 use crate::theme::{
-    ghost_icon, label_mono, theme, CALENDAR_CELL_HEIGHT, CALENDAR_DOT, SIDEBAR_LABEL,
+    chrome_icon, label_mono, theme, CALENDAR_CELL_HEIGHT, CALENDAR_DOT, SIDEBAR_LABEL,
 };
 
 /// The nearest thing to an accessible label for an icon-only button: gpui 0.2 has no
@@ -182,7 +182,7 @@ pub fn render_month_strip<V: 'static>(
         .items_center()
         .justify_between()
         .child(
-            ghost_icon("cal-prev", Icon::ChevronLeft, &th)
+            chrome_icon("cal-prev", Icon::ChevronLeft, &th)
                 .tooltip(cal_tip("Previous month"))
                 .on_click(cx.listener(move |v, _, _, cx| (actions.shift)(v, -1, cx))),
         )
@@ -195,7 +195,7 @@ pub fn render_month_strip<V: 'static>(
                 .child(month.format("%B %Y").to_string()),
         )
         .child(
-            ghost_icon("cal-next", Icon::ChevronRight, &th)
+            chrome_icon("cal-next", Icon::ChevronRight, &th)
                 .tooltip(cal_tip("Next month"))
                 .on_click(cx.listener(move |v, _, _, cx| (actions.shift)(v, 1, cx))),
         );
@@ -208,7 +208,7 @@ pub fn render_month_strip<V: 'static>(
                 .justify_center()
                 .font_family(label_mono())
                 .text_size(px(SIDEBAR_LABEL.size))
-                .text_color(th.muted)
+                .text_color(th.ink_3)
                 .child(*n)
         }));
     let cells: Vec<_> = grid(month)
@@ -237,13 +237,12 @@ pub fn render_month_strip<V: 'static>(
                 } else if in_month {
                     th.ink
                 } else {
-                    th.muted
+                    th.ink_3
                 })
                 .when(is_today, |d| {
                     d.bg(th.link).font_weight(gpui::FontWeight::MEDIUM)
                 })
-                // The strip sits on `shelf`: its hover is `nav_hover` (DESIGN.md §2.1).
-                .when(!is_today, |d| d.hover(|s| s.bg(th.nav_hover)))
+                .when(!is_today, |d| d.hover(|s| s.bg(th.frame.hover)))
                 .child(d.day().to_string())
                 .child(
                     div()

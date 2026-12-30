@@ -56,7 +56,7 @@ The full procedure, for the lead and for helpers: `.agents/skills/agent-coord/SK
 screen. Every colour, type role, spacing and radius is a named token in
 `crates/utopia-ui/src/theme.rs`; components use the tokens and never raw colours, sizes or
 shadows (§2.4). `clippy.toml` enforces part of that: `gpui::rgb`, `rgba`, `hsla` and the
-`shadow*` methods are disallowed methods, allowed only in `theme.rs`. The dark theme defines the same token names with contrast-checked values and
+`shadow*` methods are disallowed methods, allowed only in `theme.rs` and `theme/frame.rs`. The dark theme defines the same token names with contrast-checked values and
 follows the system appearance. **The system font is the default UI and body font, and Normal the
 default density; the mono font (labels, counts, code) pairs with it: SF Mono with System, IBM Plex
 Mono and Menlo with Plex, Geist Mono with Geist** (`theme::label_mono()` / `code_mono()`; the Appearance setting offers System,
@@ -500,7 +500,7 @@ Implemented:
   them (their meaning changes daily, §10.3.1) and a real page with that title wins. The left
   sidebar collapses (Cmd+\) and its month grid is behind a "Calendar" toggle (local state).
 - **v1.1 / P1 (§4.2, §4.1 v1.1 column):** full-text search UI (Cmd+Shift+F), block types
-  (to-do, H1–H3, quote, code (syntax-coloured from its first line's language, bat's grammars through syntect, `utopia_ui::syntax`), numbered; Alt+Enter cycles to-dos), slash menu, unlinked references
+  (to-do, H1–H3, quote, code (syntax-coloured from its first line's language, bat's grammars through syntect, `utopia_ui::syntax`), numbered; Alt+Enter cycles to-dos; `# `, `## `, `### `, `[ ] `, `[x] `, `> ` or `1. ` typed at the start of a plain block, a marked line in pasted Markdown, or a marked line in a template sets the kind and drops the marker, `outline::kind`, `outline::paste`), slash menu, unlinked references
   + one-click Link, co-reference and date filters, attributes + page metadata header (each property row with an automatic icon the
   reader can change per key, kept on the `config/properties` page: PRD §9.2.3, ADR 0017), aliases UI,
   journal and page templates (`templates/<name>` pages), extract block to page, drag across
@@ -667,13 +667,15 @@ Known limits (pick these up deliberately, don't paper over them):
   which is refused with 409 and writes nothing. An input-method composition is the one case
   where the composed text wins over the agent's write (from the code, not measured).
 - Stacked panes (DESIGN.md §4.3): gpui has no `position: sticky`, so `pane_stack::Geometry`
-  places each pane; when the window cannot hold every spine plus a whole pane, the oldest
-  spines fold under one another at the left edge (the newest pane always shows whole).
-  gpui 0.2 cannot rotate text, so a spine sets its title one grapheme per line, upright.
+  places each pane. A covered pane keeps a spine at the left edge, and a pane that does not
+  fit yet waits as a spine at the right edge; when the window cannot hold every spine plus a
+  whole pane, the outermost spines fold under one another. gpui 0.2 cannot rotate text, so on
+  macOS `turned` hands `svg()` a title drawn from CoreText outlines (other systems: one
+  grapheme per line, upright).
   There is no accessibility tree, so panes are not landmarks and the toggle has no
   `aria-pressed`. gpui hands a click to every hitbox under the pointer: each pane
   `occlude()`s the panes it covers and forwards the sideways wheel itself — keep that, or a
-  click lands in a covered pane too. Spines and off-screen panes do not draw their page,
+  click lands in a covered pane too. Spines do not draw their page,
   except the one holding the edit or a focused text field (rename, alias, filter); every
   focus move goes through `Workspace::set_focus` / `apply_plan`, which end the edit in the
   pane focus leaves. A scroller narrower than 560 px (both sidebars open in a small

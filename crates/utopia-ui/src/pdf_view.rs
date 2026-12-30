@@ -507,8 +507,6 @@ impl Render for PdfView {
             .px_4()
             .pl(px(crate::chrome::leading_padding(16., cx)))
             .py_2()
-            .border_b_1()
-            .border_color(th.line)
             .child(
                 div()
                     .font_weight(gpui::FontWeight::BOLD)
@@ -517,7 +515,7 @@ impl Render for PdfView {
             .child(
                 div()
                     .text_size(px(crate::theme::CAPTION_SIZE))
-                    .text_color(th.muted)
+                    .text_color(th.ink_3)
                     .child(format!(
                         "{count} pages · {} highlights · drag over a page to highlight",
                         self.highlights.len()
@@ -580,8 +578,17 @@ impl Render for PdfView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(th.well)
             .child(header)
-            .child(body)
+            .child(
+                crate::theme::card(div(), th.well)
+                    .flex_1()
+                    .min_h_0()
+                    .mr(px(crate::theme::CARD_GAP))
+                    .mb(px(crate::theme::CARD_GAP))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(body),
+            )
     }
 }

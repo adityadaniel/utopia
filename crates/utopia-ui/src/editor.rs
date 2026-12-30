@@ -11,7 +11,8 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString, StyledText, Subscription, Task,
     UnderlineStyle, Window,
 };
-use utopia_core::inline::{is_tag_char, page_link_text};
+use utopia_core::complete::{open_brackets, open_tag, LinkKind};
+use utopia_core::inline::page_link_text;
 use utopia_core::title::normalize_title;
 use utopia_core::undo::Caret;
 use utopia_core::{BlockId, BlockKind, PageId};
@@ -21,6 +22,8 @@ use crate::app_state::{AppState, PageReplaced};
 use crate::field::{Blink, FieldElement, FieldHost, Goal, TextField, BLINK_INTERVAL};
 use crate::rich::source_highlights;
 use crate::theme::theme;
+
+mod markers;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditTarget {
@@ -234,20 +237,12 @@ impl Autocomplete {
 /// The reference trigger the caret is inside, if any (FR-2.17).
 pub fn detect_trigger(text: &str, cursor: usize) -> Option<(AcKind, usize, String)> {
     let before = text.get(..cursor)?;
-    let after = text.get(cursor..).unwrap_or("");
-    if let Some(i) = before.rfind("[[") {
-        let q = &before[i + 2..];
-        // `[[Title]|]`: the caret is inside the closing `]]`, not in the title, so there is
-        // no query to complete; offering `Create "Title]"` there made a page with a stray
-        // bracket (FR-2.17).
-        let in_closer = q.ends_with(']') && after.starts_with(']');
-        if !q.contains("]]") && !q.contains('\n') && !in_closer {
-            return Some(if before[..i].ends_with('#') {
-                (AcKind::BracketTag, i - 1, q.to_string())
-            } else {
-                (AcKind::Page, i, q.to_string())
-            });
-        }
+    if let Some(open) = open_brackets(text, cursor) {
+        let kind = match open.kind {
+            LinkKind::BracketTag => AcKind::BracketTag,
+            _ => AcKind::Page,
+        };
+        return Some((kind, open.start, open.query));
     }
     if let Some(i) = before.rfind("((") {
         let q = &before[i + 2..];
@@ -255,15 +250,8 @@ pub fn detect_trigger(text: &str, cursor: usize) -> Option<(AcKind, usize, Strin
             return Some((AcKind::Block, i, q.to_string()));
         }
     }
-    if let Some(i) = before.rfind('#') {
-        let q = &before[i + 1..];
-        let boundary = before[..i]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_alphanumeric() && c != '#');
-        if boundary && q.chars().all(is_tag_char) {
-            return Some((AcKind::Tag, i, q.to_string()));
-        }
+    if let Some(open) = open_tag(text, cursor) {
+        return Some((AcKind::Tag, open.start, open.query));
     }
     if let Some(i) = before.rfind('/') {
         let q = &before[i + 1..];
@@ -907,6 +895,9 @@ impl BlockEditor {
         }
         if self.target().is_none() || self.field.composing() || range != self.field.sel {
             return false;
+        }
+        if text == " " && range.is_empty() && self.type_block_marker(range.start, window, cx) {
+            return true;
         }
         if range.is_empty() {
             let Some((paired, caret)) =
@@ -2267,7 +2258,10 @@ impl BlockEditor {
             return;
         };
         let text = text.replace("\r\n", "\n");
-        if text.trim_end_matches('\n').contains('\n') {
+        let line = text.trim_end_matches('\n');
+        let marked =
+            self.field.text.is_empty() && utopia_core::markdown::marked_line(line).is_some();
+        if line.contains('\n') || marked {
             return self.emit_after_commit(EditorEvent::PasteOutline(text), cx);
         }
         let sel = self.field.sel.clone();

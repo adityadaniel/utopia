@@ -124,6 +124,47 @@ fn outliner_keyboard_ergonomics(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn enter_on_an_empty_nested_block_outdents_until_root(cx: &mut TestAppContext) {
+    let (app, _ws, cx) = setup(cx);
+    let page = today_page(&app, cx);
+    cx.simulate_input("a");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("b");
+    cx.simulate_keystrokes("tab enter");
+    cx.simulate_input("c");
+    cx.simulate_keystrokes("tab enter");
+    cx.run_until_parked();
+    assert_eq!(
+        rows_str(&rows(&app, &page, cx)),
+        vec![("a", 0), ("b", 1), ("c", 2), ("", 2)]
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        rows_str(&rows(&app, &page, cx)),
+        vec![("a", 0), ("b", 1), ("c", 2), ("", 1)]
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        rows_str(&rows(&app, &page, cx)),
+        vec![("a", 0), ("b", 1), ("c", 2), ("", 0)]
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        rows_str(&rows(&app, &page, cx)),
+        vec![("a", 0), ("b", 1), ("c", 2), ("", 0), ("", 0)]
+    );
+    cx.simulate_input("d");
+    cx.run_until_parked();
+    assert_eq!(
+        rows_str(&rows(&app, &page, cx)),
+        vec![("a", 0), ("b", 1), ("c", 2), ("", 0), ("d", 0)]
+    );
+}
+
+#[gpui::test]
 fn undo_redo_from_the_editor(cx: &mut TestAppContext) {
     let (app, _ws, cx) = setup(cx);
     let page = today_page(&app, cx);

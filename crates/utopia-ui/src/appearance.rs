@@ -50,7 +50,14 @@ use crate::fonts::{
     register_geist, register_ibm_plex_mono, register_ibm_plex_sans, GEIST_SANS, IBM_PLEX_SANS,
 };
 pub use crate::pane_stack::ViewMode;
+
+mod cards;
+mod choice;
+mod frame;
 use crate::theme::{BODY_SIZE, CHILD_INDENT, NARROW_INDENT};
+pub use cards::{page_cards, PageCards};
+pub use choice::{set_choice, Choice};
+pub use frame::{sidebar_icons, window_material, SidebarIcons, WindowMaterial};
 
 pub const FILE: &str = "settings.json";
 pub const VERSION: u64 = 1;
@@ -413,6 +420,9 @@ pub struct Prefs {
     pub right_sidebar_width: f32,
     /// Panes or Single (DESIGN.md §4.4, SP-6): an app setting, not per page.
     pub view_mode: ViewMode,
+    pub page_cards: PageCards,
+    pub sidebar_icons: SidebarIcons,
+    pub window_material: WindowMaterial,
     /// How long the realtime WebSocket stays open (§12.3). This lives here rather than in
     /// the per-graph sync preferences: that struct denies unknown fields, so a newer app
     /// writing a key there would make an older one read the whole file as Off.
@@ -434,6 +444,9 @@ impl Default for Prefs {
             pinned: Vec::new(),
             right_sidebar_width: RIGHT_SIDEBAR_DEFAULT_WIDTH,
             view_mode: ViewMode::default(),
+            page_cards: PageCards::default(),
+            sidebar_icons: SidebarIcons::default(),
+            window_material: WindowMaterial::default(),
             sync_realtime: RealtimeMode::default(),
             sf_variants: default_sf_variants(),
             rest: Map::new(),
@@ -526,6 +539,9 @@ impl Prefs {
                 RealtimeMode::default()
             }
         };
+        let page_cards = choice::take(&mut rest, &mut warnings);
+        let sidebar_icons = choice::take(&mut rest, &mut warnings);
+        let window_material = choice::take(&mut rest, &mut warnings);
         let indent = match rest.remove("indent") {
             None => Indent::default(),
             Some(Value::String(s)) => Indent::from_key(&s).unwrap_or_else(|| {
@@ -686,6 +702,9 @@ impl Prefs {
                 font,
                 density,
                 indent,
+                page_cards,
+                sidebar_icons,
+                window_material,
                 smooth_caret,
                 vim,
                 ref_children,
@@ -715,6 +734,9 @@ impl Prefs {
         );
         m.insert("ref_children".into(), self.ref_children.into());
         m.insert("view_mode".into(), self.view_mode.key().into());
+        m.insert("page_cards".into(), self.page_cards.key().into());
+        m.insert("sidebar_icons".into(), self.sidebar_icons.key().into());
+        m.insert("window_material".into(), self.window_material.key().into());
         m.insert("sync_realtime".into(), self.sync_realtime.key().into());
         m.insert(
             "sf_variants".into(),
@@ -1140,6 +1162,9 @@ mod tests {
                 "pinned": ["page-a", "page-b"],
                 "right_sidebar_width": 420.0,
                 "view_mode": "panes",
+                "page_cards": "separate",
+                "sidebar_icons": "gray",
+                "window_material": "under_window",
                 "sync_realtime": "always",
                 "sf_variants": ["cv07", "cv06"],
             })

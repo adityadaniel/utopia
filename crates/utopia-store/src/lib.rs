@@ -32,6 +32,7 @@ mod schema;
 mod sync_destination;
 pub use sync_destination::Destination;
 mod tasks;
+mod templates;
 mod waiting;
 pub use utopia_doc::WaitingRange;
 pub use waiting::WaitingPage;
@@ -52,13 +53,14 @@ pub use attach::{sha256_hex, Attachment, BlobState, PdfHighlight, MAX_BLOB_BYTES
 pub use blockquery::{QueryHit, QueryResult};
 pub use crypt::{encryption_available, file_kind, is_encrypted, set_encryption, FileKind};
 pub use doctor::DoctorReport;
-pub use extras::{ImportReport, Mention, TEMPLATE_PREFIX};
+pub use extras::{ImportReport, Mention};
 pub use pagegraph::{GraphNode, GraphOptions, PageGraph};
 pub use pages::PageFate;
 pub use project::{display_title, resolve_page_key};
 pub use query::*;
 pub use schema::SCHEMA_VERSION;
 pub use tasks::{Task, TaskGroup};
+pub use templates::TEMPLATE_PREFIX;
 pub use writer::WriteTicket;
 
 use writer::{Job, PageJob, Persister, TrashOp};
