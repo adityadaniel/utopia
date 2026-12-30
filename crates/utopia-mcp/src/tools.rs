@@ -77,9 +77,10 @@ blocks are missing and gives an `after` id: pass that id back to the same call t
 next part.
 
 update_block changes one block: its text, its kind (bullet, numbered, to-do, quote, code
-or a heading) or whether a to-do is done. read_block gives the block's rev; send it back
-as if_rev and the call fails, writing nothing, when the block changed since you read it.
-Every update_block call is one undo step in Utopia.
+or a heading) or whether a to-do is done. It requires if_rev: read the block with
+read_block first, which gives the block's rev, and send it as if_rev. When the block's
+text changed since you read it, the call fails and writes nothing, so an edit you did not
+see is not overwritten. Every update_block call is one undo step in Utopia.
 
 move_block moves one block and everything under it, within its page or to another page
 named by `page`. The blocks keep their ids, so a ((reference)) to one still resolves.
@@ -211,10 +212,11 @@ const CATALOG: &[Tool] = &[
     Tool {
         name: "update_block",
         description: "Change one block: its text, its kind (bullet, to-do, heading, …) or \
-                      whether a to-do is done. Send `if_rev` from read_block and the call \
-                      fails, writing nothing, when the block changed since you read it. The \
-                      whole change is one undo step, and the answer gives the block with its \
-                      new rev.",
+                      whether a to-do is done. `if_rev` is required: read the block with \
+                      read_block first and send the rev it gives. When the block's text \
+                      changed since that read, the call fails and writes nothing. The whole \
+                      change is one undo step, and the answer gives the block with its new \
+                      rev.",
         kind: OpKind::Write,
         // Design §4.1: it replaces a block's text, which is the only copy of those words.
         destructive: true,
@@ -580,14 +582,14 @@ fn schema_update_block() -> Value {
             },
             "if_rev": {
                 "type": "string",
-                "description": "The rev that read_block gave this block. When the block's \
-                                text changed since, the call fails and writes nothing, so a \
-                                concurrent edit is not overwritten: read the block again and \
-                                send the text and rev it gives you. Leave it out to write \
-                                regardless.",
+                "description": "Required. The rev that read_block gave this block, or the \
+                                rev an update_block answer gave it. When the block's text \
+                                changed since, the call fails and writes nothing, so a \
+                                concurrent edit is not overwritten: read the block again \
+                                and send the text and rev it gives you.",
             },
         },
-        "required": ["id"],
+        "required": ["id", "if_rev"],
         "additionalProperties": false,
     })
 }
@@ -724,7 +726,16 @@ fn run_update_block(backend: &dyn Backend, args: &Args<'_>) -> Result<String, To
     let text = args.optional_text("text")?.map(block_text);
     let kind = args.optional_string("kind")?;
     let checked = args.optional_boolean("checked")?;
-    let if_rev = args.optional_string("if_rev")?;
+    let if_rev = match args.optional_string("if_rev")? {
+        Some(rev) => rev,
+        None => {
+            return Err(ToolError::Failed(
+                "The `if_rev` argument is required: read the block with read_block first and \
+                 send the rev it gives. Nothing was written."
+                    .to_string(),
+            ))
+        }
+    };
     if text.is_none() && kind.is_none() && checked.is_none() {
         return Err(ToolError::Failed(
             "Send `text`, `kind` or `checked`: there is nothing for update_block to change."
@@ -736,7 +747,7 @@ fn run_update_block(backend: &dyn Backend, args: &Args<'_>) -> Result<String, To
         text,
         kind,
         checked,
-        if_rev,
+        if_rev: Some(if_rev),
     })?;
     Ok(render_update(&body))
 }

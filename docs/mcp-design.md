@@ -285,8 +285,8 @@ Each modern request carries these keys in `params._meta`:
 - A cancel is `notifications/cancelled` with `params.requestId`.
 - A tool that is not in the catalog gets the protocol error `-32602`.
 - A tool that fails returns a result with `"isError": true` and a text that the model can
-  read. Access Off, a block that does not exist and an `if_rev` that does not agree are
-  such failures.
+  read. Access Off, a block that does not exist, a missing `if_rev` and an `if_rev` that
+  does not agree are such failures.
 - A client of the two eras sends `server/discover` first. If it gets an error that is not
   a modern error, or no answer, it uses `initialize`. Thus the server must answer
   `server/discover` immediately.
@@ -360,11 +360,13 @@ The legacy rules:
 - **`delete_block`** uses `outline::delete_subtree`. It makes a tombstone (rule 5), so the id
   stays and a `((reference))` to it still resolves and reads "deleted block", and undo
   restores the subtree. The answer gives the number of blocks that became tombstones.
-- **`if_rev`** is an optional short hash of the text that the agent read, as `read_block`
-  returns it (one function, `block_rev`, in `utopia-api`). If the block changed after the
-  read, the call fails with no write, and the error names the rev the block has and says to
-  read it again (§2.3.7, MC-10). A `rev` is a hash of the text only, so an `if_rev` says
-  nothing about a change of kind or `checked`.
+- **`if_rev`** is a required short hash of the text that the agent read, as `read_block`
+  returns it (one function, `block_rev`, in `utopia-api`). A call without it fails and writes
+  nothing, so an agent that skips it cannot write over the line the owner is typing. If the
+  block changed after the read, the call fails with no write, and the error names the rev the
+  block has and says to read it again (§2.3.7, MC-10). A `rev` is a hash of the text only, so
+  an `if_rev` says nothing about a change of kind or `checked`. `Op::UpdateBlock` keeps
+  `if_rev` optional, because `/v1/op`, the HTTP API and the plugins do not send it.
 - Each tool sets all four hints (§4.1). The Codex `writes` approval mode and the Claude
   permission prompts use these hints.
 - `Op::kind()` (`crates/utopia-api/src/lib.rs:134`) must classify each new variant, or the
@@ -693,8 +695,9 @@ app on a scratch graph while the real graph is open. A cap on the app breaks tha
   the editor shows the agent's line, the caret stays in that block (its CRDT anchor), and
   the next character typed lands after the agent's text. No typed character is dropped and
   the session is not ended; nothing typed after the call is lost. The owner's earlier text
-  is replaced, which is what `if_rev` prevents: a call carrying the rev the agent read
-  before the typing is refused (409) and leaves the typed text exactly where it was. The
+  is replaced, which the required `if_rev` prevents: a call carrying the rev the agent read
+  before the typing is refused (409) and leaves the typed text exactly where it was, and a
+  call with no `if_rev` is refused before it reaches the store. The
   one place the store can fall behind the buffer is an input-method composition, and there
   the composed text wins (`BlockEditor::settle`: block text is last-writer-wins), so the
   agent's write, not a typed character, is the one replaced; that path is read from the

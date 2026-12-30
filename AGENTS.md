@@ -649,7 +649,8 @@ Known limits (pick these up deliberately, don't paper over them):
   outline's marker, trailing newline and — from a line that carried a marker — the `- ` and
   kind prefixes off the `text` it is sent (text the agent wrote itself is left as given),
   needs the block to be a to-do or become one to set `checked`, and `heading` keeps the level
-  of a block that already is a heading. Its `if_rev` is a hash of the text only, so a change
+  of a block that already is a heading. The MCP `update_block` tool requires `if_rev` (the
+  op keeps it optional for `/v1/op`), and `if_rev` is a hash of the text only, so a change
   of kind or done state under the agent does not make it stale; `move_block` and
   `delete_block` take no `if_rev` at all, so they do not notice an edit between the agent's
   read and its call. `move_block` without `parent` or `after` puts the block first on the
@@ -678,7 +679,8 @@ Known limits (pick these up deliberately, don't paper over them):
   `mc_10_a_write_to_the_caret_block_keeps_the_caret` and
   `mc_10_a_stale_if_rev_keeps_the_typed_text_while_the_caret_is_in_the_block` pin it). The
   text typed before the call is replaced unless the call carried an `if_rev` from before it,
-  which is refused with 409 and writes nothing. An input-method composition is the one case
+  which is refused with 409 and writes nothing; a call with no `if_rev` is refused. An
+  input-method composition is the one case
   where the composed text wins over the agent's write (from the code, not measured).
 - Stacked panes (DESIGN.md §4.3): gpui has no `position: sticky`, so `pane_stack::Geometry`
   places each pane. A covered pane keeps a spine at the left edge, and a pane that does not

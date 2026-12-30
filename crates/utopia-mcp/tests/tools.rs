@@ -73,7 +73,8 @@ fn every_write_tool(graph: &Graph) -> Vec<(&'static str, Value)> {
         ),
         (
             "update_block",
-            json!({"id": graph.ana_link, "text": "written by an assistant"}),
+            json!({"id": graph.ana_link, "text": "written by an assistant",
+                   "if_rev": utopia_api::block_rev("Ask [[Ana]] for the copy")}),
         ),
         ("move_block", json!({"id": graph.root, "page": "Ana"})),
         ("delete_block", json!({"id": graph.root})),
@@ -914,14 +915,36 @@ fn mc_10_update_block_refuses_a_rev_that_does_not_agree() {
     );
 }
 
+#[test]
+fn mc_10_update_block_requires_if_rev() {
+    let graph = Graph::new();
+    let (text, is_error) = update(&graph, json!({"id": graph.root, "text": "overwritten"}));
+    assert!(is_error, "{text}");
+    assert!(text.contains("`if_rev`"), "{text}");
+    assert!(text.contains("read_block"), "{text}");
+    assert!(text.contains("Nothing was written"), "{text}");
+    let (page, _) = call_at(
+        &graph,
+        Level::Read,
+        "read_page",
+        json!({"page": "Project X"}),
+    );
+    assert!(page.contains("Plan the launch"), "{page}");
+    assert!(!page.contains("overwritten"), "{page}");
+    let mut store = graph.open();
+    let report = store.doctor().expect("doctor runs");
+    assert!(report.is_ok(), "doctor: {report:?}");
+}
+
 /// MC-8: `update_block` sets a block's kind and ticks a to-do, and the page reads that way
 /// afterwards. Doctor is clean after the calls (rule 2).
 #[test]
 fn mc_8_update_block_changes_the_kind_and_ticks_a_to_do() {
     let graph = Graph::new();
+    let ana_rev = utopia_api::block_rev("Ask [[Ana]] for the copy");
     let (text, is_error) = update(
         &graph,
-        json!({"id": graph.ana_link, "kind": "todo", "checked": true}),
+        json!({"id": graph.ana_link, "kind": "todo", "checked": true, "if_rev": ana_rev}),
     );
     assert!(!is_error, "{text}");
     assert!(
@@ -940,7 +963,10 @@ fn mc_8_update_block_changes_the_kind_and_ticks_a_to_do() {
     );
 
     // Unticking sends `checked` alone: the kind stays.
-    let (text, is_error) = update(&graph, json!({"id": graph.ana_link, "checked": false}));
+    let (text, is_error) = update(
+        &graph,
+        json!({"id": graph.ana_link, "checked": false, "if_rev": ana_rev}),
+    );
     assert!(!is_error, "{text}");
     let (page, _) = call_at(
         &graph,
@@ -954,7 +980,11 @@ fn mc_8_update_block_changes_the_kind_and_ticks_a_to_do() {
     );
 
     // A heading, in the outline format's own spelling.
-    let (text, is_error) = update(&graph, json!({"id": graph.root, "kind": "h2"}));
+    let root_rev = utopia_api::block_rev("Plan the launch");
+    let (text, is_error) = update(
+        &graph,
+        json!({"id": graph.root, "kind": "h2", "if_rev": root_rev}),
+    );
     assert!(!is_error, "{text}");
     let (page, _) = call_at(
         &graph,
@@ -977,7 +1007,8 @@ fn mc_2_update_block_is_refused_at_read() {
         &graph,
         Level::Read,
         "update_block",
-        json!({"id": graph.root, "text": "zebra"}),
+        json!({"id": graph.root, "text": "zebra",
+               "if_rev": utopia_api::block_rev("Plan the launch")}),
     );
     assert!(is_error, "{text}");
     assert!(text.contains("read access only"), "{text}");
@@ -996,18 +1027,23 @@ fn mc_2_update_block_is_refused_at_read() {
 #[test]
 fn mc_8_update_block_refuses_a_call_it_cannot_write() {
     let graph = Graph::new();
+    let root_rev = utopia_api::block_rev("Plan the launch");
     for (args, want) in [
         (
-            json!({"id": graph.root}),
+            json!({"id": graph.root, "if_rev": root_rev}),
             "nothing for update_block to change",
         ),
         (
-            json!({"id": graph.root, "kind": "toodo"}),
+            json!({"id": graph.root, "kind": "toodo", "if_rev": root_rev}),
             "unknown block kind",
         ),
-        (json!({"id": graph.root, "checked": true}), "todo"),
         (
-            json!({"id": "01J8Z3K9V2AAAAAAAAAAAAAAAA", "text": "nowhere"}),
+            json!({"id": graph.root, "checked": true, "if_rev": root_rev}),
+            "todo",
+        ),
+        (
+            json!({"id": "01J8Z3K9V2AAAAAAAAAAAAAAAA", "text": "nowhere",
+                   "if_rev": root_rev}),
             "no block",
         ),
     ] {
@@ -1047,6 +1083,11 @@ fn mc_11_update_block_is_described_without_page_text() {
     let description = tool["description"].as_str().expect("a description");
     assert!(description.contains("if_rev"), "{description}");
     assert!(description.contains("undo"), "{description}");
+    let required = tool["inputSchema"]["required"]
+        .as_array()
+        .expect("required");
+    assert!(required.contains(&json!("id")), "{required:?}");
+    assert!(required.contains(&json!("if_rev")), "{required:?}");
     let kinds = tool["inputSchema"]["properties"]["kind"]["enum"]
         .as_array()
         .expect("the kinds")
@@ -1084,7 +1125,11 @@ fn mc_8_update_block_takes_the_id_marker_off_the_text_it_is_sent() {
     // One word changed and the line sent back exactly as `read_block` showed it: the `- `,
     // the marker and the newline are the outline's, not the block's.
     let sent = format!("{}\n", line.replace("Plan the launch", "Plan the shipment"));
-    let (answer, is_error) = update(&graph, json!({"id": graph.root, "text": sent}));
+    let rev = rev_of(&read);
+    let (answer, is_error) = update(
+        &graph,
+        json!({"id": graph.root, "text": sent, "if_rev": rev}),
+    );
     assert!(!is_error, "{answer}");
 
     // What is stored is the text, not the outline's or the copy's extras.
