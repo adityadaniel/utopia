@@ -2,6 +2,7 @@ use gpui::{anchored, deferred, div, prelude::*, px, AnyElement, Context};
 
 use super::{tip, Workspace};
 use crate::icons::Icon;
+use crate::pane_stack::ViewMode;
 use crate::theme::{
     chrome_icon, menu_divider, page_menu_surface, quiet_control, quiet_danger, theme, MENU_OFFSET,
 };
@@ -89,7 +90,17 @@ impl Workspace {
                     .update(cx, |m, cx| m.page_action("delete", cx));
                 cx.notify();
             }));
+        let close = (self.mode == ViewMode::Panes).then(|| {
+            quiet_control("page-menu-close", "Close pane", &th)
+                .debug_selector(|| "page-menu-close".into())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.page_menu = false;
+                    this.close_pane(this.focused, window, cx);
+                    cx.notify();
+                }))
+        });
         page_menu_surface("page-menu-popup", &th)
+            .children(close.map(|c| c.w_full().justify_start()))
             .child(graph.w_full().justify_start())
             .child(export.w_full().justify_start())
             .child(import.w_full().justify_start())

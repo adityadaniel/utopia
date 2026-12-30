@@ -1796,7 +1796,7 @@ impl SettingsView {
             ));
         }
 
-        list = list.child(self.page_cards_rows(cx));
+        list = list.child(self.frame_cards(cx));
 
         let smooth_caret = appearance::smooth_caret(cx);
         list = list.child(card_top(&th, "Editor").mt_4());

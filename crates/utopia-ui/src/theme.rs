@@ -392,7 +392,10 @@ pub const EMPTY_DAY_GAP: f32 = 4.;
 pub const ROW_HOVER_BLEED: f32 = 8.;
 
 mod frame;
-pub use frame::{card, chrome_icon, float_shadow, Float, Frame, CARD_GAP, RADIUS_CARD};
+pub use frame::{
+    card, chrome_icon, float_shadow, Float, Frame, CARD_GAP, CARD_SHADE, CARD_STEP, CARD_STEP_MAX,
+    RADIUS_CARD,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {

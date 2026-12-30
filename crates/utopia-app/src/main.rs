@@ -234,7 +234,7 @@ struct Root {
     config: PathBuf,
     /// Decided once, before the window opens (see [`RunMode`]).
     mode: RunMode,
-    _appearance: Subscription,
+    _appearance: [Subscription; 2],
 }
 
 impl Root {
@@ -249,6 +249,10 @@ impl Root {
             utopia_ui::backdrop::follow_appearance(window, cx);
             cx.notify();
         });
+        let material =
+            cx.observe_global_in::<utopia_ui::appearance::Appearance>(window, |_, window, cx| {
+                utopia_ui::backdrop::follow_material(window, cx);
+            });
         // The first state is decided before the root exists, so the placeholder
         // `Failed("")` that could never be shown is gone (issue 4).
         let state = match graph {
@@ -264,7 +268,7 @@ impl Root {
             state,
             config,
             mode,
-            _appearance: appearance,
+            _appearance: [appearance, material],
         };
         root.start_script(window, cx);
         root

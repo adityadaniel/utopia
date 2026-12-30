@@ -1,13 +1,12 @@
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, MouseDownEvent, Window};
 
-use super::{tip, Tip, Workspace, SCROLL_ANIM};
+use super::{Tip, Workspace, SCROLL_ANIM};
 use crate::appearance::{page_cards, PageCards};
-use crate::icons::Icon;
 use crate::motion::ease_out_cubic;
 use crate::pane_stack::Geometry;
 use crate::theme::{
-    card, float_shadow, ghost_icon, theme, Float, Theme, CARD_GAP, PANE_HEADER_HEIGHT, PANE_SPINE,
-    RADIUS_CARD, SPACING, SPINE_TITLE_TOP, TOP_BAR_MIN_HEIGHT,
+    card, float_shadow, theme, Float, Theme, CARD_GAP, CARD_SHADE, CARD_STEP, CARD_STEP_MAX,
+    PANE_HEADER_HEIGHT, PANE_SPINE, RADIUS_CARD, SPINE_TITLE_TOP, TOP_BAR_MIN_HEIGHT,
 };
 use crate::turned::turned;
 
@@ -67,6 +66,13 @@ impl Workspace {
                     .w(px(g.viewport)),
             );
         }
+        let back = |i: usize| {
+            if separate {
+                (g.depth(i, s) * CARD_STEP).min(CARD_STEP_MAX)
+            } else {
+                0.
+            }
+        };
         for i in 0..self.stack.len() {
             let view = self.stack[i].clone();
             let hosts_edit =
@@ -109,7 +115,7 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .when(!spine, |d| d.opacity(clear))
-                        .child(self.pane_header(i, &th, cx))
+                        .child(div().h(px(PANE_HEADER_HEIGHT)).flex_none())
                         .child(div().flex_1().min_h_0().child(view)),
                 );
             }
@@ -125,10 +131,12 @@ impl Workspace {
                 );
             }
             if separate {
+                let shade = gpui::black().opacity(g.hidden(i, s) * CARD_SHADE);
                 face = face.child(
                     div()
                         .absolute()
                         .inset_0()
+                        .bg(shade)
                         .rounded_l(px(RADIUS_CARD))
                         .when(ends, |d| d.rounded_r(px(RADIUS_CARD)))
                         .border_1()
@@ -153,8 +161,8 @@ impl Workspace {
                 div()
                     .debug_selector(move || format!("stack-pane-{i}"))
                     .absolute()
-                    .top_0()
-                    .bottom_0()
+                    .top(px(back(i)))
+                    .bottom(px(back(i)))
                     .left(px(left))
                     .w(px(g.pane))
                     .occlude()
@@ -171,6 +179,7 @@ impl Workspace {
                         let before = i.checked_sub(1);
                         let float = Float {
                             below: before.map(|b| left - g.left(b, s)),
+                            lower: before.map_or(0., |b| back(b) - back(i)),
                             over: before.map_or(0., |b| g.pane - g.visible(b, s)),
                             hidden: 1. - shown / g.pane,
                             ends,
@@ -189,27 +198,6 @@ impl Workspace {
             );
         }
         row.into_any_element()
-    }
-
-    fn pane_header(&self, i: usize, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .h(px(PANE_HEADER_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_end()
-            .px(px(SPACING[1]))
-            .when(i > 0, |d| {
-                d.child(
-                    ghost_icon(("stack-close", i), Icon::Close, th)
-                        .debug_selector(move || format!("stack-close-{i}"))
-                        .tooltip(tip("Close pane"))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.close_pane(i, window, cx)),
-                        ),
-                )
-            })
-            .into_any_element()
     }
 
     fn spine_title(&self, i: usize, th: &Theme, window: &Window, cx: &Context<Self>) -> Div {

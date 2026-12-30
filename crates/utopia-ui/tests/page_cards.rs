@@ -2,13 +2,13 @@ use gpui::{px, size, AppContext as _, Modifiers, TestAppContext, VisualTestConte
 use utopia_store::Store;
 use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
-use utopia_ui::appearance::{self, PageCards, ViewMode};
+use utopia_ui::appearance::{self, PageCards, SidebarIcons, ViewMode, WindowMaterial};
 use utopia_ui::settings::{SettingsView, Tab};
 use utopia_ui::theme::{Theme, CARD_GAP, RADIUS_CARD};
 use utopia_ui::workspace::Workspace;
 
 #[gpui::test]
-fn settings_switches_open_pages_between_separate_cards_and_one(cx: &mut TestAppContext) {
+fn settings_switches_the_cards_the_icons_and_the_material(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
     cx.update(|cx| {
@@ -52,6 +52,26 @@ fn settings_switches_open_pages_between_separate_cards_and_one(cx: &mut TestAppC
     assert_eq!(s.update(|_, cx| appearance::page_cards(cx)), PageCards::One);
     let saved = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
     assert!(saved.contains(r#""page_cards": "one""#), "{saved}");
+
+    let color = s.debug_bounds("settings-sidebar-icons-color").unwrap();
+    s.simulate_click(color.center(), Modifiers::default());
+    s.run_until_parked();
+    assert_eq!(
+        s.update(|_, cx| appearance::sidebar_icons(cx)),
+        SidebarIcons::Color
+    );
+    let material = s.debug_bounds("settings-window-material-sidebar");
+    assert_eq!(material.is_some(), cfg!(target_os = "macos"));
+    if let Some(material) = material {
+        s.simulate_click(material.center(), Modifiers::default());
+        s.run_until_parked();
+        assert_eq!(
+            s.update(|_, cx| appearance::window_material(cx)),
+            WindowMaterial::Sidebar
+        );
+    }
+    let glass = s.debug_bounds("settings-window-material-liquid-glass");
+    assert_eq!(glass.is_some(), utopia_ui::backdrop::has_glass());
 
     w.run_until_parked();
     let first = w.debug_bounds("stack-card-0").unwrap();

@@ -1573,7 +1573,7 @@ impl Workspace {
         }
     }
 
-    /// The × on pane `i`, or ⌘W on the focused one (SP-4).
+    /// "Close pane" in the page menu, or ⌘W on the focused one (SP-4).
     pub fn close_pane(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let plan = pane_stack::close(self.stack.len(), self.mode, i);
         self.apply_plan(plan, window, cx);
@@ -3236,12 +3236,17 @@ impl Workspace {
                 cx.listener(|this, _, window, cx| this.start_jump(JumpMode::Open, window, cx)),
             );
 
+        let icons = crate::appearance::sidebar_icons(cx);
+        let tint = |color| match icons {
+            crate::appearance::SidebarIcons::Gray => th.ink_3,
+            crate::appearance::SidebarIcons::Color => color,
+        };
         // 3. Nav. "All pages" has no view in this app, so it is not offered rather than
         // invented (the report says so).
         let nav = nav_row(
             "daily-notes",
             "Daily Notes",
-            (Icon::Calendar, th.frame.daily_icon),
+            (Icon::Calendar, tint(th.frame.daily_icon)),
             journal,
             &th,
         )
@@ -3253,7 +3258,7 @@ impl Workspace {
         let tasks_row = nav_row(
             "tasks",
             "Tasks",
-            (Icon::SquareCheck, th.frame.tasks_icon),
+            (Icon::SquareCheck, tint(th.frame.tasks_icon)),
             tasks_on,
             &th,
         )

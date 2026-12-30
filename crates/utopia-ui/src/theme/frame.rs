@@ -8,6 +8,9 @@ use crate::icons::{icon, Icon, ICON_SIZE};
 
 pub const RADIUS_CARD: f32 = 12.;
 pub const CARD_GAP: f32 = 8.;
+pub const CARD_STEP: f32 = 4.;
+pub const CARD_STEP_MAX: f32 = 48.;
+pub const CARD_SHADE: f32 = 0.04;
 const VEIL: f32 = 0.45;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +83,7 @@ fn shades(layers: [(f32, f32, f32, f32); 2], strength: f32) -> Vec<BoxShadow> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Float {
     pub below: Option<f32>,
+    pub lower: f32,
     pub over: f32,
     pub hidden: f32,
     pub ends: bool,
@@ -104,6 +108,8 @@ pub fn float_shadow(float: Float, th: &Theme) -> impl IntoElement {
                 let mut page = bounds;
                 page.origin.x -= px(below);
                 page.size.width = px(below) + round;
+                page.origin.y += px(float.lower);
+                page.size.height -= px(2. * float.lower);
                 window.with_content_mask(Some(ContentMask { bounds: page }), |window| {
                     window.paint_shadows(bounds, corners, &shades(CAST, lift));
                 });

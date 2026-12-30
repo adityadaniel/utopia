@@ -13,7 +13,7 @@ use utopia_ui::actions::install_keymap;
 use utopia_ui::app_state::AppState;
 use utopia_ui::pane_stack::{Entry, ViewMode};
 use utopia_ui::rich::LinkTarget;
-use utopia_ui::theme::{Theme, CARD_GAP, PANE_SPINE, PANE_WIDTH, SIDEBAR_WIDTH};
+use utopia_ui::theme::{Theme, CARD_GAP, CARD_STEP, PANE_SPINE, PANE_WIDTH, SIDEBAR_WIDTH};
 use utopia_ui::workspace::Workspace;
 
 fn today() -> NaiveDate {
@@ -179,19 +179,22 @@ fn sp_3_cmd_click_replaces_the_pane_in_place(cx: &mut TestAppContext) {
     assert_eq!(entries[0], Entry::Daily, "the feed stays first");
 }
 
-/// SP-4: the × closes only its pane; ⌘W closes the focused one; Daily Notes has no ×.
+/// SP-4: "Close pane" in the page menu and ⌘W close the focused pane; Daily Notes stays.
 #[gpui::test]
-fn sp_4_close_button_and_cmd_w(cx: &mut TestAppContext) {
+fn sp_4_page_menu_and_cmd_w(cx: &mut TestAppContext) {
     let (_app, ws, cx, c) = setup(cx, ViewMode::Panes);
     for p in &c.pages[..3] {
         open(&ws, p, cx);
     }
     assert_eq!(tail(&ws, &c, cx), vec![0, 1, 2]);
-    let close = cx
-        .debug_bounds("stack-close-2")
-        .expect("pane 2 has a close button");
-    cx.simulate_click(close.center(), Modifiers::default());
+    assert!(cx.debug_bounds("stack-close-2").is_none());
+    ws.update_in(cx, |w, window, cx| w.focus_pane(2, window, cx));
     cx.run_until_parked();
+    for selector in ["page-menu", "page-menu-close"] {
+        let button = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(button.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
     assert_eq!(
         tail(&ws, &c, cx),
         vec![0, 2],
@@ -697,7 +700,7 @@ fn moving_pane_focus_ends_the_edit_it_leaves(cx: &mut TestAppContext) {
 }
 
 /// §4.3: with both sidebars open in a small window the scroller is narrower than a pane;
-/// the pane shrinks to it, so its right side and close button stay in reach.
+/// the pane shrinks to it, so its right side stays in reach.
 #[gpui::test]
 fn panes_fit_a_scroller_narrower_than_a_pane(cx: &mut TestAppContext) {
     let (_app, ws, cx, c) = setup(cx, ViewMode::Panes);
@@ -718,11 +721,14 @@ fn panes_fit_a_scroller_narrower_than_a_pane(cx: &mut TestAppContext) {
     cx.debug_bounds("stack-spine-2")
         .expect("the previous pane shows as a spine beside it");
     assert!(last.right() <= scroller.right() + px(0.5), "{last:?}");
-    let close = cx.debug_bounds("stack-close-3").unwrap();
-    assert!(close.right() <= scroller.right() + px(0.5), "{close:?}");
-    cx.simulate_click(close.center(), Modifiers::default());
-    cx.run_until_parked();
-    assert_eq!(tail(&ws, &c, cx), vec![0, 1], "the close button works");
+    let under = cx.debug_bounds("stack-card-2").unwrap();
+    let over = cx.debug_bounds("stack-card-3").unwrap();
+    assert_eq!(
+        under.top() - over.top(),
+        px(CARD_STEP),
+        "a covered page steps back"
+    );
+    assert_eq!(over.bottom() - under.bottom(), px(CARD_STEP));
 }
 
 /// §4.4, SP-7: a ⌘-click on a page in the left sidebar follows the link rule: in Single

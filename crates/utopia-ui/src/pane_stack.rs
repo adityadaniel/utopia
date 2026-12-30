@@ -189,7 +189,7 @@ pub fn open(stack: &[Entry], mode: ViewMode, origin: Origin, click: Click, targe
     }
 }
 
-/// Close the entry at `i` (the × or ⌘W, SP-4). Daily Notes (entry 0) never closes.
+/// Close the entry at `i` (the page menu or ⌘W, SP-4). Daily Notes (entry 0) never closes.
 pub fn close(len: usize, mode: ViewMode, i: usize) -> Plan {
     if i == 0 || i >= len {
         return Plan::stay(len, mode, i.min(len.saturating_sub(1)));
@@ -369,6 +369,15 @@ impl Geometry {
         self.visible(i, scroll) < self.threshold
     }
 
+    pub fn hidden(&self, i: usize, scroll: f32) -> f32 {
+        let whole = (self.pane - self.spine).max(1.);
+        ((self.pane - self.visible(i, scroll)) / whole).clamp(0., 1.)
+    }
+
+    pub fn depth(&self, i: usize, scroll: f32) -> f32 {
+        (i..self.count).map(|k| self.hidden(k, scroll)).sum()
+    }
+
     /// The nearest scroll to `scroll` at which pane `i` shows whole: not covered by the
     /// next pane or by a waiting one, and not past the right edge (SP-9: a click on a
     /// spine, focus moves and opens).
@@ -399,6 +408,17 @@ mod tests {
 
     fn after(stack: &[Entry], plan: &Plan) -> Vec<Entry> {
         plan.apply(stack, Entry::clone)
+    }
+
+    #[test]
+    fn a_covered_pane_lies_deeper_than_the_panes_above_it() {
+        let whole = Geometry::fit(560., 40., 80., 2000., 3);
+        assert!((0..3).all(|i| whole.hidden(i, 0.) == 0. && whole.depth(i, 0.) == 0.));
+        let tight = Geometry::fit(560., 40., 80., 700., 4);
+        let end = tight.max_scroll();
+        let depth: Vec<f32> = (0..4).map(|i| tight.depth(i, end)).collect();
+        assert_eq!((tight.hidden(0, end), depth[3]), (1., 0.));
+        assert!(depth.windows(2).all(|d| d[0] > d[1]), "{depth:?}");
     }
 
     // ---- Panes mode (SP-2, SP-3) ----
