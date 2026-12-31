@@ -64,12 +64,14 @@ opt-level = 1
 # plus one commit) measures at the drawn size. CI fails if this patch stops applying, so a
 # GPUI upgrade that moves off 0.14.1-zed is noticed: then drop it, or re-apply it to the new
 # version if the bug is still there. Upstream: zed-industries/zed#45957, #63469.
-# gpui 0.2.2 renders shadows into an 8-bit BGRA target with no dithering; on dark paper a
-# wide soft shadow quantizes into visible bands (DESIGN.md §4.3). The fork (branch
-# utopia/shadow-dither: gpui 0.2.2 plus one commit) dithers the shadow fragment's output
-# by one 8-bit step (interleaved gradient noise). It compiles the shader at run time
-# (runtime_shaders), so a GPUI upgrade that changes the shader notices the patch: then
-# drop it, or re-apply it.
+# gpui 0.2.2 renders shadows into an 8-bit BGRA target with no dithering, so on dark paper a
+# wide soft shadow quantizes into visible bands (DESIGN.md §4.3); it also draws rounded
+# quads and shadows with circular corners, which do not match macOS continuous (G2 squircle)
+# corners. The fork (branch utopia/g2-squircle: utopia/shadow-dither plus one commit) dithers
+# the shadow fragment's output by one 8-bit step (interleaved gradient noise) and uses
+# ZeroKit's continuous corner SDF for quads and shadows. It compiles the shader at run time
+# (runtime_shaders), so a GPUI upgrade that changes the shader notices the patch: then drop
+# it, or re-apply it to the new version if the bug is still there.
 [patch.crates-io]
-gpui = { git = "https://github.com/adityadaniel/gpui", rev = "59a1b0851ee5c2974a29b1ff419332ced58d60bb" }
+gpui = { git = "https://github.com/adityadaniel/gpui", rev = "0299fed16eb83686367d2719eb31ed270ef1ad6e" }
 zed-font-kit = { git = "https://github.com/adityadaniel/font-kit", rev = "753458b2a14f2b72d0f740a1c70681d5e9529f0c" }

@@ -694,7 +694,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cexpr",
  "clang-sys",
- "itertools 0.12.1",
+ "itertools 0.11.0",
  "log",
  "prettyplease",
  "proc-macro2",
@@ -2650,7 +2650,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/adityadaniel/gpui?rev=59a1b0851ee5c2974a29b1ff419332ced58d60bb#59a1b0851ee5c2974a29b1ff419332ced58d60bb"
+source = "git+https://github.com/adityadaniel/gpui?rev=0299fed16eb83686367d2719eb31ed270ef1ad6e#0299fed16eb83686367d2719eb31ed270ef1ad6e"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",
