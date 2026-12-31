@@ -7671,6 +7671,7 @@ dependencies = [
  "syntect",
  "tempfile",
  "two-face",
+ "unicode-normalization",
  "unicode-segmentation",
  "utopia-api",
  "utopia-core",

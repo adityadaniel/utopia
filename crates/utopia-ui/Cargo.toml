@@ -15,6 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 syntect.workspace = true
 two-face.workspace = true
+unicode-normalization.workspace = true
 utopia-api.workspace = true
 utopia-core.workspace = true
 # The setup entry for each AI client, so Settings and `utopia mcp config` show one text.

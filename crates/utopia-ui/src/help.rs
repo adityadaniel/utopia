@@ -199,6 +199,8 @@ pub const TOPICS: &[HelpTopic] = &[
             "Drag a file onto a block, or use the slash menu, and it is stored by the hash of \
              its contents, so the same file twice costs one copy. Images preview in place and \
              other files appear as chips.",
+            "Paste a screenshot or a copied image with Cmd+V and it attaches at the caret, \
+             replacing any selection. It is named for the day and time it was pasted.",
             "Open an attached PDF in the viewer and select text to keep it: the highlight is \
              saved as a quote block under the block you opened the PDF from, with a link back \
              to the page and position. Option-drag highlights an area instead of text.",
