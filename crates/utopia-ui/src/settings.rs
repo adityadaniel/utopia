@@ -1,4 +1,4 @@
-//! The Settings window (§9.1, `OpenSettings` / Cmd+,). Six tabs, in a list down the left
+//! The Settings window (§9.1, `OpenSettings` / Cmd+,). Seven tabs, in a list down the left
 //! side as System Settings has it (ST-5):
 //!
 //! - **Appearance** — the font notes and the interface are set in (System or the bundled
@@ -50,6 +50,7 @@ use crate::line_input::{LineInput, LineInputEvent};
 use crate::sync_runner;
 use crate::theme::{quiet_control, settings_switch, theme, Theme};
 
+mod about;
 mod cards;
 
 /// Every pane is set in one readable column (ST-1), like the page column does.
@@ -77,6 +78,7 @@ pub enum Tab {
     Sync,
     Assistants,
     Help,
+    About,
 }
 
 impl Tab {
@@ -88,6 +90,7 @@ impl Tab {
             Tab::Sync => "Sync",
             Tab::Assistants => "Assistants",
             Tab::Help => "Help",
+            Tab::About => "About",
         }
     }
 
@@ -103,6 +106,7 @@ impl Tab {
             // In IBM Plex Sans, unlike ⌘ or ☰: the tab list does not fall back for it.
             Tab::Assistants => "⇄",
             Tab::Help => "?",
+            Tab::About => "i",
         }
     }
 
@@ -115,6 +119,7 @@ impl Tab {
             Tab::Sync => "sync",
             Tab::Assistants => "assistants",
             Tab::Help => "help",
+            Tab::About => "about",
         }
     }
 
@@ -126,6 +131,7 @@ impl Tab {
             Tab::Sync,
             Tab::Assistants,
             Tab::Help,
+            Tab::About,
         ]
     }
 }
@@ -945,6 +951,7 @@ impl Render for SettingsView {
             Tab::Sync => self.render_sync(cx).into_any_element(),
             Tab::Assistants => self.render_assistants(cx).into_any_element(),
             Tab::Help => self.render_help(cx).into_any_element(),
+            Tab::About => self.render_about(cx).into_any_element(),
         };
         // One debug selector per element: the body names the font, the rail the density.
         let body = div()
