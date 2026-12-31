@@ -14,6 +14,7 @@ ARCH := $(shell uname -m)
 APP := target/Utopia.app
 ZIP := target/Utopia-$(VERSION)-$(ARCH).zip
 NOTARY_ZIP := target/Utopia-notarize.zip
+NOTARY_LOG := target/notarize.log
 INSTALL_DIR ?= /Applications
 PREFIX ?= $(HOME)/.local
 SCRATCH ?= $(CURDIR)/target/scratch
@@ -23,7 +24,7 @@ DEMO ?= $(CURDIR)/target/demo
 # asks for the login password again. A certificate keeps the requirement the same across
 # rebuilds. The default is the first Apple Development identity in the keychain; with none,
 # or with `SIGN_IDENTITY=-`, the bundle is signed ad hoc.
-SIGN_IDENTITY ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $$2; exit}')
+SIGN_IDENTITY ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ {print $$2; exit}' || security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $$2; exit}')
 
 .DEFAULT_GOAL := help
 .PHONY: help run dev demo check build test clippy fmt fmt-check comments bench relay-check sync-fuzz app jig notarize zip zip-only install install-ut doctor clean-debug
@@ -96,13 +97,13 @@ app: ## Release build of target/Utopia.app, signed with your Apple Development i
 	S="$(APP)/Contents/Frameworks/Sparkle.framework"; \
 	if [ -d "$$S" ]; then \
 	  V="$$S/Versions/B"; \
-	  codesign --force --options runtime --sign "$$ID" --preserve-metadata="$$META" "$$V/XPCServices/Installer.xpc"; \
-	  codesign --force --options runtime --sign "$$ID" --preserve-metadata="$$META" "$$V/XPCServices/Downloader.xpc"; \
-	  codesign --force --options runtime --sign "$$ID" --preserve-metadata="$$META" "$$V/Autoupdate"; \
-	  codesign --force --options runtime --sign "$$ID" --preserve-metadata="$$META" "$$V/Updater.app"; \
-	  codesign --force --options runtime --sign "$$ID" --preserve-metadata="$$META" "$$S"; \
+	  codesign --force --options runtime --timestamp --sign "$$ID" --preserve-metadata="$$META" "$$V/XPCServices/Installer.xpc"; \
+	  codesign --force --options runtime --timestamp --sign "$$ID" --preserve-metadata="$$META" "$$V/XPCServices/Downloader.xpc"; \
+	  codesign --force --options runtime --timestamp --sign "$$ID" --preserve-metadata="$$META" "$$V/Autoupdate"; \
+	  codesign --force --options runtime --timestamp --sign "$$ID" --preserve-metadata="$$META" "$$V/Updater.app"; \
+	  codesign --force --options runtime --timestamp --sign "$$ID" --preserve-metadata="$$META" "$$S"; \
 	fi; \
-	codesign --force --options runtime --sign "$$ID" "$(APP)"; \
+	codesign --force --options runtime --timestamp --sign "$$ID" "$(APP)"; \
 	codesign --verify --deep --strict "$(APP)"
 	@codesign -d -r- "$(APP)" 2>&1 | sed -n 's/^designated => /Signed: /p'
 
@@ -111,11 +112,18 @@ notarize: ## Notarize and staple target/Utopia.app; needs APPLE_ID, APPLE_TEAM_I
 	if [ -z "$(APPLE_ID)" ] || [ -z "$(APPLE_TEAM_ID)" ] || [ -z "$(APPLE_APP_PASSWORD)" ]; then \
 	  echo "usage: make notarize APPLE_ID=you@example.com APPLE_TEAM_ID=XXXXXXXXXX APPLE_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx"; exit 2; \
 	fi; \
-	rm -f "$(NOTARY_ZIP)"; \
+	if ! codesign -dvv "$(APP)" 2>&1 | grep -q "Authority=Developer ID Application"; then \
+	  echo "notarytool accepts only an app signed with a Developer ID Application certificate; run: SIGN_IDENTITY=\"Developer ID Application: ...\" make app"; exit 1; \
+	fi; \
+	rm -f "$(NOTARY_ZIP)" "$(NOTARY_LOG)"; \
 	ditto -c -k --keepParent "$(APP)" "$(NOTARY_ZIP)"; \
 	xcrun notarytool submit "$(NOTARY_ZIP)" --wait \
-	  --apple-id "$(APPLE_ID)" --team-id "$(APPLE_TEAM_ID)" --password "$(APPLE_APP_PASSWORD)"; \
+	  --apple-id "$(APPLE_ID)" --team-id "$(APPLE_TEAM_ID)" --password "$(APPLE_APP_PASSWORD)" \
+	  | tee "$(NOTARY_LOG)"; \
 	rm -f "$(NOTARY_ZIP)"; \
+	if ! grep -q "status: Accepted" "$(NOTARY_LOG)"; then \
+	  echo "notarization was not accepted: read the log with xcrun notarytool log <id> --apple-id ... --team-id ... --password ..."; exit 1; \
+	fi; \
 	xcrun stapler staple "$(APP)"; \
 	xcrun stapler validate "$(APP)"
 
