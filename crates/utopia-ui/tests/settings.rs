@@ -399,6 +399,7 @@ fn side_tabs_switch_panes(cx: &mut TestAppContext) {
         "sync",
         "assistants",
         "help",
+        "about",
     ] {
         assert!(
             cx.debug_bounds(match key {
@@ -407,6 +408,7 @@ fn side_tabs_switch_panes(cx: &mut TestAppContext) {
                 "shortcuts" => "settings-nav-shortcuts",
                 "sync" => "settings-nav-sync",
                 "assistants" => "settings-nav-assistants",
+                "about" => "settings-nav-about",
                 _ => "settings-nav-help",
             })
             .is_some(),
@@ -451,6 +453,13 @@ fn side_tabs_switch_panes(cx: &mut TestAppContext) {
         cx.debug_bounds("settings-assistants").is_some(),
         "the Assistants pane is drawn after the click"
     );
+
+    let about = cx.debug_bounds("settings-nav-about").unwrap();
+    cx.simulate_click(about.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.tab()), Tab::About);
+    assert!(cx.debug_bounds("settings-about-version").is_some());
+    assert!(cx.debug_bounds("settings-about-commit").is_some());
 }
 
 /// ST-5: the Sync tab reports the transport in force and never a secret. The facts are

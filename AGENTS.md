@@ -270,7 +270,10 @@ framework at run time with `NSBundle`, so `cargo build`, the tests and Linux are
 XPC services, `Autoupdate`, `Updater.app`, the framework, then the app — no `--deep`) and
 `make zip` produces `target/Utopia-<version>-<arch>.zip`. `docs/releasing.md` has the release
 steps; `.github/workflows/release.yml` refuses a tag that is not `v` plus the workspace version,
-builds `appcast.xml` with the EdDSA key and attaches it with the zip in one `gh release create`.
+signs with a Developer ID Application certificate under the hardened runtime, notarizes and
+staples the app (`make notarize`), builds `appcast.xml` with the EdDSA key and attaches it with
+the zip in one `gh release create`. A release must be notarized: Gatekeeper refuses a
+downloaded zip whose app is ad-hoc or Apple Development-signed.
 
 Plugins (P2): directories under `<config>/plugins/<name>/` with `plugin.json` + a `.wasm`/`.wat`
 module; commands appear in the slash menu. See `crates/utopia-plugin/src/lib.rs` for the ABI and
@@ -537,7 +540,7 @@ Implemented:
   diff, `utopia_core::text::carry_caret`; the editor stores no caret anchor), end-to-end
   encryption (Argon2id +
   XChaCha20-Poly1305), realtime WebSocket notices, folder transport, LAN relay with mDNS.
-- **Settings and keybindings (§9.1):** a Settings window (Cmd+,) with six tabs —
+- **Settings and keybindings (§9.1):** a Settings window (Cmd+,) with seven tabs —
   **Keybindings**, where every action can be rebound by pressing the keys and the change
   applies at once; **Shortcuts**, the cheat sheet of everything bound; **Appearance**, the font
   (System with SF Mono, or IBM Plex Sans or Geist with its mono, both bundled under the OFL in
@@ -547,7 +550,9 @@ Implemented:
   entry to copy into Claude Code, Claude Desktop or Codex, and whether the bridge runs — a
   change saves `<config>/mcp/<graph key>.json` and starts, stops or re-levels the loopback API
   with no restart (PRD §13.8 MC-12); and **Help**, a tour of
-  the features with screenshots captured from the app (`cargo run -p xtask -- help-shots`).
+  the features with screenshots captured from the app (`cargo run -p xtask -- help-shots`);
+  and **About**, the app version and the short commit hash the binary was built from
+  (`crates/utopia-ui/build.rs` runs `git rev-parse --short HEAD`).
   `utopia_ui::actions::CATALOG` is the one source of truth: default keys plus the label,
   category and help text for each action, so the editor, the cheat sheet and the installed
   bindings cannot drift apart. Only actions the user changed are written to `keymap.json`,

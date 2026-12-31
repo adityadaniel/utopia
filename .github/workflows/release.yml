@@ -58,8 +58,26 @@ jobs:
             exit 1
           fi
 
-      # Optional: with MACOS_CERT_P12_BASE64 and MACOS_CERT_PASSWORD the bundle is signed
-      # with a real identity. Without them `make app` falls back to ad hoc.
+      - name: The notarization credentials are present
+        if: env.RELEASE == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -eu
+          missing=""
+          [ -n "$APPLE_ID" ] || missing="$missing APPLE_ID"
+          [ -n "$APPLE_TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
+          [ -n "$APPLE_APP_PASSWORD" ] || missing="$missing APPLE_APP_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::notarization secrets missing:$missing. Gatekeeper refuses a release that is not notarized."
+            exit 1
+          fi
+
+      # The bundle must be signed with a Developer ID Application certificate and then
+      # notarized: an ad-hoc or Apple Development signature is refused by Gatekeeper on
+      # every Mac that downloads the zip, even the owner's.
       - name: Import the signing certificate
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -67,8 +85,8 @@ jobs:
         run: |
           set -eu
           if [ -z "$MACOS_CERT_P12_BASE64" ]; then
-            echo "no MACOS_CERT_P12_BASE64: the bundle is signed ad hoc"
-            exit 0
+            echo "::error::MACOS_CERT_P12_BASE64 is not set: a Developer ID Application certificate is needed to sign a release"
+            exit 1
           fi
           keychain="$RUNNER_TEMP/utopia-signing.keychain-db"
           password=$(openssl rand -hex 24)
@@ -84,19 +102,32 @@ jobs:
             -s -k "$password" "$keychain"
           rm -f "$RUNNER_TEMP/cert.p12"
           identity=$(security find-identity -v -p codesigning "$keychain" \
-            | awk '/Developer ID Application|Apple Development/ {print $2; exit}')
+            | awk '/Developer ID Application/ {print $2; exit}')
           if [ -z "$identity" ]; then
-            echo "::error::the imported certificate has no codesigning identity"
+            echo "::error::the imported certificate is not a Developer ID Application identity: Gatekeeper would refuse the app"
             exit 1
           fi
           echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
-      # `make zip` runs `make app`: `xtask bundle` embeds Sparkle.framework, the nested
-      # helpers are signed from the inside out, then the app, and dittos it up.
+      # `make app` runs `xtask bundle` (Sparkle embedded), signs inside out with the hardened
+      # runtime; `make notarize` submits the app to Apple's notary and staples the ticket;
+      # `make zip-only` packs the stapled app without rebuilding it.
       - name: Build the bundle
-        run: make zip
+        run: make app
         env:
           CARGO_INCREMENTAL: 0
+
+      - name: Notarize and staple the app
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          make notarize APPLE_ID="$APPLE_ID" APPLE_TEAM_ID="$APPLE_TEAM_ID" APPLE_APP_PASSWORD="$APPLE_APP_PASSWORD"
+          spctl --assess --type execute -vv target/Utopia.app
+
+      - name: Zip the app
+        run: make zip-only
 
       - name: Find the zip
         id: zip
@@ -143,7 +174,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          notes="Signed with the release certificate when one is configured, otherwise ad-hoc: macOS will refuse it on another machine until it is signed with a Developer ID. The app checks for updates through appcast.xml below."
+          notes="Signed with a Developer ID Application certificate and notarized by Apple. The app checks for updates through appcast.xml below."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               target/appcast/Utopia-*.zip target/appcast/appcast.xml --clobber
