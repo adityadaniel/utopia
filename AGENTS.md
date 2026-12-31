@@ -475,6 +475,13 @@ down instead.
   stops applying (a GPUI upgrade moved off 0.14.1-zed): then drop it, or rebase the fork's
   commit onto the new version if the bug is still there. Upstream: zed-industries/zed#45957
   and #63469.
+- `gpui` is patched (`[patch.crates-io]`) to the fork github.com/adityadaniel/gpui, branch
+  `utopia/shadow-dither`, pinned by `rev`: crates.io `gpui 0.2.2` plus one commit that dithers
+  the shadow fragment's output by one 8-bit step (`shaders.metal`). The Metal target is
+  `BGRA8Unorm` with no dithering, so a wide soft shadow on dark paper (DESIGN.md §4.3)
+  quantized into visible bands. The shader is compiled at run time (`runtime_shaders`), so a
+  GPUI upgrade that changes `shadow_fragment` fails at launch: then drop the patch, or
+  re-apply the commit. `docs/verification/fix-shadow-dither/` holds the before/after shots.
 - Errors: `thiserror` enums in library crates (`DomainError`, `StoreError`), `anyhow` only in
   `utopia-app`.
 - Timestamps: Unix ms UTC (`i64`). Ordering uses fractional positions, never timestamps (§10.7).
