@@ -692,7 +692,16 @@ impl BlockEditor {
             return;
         }
         let count = count.max(1);
-        let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
+        let item = cx.read_from_clipboard();
+        let clipboard = item.as_ref().and_then(|c| c.text());
+        if clipboard.is_none() && matches!(register_char, None | Some('+')) {
+            if let Some(item) = item
+                .as_ref()
+                .filter(|i| crate::paste::image_from_clipboard(i).is_some())
+            {
+                return self.vim_paste_image(item, before, window, cx);
+            }
+        }
         let register = last();
         let pasted = match clipboard {
             Some(text) if register_char == Some('+') => Register::Chars(text),
@@ -708,6 +717,33 @@ impl BlockEditor {
             }
             Register::Chars(text) => self.vim_paste_text(&text, before, count, window, cx),
         }
+    }
+
+    fn vim_paste_image(
+        &mut self,
+        item: &gpui::ClipboardItem,
+        before: bool,
+        window: &mut Window,
+        cx: &mut Context<BlockEditor>,
+    ) {
+        let Some(image) = crate::paste::image_from_clipboard(item) else {
+            return;
+        };
+        let (name, bytes) = match crate::paste::prepare(image, chrono::Local::now()) {
+            Ok(prepared) => prepared,
+            Err(message) => {
+                self.report_error(message, cx);
+                return;
+            }
+        };
+        let field = self.field();
+        let start = if before {
+            field.cursor()
+        } else {
+            next_grapheme(&field.text, field.cursor())
+        };
+        self.attach_image_at(&name, &bytes, start..start, window, cx);
+        self.clamp_normal_cursor(cx);
     }
 
     fn vim_paste_text(

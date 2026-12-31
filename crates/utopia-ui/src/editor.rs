@@ -861,17 +861,79 @@ impl BlockEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let markup: Vec<String> = self.app.update(cx, |app, _| {
+        let attached: Vec<utopia_store::Attachment> = self.app.update(cx, |app, _| {
             paths
                 .iter()
                 .filter_map(|p| {
                     let r = app.store.attach_file(p);
                     app.report(r)
                 })
-                .map(|a| utopia_core::attach::markup(&a.name, &a.hash, &a.mime))
                 .collect()
         });
+        self.insert_attachments(&attached, window, cx)
+    }
+
+    fn insert_attachments(
+        &mut self,
+        attached: &[utopia_store::Attachment],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let markup: Vec<String> = attached
+            .iter()
+            .map(|a| utopia_core::attach::markup(&a.name, &a.hash, &a.mime))
+            .collect();
         !markup.is_empty() && self.insert_text(&markup.join(" "), window, cx)
+    }
+
+    pub(crate) fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.app.update(cx, |app, _| app.last_error = Some(message));
+        cx.notify();
+    }
+
+    fn store_blob(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        cx: &mut Context<Self>,
+    ) -> Option<utopia_store::Attachment> {
+        self.app.update(cx, |app, _| {
+            let r = app.store.add_blob(name, bytes);
+            app.report(r)
+        })
+    }
+
+    pub fn attach_image(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(attachment) = self.store_blob(name, bytes, cx) else {
+            return false;
+        };
+        self.app.update(cx, |app, _| app.store.seal_undo());
+        let inserted = self.insert_attachments(&[attachment], window, cx);
+        self.app.update(cx, |app, _| app.store.seal_undo());
+        inserted
+    }
+
+    pub(crate) fn attach_image_at(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        range: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(a) = self.store_blob(name, bytes, cx) else {
+            return false;
+        };
+        let markup = utopia_core::attach::markup(&a.name, &a.hash, &a.mime);
+        let caret = range.start + markup.len();
+        self.discrete_edit(range, &markup, Some(caret), window, cx);
+        true
     }
 
     /// Brackets typed at the caret (§13.5). Over a selection, `(`, `[` or `{` surrounds it
@@ -2254,9 +2316,35 @@ impl BlockEditor {
         if self.field.composing() {
             return;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+        let Some(item) = cx.read_from_clipboard() else {
+            let files = crate::paste::clipboard_file_urls();
+            if !files.is_empty() {
+                self.attach_paths(&files, window, cx);
+            }
             return;
         };
+        let Some(text) = item.text() else {
+            if crate::paste::image_from_clipboard(&item).is_none() {
+                let files = crate::paste::clipboard_file_urls();
+                if !files.is_empty() {
+                    self.attach_paths(&files, window, cx);
+                    return;
+                }
+            }
+            self.paste_image(&item, window, cx);
+            return;
+        };
+        if crate::paste::looks_like_image_file_name(&text) {
+            let files = crate::paste::clipboard_file_urls();
+            if !files.is_empty()
+                && files
+                    .iter()
+                    .any(|p| p.file_name().is_some_and(|n| n == text.trim()))
+            {
+                self.attach_paths(&files, window, cx);
+                return;
+            }
+        }
         let text = text.replace("\r\n", "\n");
         let line = text.trim_end_matches('\n');
         let marked =
@@ -2268,6 +2356,20 @@ impl BlockEditor {
         self.field.replace(sel, text.trim_end_matches('\n'));
         self.after_edit(window, cx);
         cx.notify();
+    }
+
+    fn paste_image(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(image) = crate::paste::image_from_clipboard(item) else {
+            return;
+        };
+        let (name, bytes) = match crate::paste::prepare(image, chrono::Local::now()) {
+            Ok(prepared) => prepared,
+            Err(message) => {
+                self.report_error(message, cx);
+                return;
+            }
+        };
+        self.attach_image(&name, &bytes, window, cx);
     }
 
     fn copy_block_ref(&mut self, _: &CopyBlockRef, _: &mut Window, cx: &mut Context<Self>) {
