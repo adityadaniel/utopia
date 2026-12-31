@@ -2336,12 +2336,9 @@ impl BlockEditor {
         };
         if crate::paste::looks_like_image_file_name(&text) {
             let files = crate::paste::clipboard_file_urls();
-            if !files.is_empty()
-                && files
-                    .iter()
-                    .any(|p| p.file_name().is_some_and(|n| n == text.trim()))
-            {
-                self.attach_paths(&files, window, cx);
+            let matched = crate::paste::matching_file_urls(&files, &text);
+            if !matched.is_empty() {
+                self.attach_paths(&matched, window, cx);
                 return;
             }
         }
@@ -2359,17 +2356,13 @@ impl BlockEditor {
     }
 
     fn paste_image(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(image) = crate::paste::image_from_clipboard(item) else {
-            return;
-        };
-        let (name, bytes) = match crate::paste::prepare(image, chrono::Local::now()) {
-            Ok(prepared) => prepared,
-            Err(message) => {
-                self.report_error(message, cx);
-                return;
+        match crate::paste::clipboard_image(item, chrono::Local::now()) {
+            Ok(Some((name, bytes))) => {
+                self.attach_image(&name, &bytes, window, cx);
             }
-        };
-        self.attach_image(&name, &bytes, window, cx);
+            Ok(None) => {}
+            Err(message) => self.report_error(message, cx),
+        }
     }
 
     fn copy_block_ref(&mut self, _: &CopyBlockRef, _: &mut Window, cx: &mut Context<Self>) {

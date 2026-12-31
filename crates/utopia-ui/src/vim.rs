@@ -726,11 +726,9 @@ impl BlockEditor {
         window: &mut Window,
         cx: &mut Context<BlockEditor>,
     ) {
-        let Some(image) = crate::paste::image_from_clipboard(item) else {
-            return;
-        };
-        let (name, bytes) = match crate::paste::prepare(image, chrono::Local::now()) {
-            Ok(prepared) => prepared,
+        let (name, bytes) = match crate::paste::clipboard_image(item, chrono::Local::now()) {
+            Ok(Some(prepared)) => prepared,
+            Ok(None) => return,
             Err(message) => {
                 self.report_error(message, cx);
                 return;
