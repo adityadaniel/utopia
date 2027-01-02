@@ -650,6 +650,7 @@ fn mobile(ios: bool) -> Result<()> {
         .arg(root.join("mobile/ios/UtopiaMobile/LineEdit.swift"))
         .arg(root.join("mobile/ios/UtopiaMobile/LineWork.swift"))
         .arg(root.join("mobile/ios/UtopiaMobile/Keychain.swift"))
+        .arg(root.join("mobile/ios/UtopiaMobile/Shortcuts/ShortcutHelpers.swift"))
         .arg("-o")
         .arg(&check);
     link(&mut c, &lib);
