@@ -3,11 +3,11 @@ import SwiftUI
 struct TodayView: View {
     @Environment(GraphStore.self) private var store
     @Binding var editingBlockID: UUID?
+    @Binding var path: [RedesignRoute]
     let onOpenSettings: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingTodos = false
-    @State private var path: [RedesignRoute] = []
 
     private var selectedPage: PageDocument {
         store.ensureDailyNote(for: store.selectedDay)
@@ -190,13 +190,15 @@ struct TodayView: View {
 #if DEBUG
 #Preview("Today") {
     @Previewable @State var editing: UUID?
-    TodayView(editingBlockID: $editing, onOpenSettings: {})
+    @Previewable @State var path: [RedesignRoute] = []
+    TodayView(editingBlockID: $editing, path: $path, onOpenSettings: {})
         .environment(GraphStore())
 }
 
 #Preview("Today · Dark") {
     @Previewable @State var editing: UUID?
-    TodayView(editingBlockID: $editing, onOpenSettings: {})
+    @Previewable @State var path: [RedesignRoute] = []
+    TodayView(editingBlockID: $editing, path: $path, onOpenSettings: {})
         .environment(GraphStore())
         .preferredColorScheme(.dark)
 }

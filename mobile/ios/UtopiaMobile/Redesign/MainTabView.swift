@@ -12,6 +12,7 @@ struct MainTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: UtopiaTab = .today
     @State private var editingBlockID: UUID?
+    @State private var todayPath: [RedesignRoute] = []
     @State private var braindumpOpen = false
     @State private var braindumpStartAsTodo = false
     @State private var settingsOpen = false
@@ -25,6 +26,7 @@ struct MainTabView: View {
             Tab("Today", systemImage: "calendar", value: .today) {
                 TodayView(
                     editingBlockID: $editingBlockID,
+                    path: $todayPath,
                     onOpenSettings: { settingsOpen = true }
                 )
             }
@@ -54,6 +56,10 @@ struct MainTabView: View {
         }
         .onChange(of: editingBlockID) { _, block in
             store.moveTyping(to: block)
+        }
+        .onChange(of: ShortcutRuntime.shared.pendingDestination, initial: true) { _, destination in
+            guard destination != nil else { return }
+            Task { await handlePendingShortcut() }
         }
         .alert("Changes not saved", isPresented: Binding(
             get: { store.saveError != nil },
@@ -123,6 +129,40 @@ struct MainTabView: View {
             RedesignSettingsSheet()
         }
         .tint(RedesignTheme.accent)
+    }
+
+    private func handlePendingShortcut() async {
+        guard let destination = ShortcutRuntime.shared.consumeDestination() else { return }
+        editingBlockID = nil
+        switch destination {
+        case .today:
+            selectedTab = .today
+            todayPath = []
+            store.refreshDay()
+            store.selectedDay = store.currentDay
+        case let .quickCapture(asTodo):
+            selectedTab = .today
+            todayPath = []
+            store.refreshDay()
+            store.selectedDay = store.currentDay
+            braindumpStartAsTodo = asTodo
+            braindumpOpen = true
+        case let .page(id, title, dateISO):
+            selectedTab = .today
+            if let dateISO, let day = DateHelper.date(from: dateISO) {
+                todayPath = []
+                store.selectedDay = day
+                return
+            }
+            if let existing = store.page(id: id) ?? store.findPage(named: title) {
+                todayPath = [.page(existing.id)]
+                return
+            }
+            await store.reload()
+            if let loaded = store.page(id: id) ?? store.findPage(named: title) {
+                todayPath = [.page(loaded.id)]
+            }
+        }
     }
 }
 

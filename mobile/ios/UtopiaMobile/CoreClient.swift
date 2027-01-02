@@ -96,6 +96,28 @@ struct CoreClient: Sendable {
         try await run { try graph.findPage(title: title) }
     }
 
+    func editorPages() async throws -> [EditorPage] {
+        try await run { try graph.editorPages() }
+    }
+
+    func editorApply(
+        target: EditorTarget,
+        before: [EditorLine],
+        after: [EditorLine],
+        capture: Bool,
+        typingIn: String? = nil
+    ) async throws -> String {
+        try await run {
+            try graph.editorApply(
+                target: target,
+                before: before,
+                after: after,
+                capture: capture,
+                typingIn: typingIn
+            )
+        }
+    }
+
     func sync(_ settings: SyncSettings) async throws -> SyncOutcome {
         let token = Keychain.get(Keychain.relayToken)
         let passphrase = Keychain.get(Keychain.e2ePassphrase)

@@ -438,4 +438,68 @@ check(ConnectFields(relayURL: "http://mac.local:8787", graphID: "g").needsPlaint
 check(!ConnectFields(relayURL: "https://r", graphID: "g", token: "t", passphrase: "p").needsPlaintextConfirmation, "a passphrase needs no confirmation")
 check(!ConnectFields(relayURL: " ", graphID: "g").canConnect, "a blank relay cannot connect")
 check(!ConnectFields(relayURL: "https://r", graphID: "").canConnect, "a blank graph id cannot connect")
+
+let shortcutGraph = try Graph.open(path: dir.appendingPathComponent("shortcuts.utopia").path, passphrase: nil)
+try shortcutGraph.setToday(date: "2026-11-05")
+let emptyParsed = try ShortcutFormatting.parseOutlineLines("   \n\t\n  ", asTodo: false)
+check(emptyParsed.isEmpty, "shortcut parser drops blank lines")
+let parsedOutline = try ShortcutFormatting.parseOutlineLines(
+    "Project update\n  Finished [[Relay]]\n      Deep detail\n\tSibling detail",
+    asTodo: false
+)
+check(parsedOutline.map(\.depth) == [0, 1, 2, 1], "shortcut parser normalizes indented outline depths")
+let shortcutDayID = try shortcutGraph.editorApply(
+    target: .day(date: "2026-11-05"),
+    before: [],
+    after: parsedOutline,
+    capture: true,
+    typingIn: nil
+)
+let shortcutDay = try shortcutGraph.page(pageId: shortcutDayID)
+let formattedDay = ShortcutFormatting.formatOutline(blocks: shortcutDay.blocks)
+check(
+    formattedDay == "- Project update\n  - Finished Relay\n    - Deep detail\n  - Sibling detail",
+    "shortcut outline formats blocks with indentation"
+)
+let todoLines = try ShortcutFormatting.parseOutlineLines("Ship shortcuts", asTodo: true, dueDateISO: "2026-11-10")
+check(todoLines.count == 1 && todoLines[0].kind == "todo" && todoLines[0].deadline == "2026-11-10", "shortcut todo carries kind and deadline")
+_ = try shortcutGraph.editorApply(
+    target: .day(date: "2026-11-05"),
+    before: [],
+    after: todoLines,
+    capture: true,
+    typingIn: nil
+)
+let dayWithTodo = try shortcutGraph.today()
+check(ShortcutFormatting.formatOpenTodos(from: dayWithTodo) == ["Ship shortcuts"], "shortcut reads open todos from a page")
+let allPagesTodos = ShortcutFormatting.formatOpenTodos(from: try shortcutGraph.editorPages(), includePageTitle: true)
+check(allPagesTodos.contains("Ship shortcuts (November 5th, 2026)"), "shortcut reads open todos across the graph with page title")
+if let todoBlock = dayWithTodo.blocks.first(where: { $0.kind == "todo" }) {
+    try shortcutGraph.setTodoDone(blockId: todoBlock.id, done: true)
+    let afterTick = try shortcutGraph.today()
+    check(ShortcutFormatting.formatOpenTodos(from: afterTick).isEmpty, "ticked todo leaves open todos list")
+    check(ShortcutFormatting.formatOutline(blocks: afterTick.blocks).contains("- [x] Ship shortcuts"), "ticked todo formats as done in markdown")
+} else {
+    check(false, "expected todo block in daily note")
+}
+if let relayPage = try shortcutGraph.findPage(title: "Relay") {
+    let relayLines = try ShortcutFormatting.parseOutlineLines("Captured via shortcut", asTodo: false)
+    _ = try shortcutGraph.editorApply(
+        target: .page(id: relayPage.id),
+        before: [],
+        after: relayLines,
+        capture: true,
+        typingIn: nil
+    )
+    let updatedRelay = try shortcutGraph.page(pageId: relayPage.id)
+    check(ShortcutFormatting.formatOutline(blocks: updatedRelay.blocks) == "- Captured via shortcut", "shortcut appends to a chosen page")
+} else {
+    check(false, "expected Relay page created by link")
+}
+check(
+    ShortcutFormatting.syncOutcomeDescription(.synced(summary: SyncSummary(pushed: 1, pulledPages: 0, importedPages: 0, failed: 0))) == "Synced",
+    "shortcut formats synced status"
+)
+check(ShortcutFormatting.syncOutcomeDescription(.offline(queued: 2)) == "Offline — 2 changes queued", "shortcut formats offline queued status")
+
 print("all checks passed")

@@ -111,6 +111,7 @@ final class AppModel {
 
     var isConfigured: Bool { core != nil }
     var canSync: Bool { settings.isConfigured }
+    var shortcutClient: CoreClient? { core }
 
     var activeIndex: Int? {
         guard let activeLine else { return nil }
@@ -123,6 +124,7 @@ final class AppModel {
         #if DEBUG
         if fixture != nil { return }
         #endif
+        ShortcutRuntime.shared.attach(self)
         errorMessage = nil
         let exists = FileManager.default.fileExists(atPath: Paths.graph.path)
         guard exists else {
@@ -182,6 +184,7 @@ final class AppModel {
     }
 
     private func openGraph(passphrase: String?) async throws {
+        ShortcutRuntime.shared.attach(self)
         let client = try await CoreClient.open(path: Paths.graph.path, passphrase: passphrase)
         core = client
         editor.model = self
@@ -189,7 +192,15 @@ final class AppModel {
         editor.restoreDraft()
         await editor.reload()
         phase = .ready
+        UtopiaShortcuts.updateAppShortcutParameters()
         await refresh()
+        await syncNow()
+    }
+
+    func reloadAfterShortcut() async {
+        pageRevision += 1
+        await refresh()
+        await editor.reload()
         await syncNow()
     }
 
